@@ -396,11 +396,10 @@ def import_csv(
     ),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    # NOTE: this endpoint is intentionally a sync `def` (not `async def`). FastAPI
-    # runs sync endpoints and sync dependencies in the same worker thread, which
-    # keeps the SQLite connection (created in `get_db`) on a single thread for its
-    # whole lifetime, avoiding sqlite3's "objects created in a thread can only be
-    # used in that same thread" error.
+    # Sync `def` is still correct here (FastAPI runs it in a threadpool), but
+    # thread-affinity is no longer load-bearing: get_connection() now opens
+    # with check_same_thread=False, so this works regardless of which thread
+    # Starlette's middleware stack happens to schedule it on.
     account = conn.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
     if account is None:
         raise HTTPException(status_code=404, detail="account_id not found")

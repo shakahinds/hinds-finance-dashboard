@@ -11,9 +11,18 @@ DB_PATH = os.path.join(DB_DIR, "finance.db")
 
 
 def get_connection() -> sqlite3.Connection:
-    """Return a new SQLite connection with foreign keys enabled and Row factory."""
+    """Return a new SQLite connection with foreign keys enabled and Row factory.
+
+    check_same_thread=False: each request gets its own connection (opened and
+    closed within that request), but adding the auth middleware changed how
+    Starlette dispatches sync route handlers to the threadpool, so the
+    connection and the code using it are no longer guaranteed to run on the
+    same OS thread. A single connection is still only ever touched by one
+    request at a time, so this is safe here — it just stops relying on
+    thread-affinity that middleware can silently break.
+    """
     os.makedirs(DB_DIR, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
