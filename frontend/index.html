@@ -1,0 +1,907 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hinds Family Finance Dashboard</title>
+<style>
+  :root {
+    --bg: #f5f5f7;
+    --card: #ffffff;
+    --text: #1d1d1f;
+    --muted: #86868b;
+    --border: #d2d2d7;
+    --accent: #3498db;
+    --accent-dark: #2980b9;
+    --good: #27ae60;
+    --bad: #e74c3c;
+    --warn: #f39c12;
+    --shadow: 0 2px 12px rgba(0,0,0,0.08);
+    --radius: 16px;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--bg); color: var(--text); min-height: 100vh;
+  }
+
+  /* ── PIN Gate (reused pattern from hinds-family-hub) ── */
+  .pin-overlay {
+    display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.5); z-index: 100; align-items: center; justify-content: center;
+  }
+  .pin-overlay.active { display: flex; }
+  .pin-box {
+    background: var(--card); border-radius: 20px; padding: 2rem;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.2); text-align: center;
+    max-width: 320px; width: 90%;
+  }
+  .pin-box h3 { margin-bottom: 0.5rem; }
+  .pin-box p { color: var(--muted); font-size: 0.85rem; margin-bottom: 1rem; }
+  .pin-input {
+    font-size: 2rem; width: 140px; text-align: center; padding: 0.5rem;
+    border: 2px solid var(--border); border-radius: 12px; outline: none;
+    letter-spacing: 0.75rem;
+  }
+  .pin-input:focus { border-color: var(--accent); }
+  .pin-btn {
+    margin-top: 1rem; padding: 0.7rem 2rem; border-radius: 10px; border: none;
+    background: var(--accent); color: white; font-weight: 600; font-size: 1rem;
+    cursor: pointer;
+  }
+  .pin-btn:hover { background: var(--accent-dark); }
+  .pin-error { color: var(--bad); font-size: 0.85rem; margin-top: 0.5rem; min-height: 1.2em; }
+
+  /* ── App shell ── */
+  #app { display: none; min-height: 100vh; }
+  .dash-header {
+    background: var(--card); border-bottom: 1px solid var(--border);
+    padding: 1rem 2rem; display: flex; align-items: center; gap: 1.5rem;
+    position: sticky; top: 0; z-index: 10; flex-wrap: wrap;
+  }
+  .dash-header h1 { font-size: 1.3rem; letter-spacing: -0.01em; }
+  .tabs { display: flex; gap: 0.5rem; flex: 1; flex-wrap: wrap; }
+  .tab-btn {
+    background: none; border: none; padding: 0.6rem 1.1rem; border-radius: 10px;
+    font-size: 0.95rem; font-weight: 600; color: var(--muted); cursor: pointer;
+    transition: background 0.2s, color 0.2s;
+  }
+  .tab-btn:hover { background: var(--bg); }
+  .tab-btn.active { background: var(--accent); color: white; }
+
+  .dash-body { padding: 1.5rem 2rem; max-width: 1100px; margin: 0 auto; }
+  .tab-page { display: none; }
+  .tab-page.active { display: block; }
+
+  .card {
+    background: var(--card); border-radius: var(--radius); padding: 1.5rem;
+    box-shadow: var(--shadow); margin-bottom: 1.5rem;
+  }
+  .card h2 { font-size: 1.1rem; margin-bottom: 1rem; }
+  .card h3 { font-size: 0.95rem; margin-bottom: 0.5rem; color: var(--muted); }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+  @media (max-width: 760px) { .grid-2 { grid-template-columns: 1fr; } }
+
+  label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 0.25rem; margin-top: 0.75rem; }
+  label:first-child { margin-top: 0; }
+  input[type=text], input[type=number], input[type=month], input[type=file], select {
+    width: 100%; padding: 0.6rem 0.8rem; border-radius: 10px; border: 1px solid var(--border);
+    font-size: 0.9rem; outline: none; background: var(--card); color: var(--text);
+    transition: border-color 0.2s;
+  }
+  input:focus, select:focus { border-color: var(--accent); }
+  .btn {
+    margin-top: 1rem; padding: 0.65rem 1.4rem; border-radius: 10px; border: none;
+    background: var(--accent); color: white; font-weight: 600; font-size: 0.9rem;
+    cursor: pointer; transition: background 0.2s;
+  }
+  .btn:hover { background: var(--accent-dark); }
+  .btn.secondary { background: var(--bg); color: var(--text); border: 1px solid var(--border); }
+  .btn.secondary:hover { background: #e8e8ed; }
+  .btn-link { background: none; border: none; color: var(--accent); font-size: 0.85rem; cursor: pointer; margin-top: 0.5rem; }
+
+  .form-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 1rem; }
+  @media (max-width: 600px) { .form-row { grid-template-columns: 1fr; } }
+
+  .inline-fields { display: none; border-top: 1px dashed var(--border); margin-top: 1rem; padding-top: 1rem; }
+  .inline-fields.active { display: block; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  th, td { text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.02em; }
+  tbody tr:hover { background: var(--bg); }
+  .amount-neg { color: var(--bad); }
+  .amount-pos { color: var(--good); }
+  .table-scroll { max-height: 420px; overflow-y: auto; }
+
+  .progress-track { background: var(--bg); border-radius: 8px; height: 10px; overflow: hidden; margin-top: 0.3rem; }
+  .progress-fill { height: 100%; background: var(--good); transition: width 0.3s; }
+  .progress-fill.over { background: var(--bad); }
+  .budget-row.over td { color: var(--bad); }
+  .budget-amount-input { width: 100px; padding: 0.3rem 0.5rem; }
+
+  .stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+  @media (max-width: 700px) { .stat-row { grid-template-columns: 1fr; } }
+  .stat-box { background: var(--bg); border-radius: 12px; padding: 1rem; text-align: center; }
+  .stat-box .label { font-size: 0.8rem; color: var(--muted); }
+  .stat-box .value { font-size: 1.5rem; font-weight: 700; margin-top: 0.25rem; }
+  .stat-box.assets .value { color: var(--good); }
+  .stat-box.liabilities .value { color: var(--bad); }
+
+  .summary-card {
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-dark) 100%);
+    color: white; border-radius: var(--radius); padding: 1.5rem; margin-bottom: 1.5rem;
+    box-shadow: var(--shadow);
+  }
+  .summary-card .label { font-size: 0.85rem; opacity: 0.85; }
+  .summary-card .value { font-size: 2rem; font-weight: 800; margin-top: 0.25rem; }
+
+  .status-msg { font-size: 0.85rem; margin-top: 0.75rem; min-height: 1.2em; }
+  .status-msg.success { color: var(--good); }
+  .status-msg.error { color: var(--bad); }
+
+  .toast {
+    position: fixed; bottom: 2rem; left: 50%; transform: translateX(-50%);
+    background: #333; color: white; padding: 0.75rem 1.5rem; border-radius: 12px;
+    font-size: 0.9rem; opacity: 0; transition: opacity 0.3s; z-index: 200; pointer-events: none;
+  }
+  .toast.show { opacity: 1; }
+
+  .empty-state { color: var(--muted); font-size: 0.9rem; padding: 1rem 0; text-align: center; }
+</style>
+</head>
+<body>
+
+<!-- ═══════════════ PIN GATE MODAL ═══════════════ -->
+<div class="pin-overlay active" id="pin-overlay">
+  <div class="pin-box">
+    <h3>🔒 Hinds Finance Dashboard</h3>
+    <p>Enter the 4-digit PIN to unlock</p>
+    <input type="text" class="pin-input" id="pin-input" maxlength="4" placeholder="••••" inputmode="numeric" onkeydown="if(event.key==='Enter')submitPin()">
+    <div class="pin-error" id="pin-error"></div>
+    <button class="pin-btn" onclick="submitPin()">Unlock</button>
+  </div>
+</div>
+
+<!-- ═══════════════ TOAST ═══════════════ -->
+<div class="toast" id="toast"></div>
+
+<!-- ═══════════════ APP ═══════════════ -->
+<div id="app">
+  <div class="dash-header">
+    <h1>💰 Hinds Finance</h1>
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="spending" onclick="showTab('spending')">Spending</button>
+      <button class="tab-btn" data-tab="budget" onclick="showTab('budget')">Budget</button>
+      <button class="tab-btn" data-tab="networth" onclick="showTab('networth')">Net Worth</button>
+      <button class="tab-btn" data-tab="retirement" onclick="showTab('retirement')">Retirement</button>
+    </nav>
+  </div>
+
+  <div class="dash-body">
+
+    <!-- ═══════════ SPENDING TAB ═══════════ -->
+    <section id="tab-spending" class="tab-page active">
+
+      <div class="card">
+        <h2>📂 Import CSV</h2>
+        <form id="csv-import-form" onsubmit="submitCsvImport(event)">
+          <label for="csv-account">Account</label>
+          <select id="csv-account" required></select>
+          <button type="button" class="btn-link" onclick="toggleInline('csv-new-account')">+ Create a new account</button>
+          <div class="inline-fields" id="csv-new-account">
+            <div class="form-row">
+              <div>
+                <label>New account name</label>
+                <input type="text" id="csv-new-account-name" placeholder="e.g. Metro Checking">
+              </div>
+              <div>
+                <label>Type</label>
+                <select id="csv-new-account-type">
+                  <option value="checking">Checking</option>
+                  <option value="savings">Savings</option>
+                  <option value="credit">Credit</option>
+                  <option value="investment">Investment</option>
+                  <option value="retirement">Retirement</option>
+                  <option value="loan">Loan</option>
+                </select>
+              </div>
+            </div>
+            <button type="button" class="btn secondary" onclick="createAccountInline('csv')">Create Account</button>
+          </div>
+
+          <label for="csv-file">CSV file</label>
+          <input type="file" id="csv-file" accept=".csv" required>
+
+          <div class="form-row">
+            <div>
+              <label for="csv-date-col">Date column name</label>
+              <input type="text" id="csv-date-col" value="date">
+            </div>
+            <div>
+              <label for="csv-desc-col">Description column name</label>
+              <input type="text" id="csv-desc-col" value="description">
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
+              <label for="csv-amount-col">Amount column name</label>
+              <input type="text" id="csv-amount-col" value="amount">
+            </div>
+            <div>
+              <label for="csv-category-col">Category column name (optional)</label>
+              <input type="text" id="csv-category-col" placeholder="e.g. category">
+            </div>
+          </div>
+
+          <button type="submit" class="btn">Import CSV</button>
+          <div class="status-msg" id="csv-status"></div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>📊 Spending Overview</h2>
+        <label for="spending-month">Month</label>
+        <input type="month" id="spending-month" style="max-width:200px;">
+        <div class="grid-2" style="margin-top:1rem;">
+          <div>
+            <h3>By Category</h3>
+            <canvas id="category-pie-chart" height="260"></canvas>
+          </div>
+          <div>
+            <h3>By Account</h3>
+            <canvas id="account-bar-chart" height="260"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>🧾 Transactions</h2>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr><th>Date</th><th>Description</th><th>Account</th><th>Amount</th><th>Category</th></tr>
+            </thead>
+            <tbody id="transactions-tbody">
+              <tr><td colspan="5" class="empty-state">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════ BUDGET TAB ═══════════ -->
+    <section id="tab-budget" class="tab-page">
+      <div class="card">
+        <h2>📅 Budget vs Actual</h2>
+        <label for="budget-month">Month</label>
+        <input type="month" id="budget-month" style="max-width:200px;">
+        <div class="table-scroll" style="margin-top:1rem;">
+          <table>
+            <thead>
+              <tr><th>Category</th><th>Budget</th><th>Actual</th><th style="width:30%;">Progress</th></tr>
+            </thead>
+            <tbody id="budget-tbody">
+              <tr><td colspan="4" class="empty-state">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════ NET WORTH TAB ═══════════ -->
+    <section id="tab-networth" class="tab-page">
+      <div class="card">
+        <h2>🏦 Update Account Balance</h2>
+        <form id="networth-form" onsubmit="submitNetWorth(event)">
+          <label for="nw-account">Account</label>
+          <select id="nw-account" required></select>
+          <button type="button" class="btn-link" onclick="toggleInline('nw-new-account')">+ Create a new account</button>
+          <div class="inline-fields" id="nw-new-account">
+            <div class="form-row">
+              <div>
+                <label>New account name</label>
+                <input type="text" id="nw-new-account-name" placeholder="e.g. Keystone 401k">
+              </div>
+              <div>
+                <label>Type</label>
+                <select id="nw-new-account-type">
+                  <option value="checking">Checking</option>
+                  <option value="savings">Savings</option>
+                  <option value="credit">Credit</option>
+                  <option value="investment">Investment</option>
+                  <option value="retirement">Retirement</option>
+                  <option value="loan">Loan</option>
+                </select>
+              </div>
+            </div>
+            <button type="button" class="btn secondary" onclick="createAccountInline('nw')">Create Account</button>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label for="nw-month">Month</label>
+              <input type="month" id="nw-month" required>
+            </div>
+            <div>
+              <label for="nw-balance">Balance ($)</label>
+              <input type="number" id="nw-balance" step="0.01" required>
+            </div>
+          </div>
+          <button type="submit" class="btn">Save Balance</button>
+          <div class="status-msg" id="nw-status"></div>
+        </form>
+      </div>
+
+      <div class="stat-row">
+        <div class="stat-box assets"><div class="label">Total Assets</div><div class="value" id="nw-total-assets">—</div></div>
+        <div class="stat-box liabilities"><div class="label">Total Liabilities</div><div class="value" id="nw-total-liabilities">—</div></div>
+        <div class="stat-box"><div class="label">Net Worth</div><div class="value" id="nw-total-net">—</div></div>
+      </div>
+
+      <div class="card" style="margin-top:1.5rem;">
+        <h2>📈 Net Worth Over Time</h2>
+        <canvas id="networth-line-chart" height="280"></canvas>
+      </div>
+    </section>
+
+    <!-- ═══════════ RETIREMENT TAB ═══════════ -->
+    <section id="tab-retirement" class="tab-page">
+      <div class="card">
+        <h2>🏖️ Retirement Assumptions</h2>
+        <form id="retirement-form" onsubmit="submitRetirement(event)">
+          <div class="form-row">
+            <div>
+              <label for="ret-balance">Current balance ($)</label>
+              <input type="number" id="ret-balance" step="0.01" required>
+            </div>
+            <div>
+              <label for="ret-contribution">Monthly contribution ($)</label>
+              <input type="number" id="ret-contribution" step="0.01" required>
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
+              <label for="ret-return">Expected annual return (%)</label>
+              <input type="number" id="ret-return" step="0.01" required>
+            </div>
+            <div>
+              <label for="ret-current-age">Current age</label>
+              <input type="number" id="ret-current-age" step="1" required>
+            </div>
+          </div>
+          <label for="ret-retirement-age">Target retirement age</label>
+          <input type="number" id="ret-retirement-age" step="1" required style="max-width:200px;">
+          <button type="submit" class="btn">Save & Project</button>
+          <div class="status-msg" id="ret-status"></div>
+        </form>
+      </div>
+
+      <div class="summary-card" id="ret-summary-card" style="display:none;">
+        <div class="label">Projected balance at retirement</div>
+        <div class="value" id="ret-summary-value">—</div>
+      </div>
+
+      <div class="card">
+        <h2>📈 Projection</h2>
+        <canvas id="retirement-line-chart" height="280"></canvas>
+      </div>
+    </section>
+
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+  // ═══════════════════════════════════════════
+  //  CONFIG
+  // ═══════════════════════════════════════════
+  const API = '/api';
+
+  // ═══════════════════════════════════════════
+  //  STATE
+  // ═══════════════════════════════════════════
+  let accounts = [];
+  let categories = [];
+  let charts = {}; // chart.js instances keyed by canvas id
+
+  function currentMonthStr() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  // ═══════════════════════════════════════════
+  //  PIN GATE
+  //  TODO: move PIN verification server-side (e.g. POST /api/auth/verify)
+  //  once an auth endpoint exists on the backend. Hardcoded for now.
+  // ═══════════════════════════════════════════
+  const HARDCODED_PIN = '1234';
+
+  function submitPin() {
+    const pin = document.getElementById('pin-input').value;
+    if (pin === HARDCODED_PIN) {
+      document.getElementById('pin-overlay').classList.remove('active');
+      document.getElementById('app').style.display = 'block';
+      initApp();
+    } else {
+      document.getElementById('pin-error').textContent = 'Wrong PIN. Try again.';
+    }
+  }
+
+  // ═══════════════════════════════════════════
+  //  TOAST
+  // ═══════════════════════════════════════════
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 2500);
+  }
+
+  // ═══════════════════════════════════════════
+  //  API HELPERS
+  // ═══════════════════════════════════════════
+  async function apiFetch(url, options = {}) {
+    try {
+      const resp = await fetch(url, {
+        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+        ...options,
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: 'Request failed' }));
+        throw new Error(err.detail || `HTTP ${resp.status}`);
+      }
+      const text = await resp.text();
+      return text ? JSON.parse(text) : null;
+    } catch (e) {
+      console.error('API Error:', e);
+      showToast(`⚠️ ${e.message || 'Could not reach server'}`);
+      throw e;
+    }
+  }
+
+  // ═══════════════════════════════════════════
+  //  TABS
+  // ═══════════════════════════════════════════
+  function showTab(name) {
+    document.querySelectorAll('.tab-page').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById(`tab-${name}`).classList.add('active');
+    document.querySelector(`.tab-btn[data-tab="${name}"]`).classList.add('active');
+
+    if (name === 'spending') loadSpendingTab();
+    if (name === 'budget') loadBudgetTab();
+    if (name === 'networth') loadNetWorthTab();
+    if (name === 'retirement') loadRetirementTab();
+  }
+
+  function toggleInline(id) {
+    document.getElementById(id).classList.toggle('active');
+  }
+
+  // ═══════════════════════════════════════════
+  //  ACCOUNTS / CATEGORIES (shared state)
+  // ═══════════════════════════════════════════
+  async function loadAccounts() {
+    try {
+      accounts = await apiFetch(`${API}/accounts`);
+      renderAccountSelects();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  function renderAccountSelects() {
+    const opts = accounts.length
+      ? accounts.map(a => `<option value="${a.id}">${a.name} (${a.type})</option>`).join('')
+      : '<option value="">No accounts yet — create one below</option>';
+    ['csv-account', 'nw-account'].forEach(id => {
+      const el = document.getElementById(id);
+      const prev = el.value;
+      el.innerHTML = opts;
+      if (accounts.some(a => String(a.id) === prev)) el.value = prev;
+    });
+  }
+
+  async function loadCategories() {
+    try {
+      categories = await apiFetch(`${API}/categories`);
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function createAccountInline(prefix) {
+    const name = document.getElementById(`${prefix}-new-account-name`).value.trim();
+    const type = document.getElementById(`${prefix}-new-account-type`).value;
+    if (!name) { showToast('⚠️ Enter an account name'); return; }
+    try {
+      const account = await apiFetch(`${API}/accounts`, {
+        method: 'POST',
+        body: JSON.stringify({ name, type }),
+      });
+      accounts.push(account);
+      renderAccountSelects();
+      document.getElementById(prefix === 'csv' ? 'csv-account' : 'nw-account').value = account.id;
+      document.getElementById(`${prefix}-new-account-name`).value = '';
+      document.getElementById(`${prefix}-new-account`).classList.remove('active');
+      showToast(`✅ Account "${account.name}" created`);
+    } catch (e) { /* toast already shown */ }
+  }
+
+  // ═══════════════════════════════════════════
+  //  CHART HELPER
+  // ═══════════════════════════════════════════
+  function renderChart(canvasId, config) {
+    if (charts[canvasId]) charts[canvasId].destroy();
+    const ctx = document.getElementById(canvasId).getContext('2d');
+    charts[canvasId] = new Chart(ctx, config);
+  }
+
+  const PALETTE = ['#3498db', '#e74c3c', '#2ecc71', '#f39c12', '#9b59b6', '#1abc9c',
+                    '#34495e', '#e67e22', '#16a085', '#c0392b', '#2980b9', '#8e44ad',
+                    '#27ae60', '#d35400', '#7f8c8d'];
+
+  // ═══════════════════════════════════════════
+  //  SPENDING TAB
+  // ═══════════════════════════════════════════
+  async function loadSpendingTab() {
+    const month = document.getElementById('spending-month').value || currentMonthStr();
+    document.getElementById('spending-month').value = month;
+    await Promise.all([loadSpendingSummary(month), loadTransactions(month)]);
+  }
+
+  async function loadSpendingSummary(month) {
+    try {
+      const summary = await apiFetch(`${API}/spending/summary?month=${month}`);
+      renderChart('category-pie-chart', {
+        type: 'pie',
+        data: {
+          labels: summary.by_category.map(c => c.category || 'Uncategorized'),
+          datasets: [{
+            data: summary.by_category.map(c => Math.abs(c.total)),
+            backgroundColor: PALETTE,
+          }],
+        },
+        options: { responsive: true, plugins: { legend: { position: 'bottom' } } },
+      });
+      renderChart('account-bar-chart', {
+        type: 'bar',
+        data: {
+          labels: summary.by_account.map(a => a.account_name),
+          datasets: [{
+            label: 'Spending',
+            data: summary.by_account.map(a => Math.abs(a.total)),
+            backgroundColor: PALETTE,
+          }],
+        },
+        options: { responsive: true, plugins: { legend: { display: false } } },
+      });
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function loadTransactions(month) {
+    const tbody = document.getElementById('transactions-tbody');
+    tbody.innerHTML = '<tr><td colspan="5" class="empty-state">Loading…</td></tr>';
+    try {
+      const txs = await apiFetch(`${API}/transactions?month=${month}`);
+      if (txs.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No transactions for this month. Import a CSV above.</td></tr>';
+        return;
+      }
+      const catOptions = categories.map(c => `<option value="${c.name}">${c.name}</option>`).join('');
+      tbody.innerHTML = txs.map(t => {
+        const account = accounts.find(a => a.id === t.account_id);
+        const amountClass = t.amount < 0 ? 'amount-neg' : 'amount-pos';
+        return `
+          <tr>
+            <td>${t.date}</td>
+            <td>${t.description}</td>
+            <td>${account ? account.name : t.account_id}</td>
+            <td class="${amountClass}">$${t.amount.toFixed(2)}</td>
+            <td>
+              <select onchange="patchTransactionCategory(${t.id}, this.value)">
+                ${catOptions.replace(`value="${t.category}"`, `value="${t.category}" selected`)}
+              </select>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    } catch (e) {
+      tbody.innerHTML = '<tr><td colspan="5" class="empty-state">Failed to load transactions.</td></tr>';
+    }
+  }
+
+  async function patchTransactionCategory(id, category) {
+    try {
+      await apiFetch(`${API}/transactions/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ category }),
+      });
+      showToast('✅ Category updated');
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function submitCsvImport(event) {
+    event.preventDefault();
+    const statusEl = document.getElementById('csv-status');
+    statusEl.textContent = '';
+    statusEl.className = 'status-msg';
+
+    const accountId = document.getElementById('csv-account').value;
+    const fileInput = document.getElementById('csv-file');
+    if (!accountId) { statusEl.textContent = 'Select or create an account first.'; statusEl.className = 'status-msg error'; return; }
+    if (!fileInput.files.length) { statusEl.textContent = 'Choose a CSV file.'; statusEl.className = 'status-msg error'; return; }
+
+    const dateCol = document.getElementById('csv-date-col').value.trim() || 'date';
+    const descCol = document.getElementById('csv-desc-col').value.trim() || 'description';
+    const amountCol = document.getElementById('csv-amount-col').value.trim() || 'amount';
+    const categoryCol = document.getElementById('csv-category-col').value.trim();
+
+    const params = new URLSearchParams({
+      account_id: accountId,
+      date_column: dateCol,
+      description_column: descCol,
+      amount_column: amountCol,
+    });
+    if (categoryCol) params.set('category_column', categoryCol);
+
+    const formData = new FormData();
+    formData.append('file', fileInput.files[0]);
+
+    try {
+      const resp = await fetch(`${API}/import/csv?${params.toString()}`, {
+        method: 'POST',
+        body: formData,
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: 'Import failed' }));
+        throw new Error(err.detail || `HTTP ${resp.status}`);
+      }
+      const result = await resp.json();
+      statusEl.textContent = `✅ Imported ${result.rows_imported} rows (${result.rows_skipped} skipped).`;
+      statusEl.className = 'status-msg success';
+      fileInput.value = '';
+      loadSpendingTab();
+    } catch (e) {
+      statusEl.textContent = `⚠️ ${e.message}`;
+      statusEl.className = 'status-msg error';
+    }
+  }
+
+  // ═══════════════════════════════════════════
+  //  BUDGET TAB
+  // ═══════════════════════════════════════════
+  async function loadBudgetTab() {
+    const month = document.getElementById('budget-month').value || currentMonthStr();
+    document.getElementById('budget-month').value = month;
+
+    const tbody = document.getElementById('budget-tbody');
+    tbody.innerHTML = '<tr><td colspan="4" class="empty-state">Loading…</td></tr>';
+
+    try {
+      const [budgets, summary] = await Promise.all([
+        apiFetch(`${API}/budgets?month=${month}`),
+        apiFetch(`${API}/spending/summary?month=${month}`),
+      ]);
+
+      const actualByCategory = {};
+      summary.by_category.forEach(c => { actualByCategory[c.category] = Math.abs(c.total); });
+
+      const spendingCategories = categories.filter(c => !c.is_income);
+      if (spendingCategories.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" class="empty-state">No categories found.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = spendingCategories.map(cat => {
+        const budget = budgets.find(b => b.category_id === cat.id);
+        const budgetAmount = budget ? budget.amount : 0;
+        const actual = actualByCategory[cat.name] || 0;
+        const pct = budgetAmount > 0 ? Math.min((actual / budgetAmount) * 100, 100) : 0;
+        const over = budgetAmount > 0 && actual > budgetAmount;
+        return `
+          <tr class="${over ? 'budget-row over' : ''}">
+            <td>${cat.name}</td>
+            <td>
+              <input type="number" class="budget-amount-input" step="0.01"
+                     value="${budgetAmount || ''}" placeholder="0.00"
+                     onchange="saveBudget(${cat.id}, '${month}', this.value)">
+            </td>
+            <td>$${actual.toFixed(2)}</td>
+            <td>
+              <div class="progress-track">
+                <div class="progress-fill ${over ? 'over' : ''}" style="width:${pct}%;"></div>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    } catch (e) {
+      tbody.innerHTML = '<tr><td colspan="4" class="empty-state">Failed to load budgets.</td></tr>';
+    }
+  }
+
+  async function saveBudget(categoryId, month, amount) {
+    const value = parseFloat(amount);
+    if (isNaN(value) || value < 0) { showToast('⚠️ Enter a valid budget amount'); return; }
+    try {
+      await apiFetch(`${API}/budgets`, {
+        method: 'POST',
+        body: JSON.stringify({ category_id: categoryId, month, amount: value }),
+      });
+      showToast('✅ Budget saved');
+      loadBudgetTab();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  // ═══════════════════════════════════════════
+  //  NET WORTH TAB
+  // ═══════════════════════════════════════════
+  async function loadNetWorthTab() {
+    if (!document.getElementById('nw-month').value) {
+      document.getElementById('nw-month').value = currentMonthStr();
+    }
+    try {
+      const data = await apiFetch(`${API}/networth`);
+      renderNetWorthSummary(data);
+      renderNetWorthChart(data);
+    } catch (e) { /* toast already shown */ }
+  }
+
+  function renderNetWorthSummary(data) {
+    const month = currentMonthStr();
+    const liabilityTypes = ['credit', 'loan'];
+    const monthSnapshots = data.snapshots.filter(s => s.month === month);
+    let assets = 0, liabilities = 0;
+    monthSnapshots.forEach(s => {
+      if (liabilityTypes.includes(s.account_type)) liabilities += s.balance;
+      else assets += s.balance;
+    });
+    document.getElementById('nw-total-assets').textContent = `$${assets.toFixed(2)}`;
+    document.getElementById('nw-total-liabilities').textContent = `$${liabilities.toFixed(2)}`;
+    document.getElementById('nw-total-net').textContent = `$${(assets - liabilities).toFixed(2)}`;
+  }
+
+  function renderNetWorthChart(data) {
+    renderChart('networth-line-chart', {
+      type: 'line',
+      data: {
+        labels: data.net_worth_by_month.map(m => m.month),
+        datasets: [{
+          label: 'Net Worth',
+          data: data.net_worth_by_month.map(m => m.net_worth),
+          borderColor: '#3498db',
+          backgroundColor: 'rgba(52,152,219,0.15)',
+          fill: true,
+          tension: 0.3,
+        }],
+      },
+      options: { responsive: true, plugins: { legend: { display: false } } },
+    });
+  }
+
+  async function submitNetWorth(event) {
+    event.preventDefault();
+    const statusEl = document.getElementById('nw-status');
+    statusEl.textContent = '';
+    statusEl.className = 'status-msg';
+
+    const accountId = document.getElementById('nw-account').value;
+    const month = document.getElementById('nw-month').value;
+    const balance = parseFloat(document.getElementById('nw-balance').value);
+
+    if (!accountId) { statusEl.textContent = 'Select or create an account first.'; statusEl.className = 'status-msg error'; return; }
+    if (!month || isNaN(balance)) { statusEl.textContent = 'Fill in month and balance.'; statusEl.className = 'status-msg error'; return; }
+
+    try {
+      await apiFetch(`${API}/networth`, {
+        method: 'POST',
+        body: JSON.stringify({ month, account_id: parseInt(accountId), balance }),
+      });
+      statusEl.textContent = '✅ Balance saved.';
+      statusEl.className = 'status-msg success';
+      document.getElementById('nw-balance').value = '';
+      loadNetWorthTab();
+    } catch (e) {
+      statusEl.textContent = `⚠️ ${e.message}`;
+      statusEl.className = 'status-msg error';
+    }
+  }
+
+  // ═══════════════════════════════════════════
+  //  RETIREMENT TAB
+  // ═══════════════════════════════════════════
+  async function loadRetirementTab() {
+    try {
+      const data = await apiFetch(`${API}/retirement`);
+      if (data) {
+        document.getElementById('ret-balance').value = data.current_balance;
+        document.getElementById('ret-contribution').value = data.monthly_contribution;
+        document.getElementById('ret-return').value = data.annual_return_pct;
+        document.getElementById('ret-current-age').value = data.current_age;
+        document.getElementById('ret-retirement-age').value = data.retirement_age;
+        renderRetirementProjection(data);
+      }
+    } catch (e) { /* toast already shown */ }
+  }
+
+  function renderRetirementProjection(data) {
+    const projection = data.projection || [];
+    renderChart('retirement-line-chart', {
+      type: 'line',
+      data: {
+        labels: projection.map(p => `${p.year} (age ${p.age})`),
+        datasets: [{
+          label: 'Projected Balance',
+          data: projection.map(p => p.balance),
+          borderColor: '#2ecc71',
+          backgroundColor: 'rgba(46,204,113,0.15)',
+          fill: true,
+          tension: 0.3,
+        }],
+      },
+      options: { responsive: true, plugins: { legend: { display: false } } },
+    });
+
+    if (projection.length > 0) {
+      const final = projection[projection.length - 1];
+      document.getElementById('ret-summary-card').style.display = 'block';
+      document.getElementById('ret-summary-value').textContent =
+        `$${final.balance.toLocaleString(undefined, { maximumFractionDigits: 0 })} at age ${final.age}`;
+    }
+  }
+
+  async function submitRetirement(event) {
+    event.preventDefault();
+    const statusEl = document.getElementById('ret-status');
+    statusEl.textContent = '';
+    statusEl.className = 'status-msg';
+
+    const payload = {
+      current_balance: parseFloat(document.getElementById('ret-balance').value),
+      monthly_contribution: parseFloat(document.getElementById('ret-contribution').value),
+      annual_return_pct: parseFloat(document.getElementById('ret-return').value),
+      current_age: parseInt(document.getElementById('ret-current-age').value),
+      retirement_age: parseInt(document.getElementById('ret-retirement-age').value),
+    };
+
+    if (Object.values(payload).some(v => isNaN(v))) {
+      statusEl.textContent = 'Fill in all fields with valid numbers.';
+      statusEl.className = 'status-msg error';
+      return;
+    }
+
+    try {
+      const data = await apiFetch(`${API}/retirement`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      statusEl.textContent = '✅ Projection updated.';
+      statusEl.className = 'status-msg success';
+      renderRetirementProjection(data);
+    } catch (e) {
+      statusEl.textContent = `⚠️ ${e.message}`;
+      statusEl.className = 'status-msg error';
+    }
+  }
+
+  // ═══════════════════════════════════════════
+  //  INIT (after PIN unlock)
+  // ═══════════════════════════════════════════
+  async function initApp() {
+    document.getElementById('spending-month').value = currentMonthStr();
+    document.getElementById('budget-month').value = currentMonthStr();
+    document.getElementById('nw-month').value = currentMonthStr();
+
+    document.getElementById('spending-month').addEventListener('change', loadSpendingTab);
+    document.getElementById('budget-month').addEventListener('change', loadBudgetTab);
+
+    await Promise.all([loadAccounts(), loadCategories()]);
+    showTab('spending');
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    setTimeout(() => document.getElementById('pin-input').focus(), 100);
+  });
+</script>
+</body>
+</html>

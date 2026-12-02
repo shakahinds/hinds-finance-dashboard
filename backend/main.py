@@ -6,13 +6,47 @@ import sqlite3
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend.database import get_connection, init_db
+
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+
+_DATE_FORMATS = (
+    "%Y-%m-%d",
+    "%m/%d/%Y",
+    "%m/%d/%y",
+    "%d/%m/%Y",
+    "%m-%d-%Y",
+    "%d-%m-%Y",
+    "%Y/%m/%d",
+    "%b %d, %Y",
+    "%B %d, %Y",
+)
+
+
+def normalize_date(raw: str) -> str:
+    """Parse a bank-export date string into ISO YYYY-MM-DD.
+
+    Bank/credit-card CSV exports use wildly inconsistent date formats
+    (MM/DD/YYYY is most common in the US, but not universal). All month
+    filters in this API compare against ISO-formatted dates, so every
+    imported date must be normalized at import time, not left as the
+    raw string from the file.
+    """
+    raw = raw.strip()
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.strptime(raw, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    raise ValueError(f"Unrecognized date format: {raw!r}")
 
 
 # ---------------------------------------------------------------------------
@@ -34,6 +68,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.get("/")
+def serve_dashboard():
+    """Serve the single-page frontend."""
+    return FileResponse(FRONTEND_DIR / "index.html")
 
 
 def get_db():
@@ -322,12 +362,13 @@ def import_csv(
 
     for raw_row in reader:
         try:
-            tx_date = raw_row[date_column].strip()
+            tx_date_raw = raw_row[date_column].strip()
             description = raw_row[description_column].strip()
             amount_str = raw_row[amount_column].strip().replace(",", "").replace("$", "")
-            if not tx_date or not description or not amount_str:
+            if not tx_date_raw or not description or not amount_str:
                 skipped += 1
                 continue
+            tx_date = normalize_date(tx_date_raw)
             amount = float(amount_str)
         except (KeyError, ValueError):
             skipped += 1
