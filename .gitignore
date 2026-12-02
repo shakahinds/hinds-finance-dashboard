@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# SQLite database (local data, not checked in)
+data/*.db
+data/*.db-journal
+
+# Editor / OS
+.DS_Store

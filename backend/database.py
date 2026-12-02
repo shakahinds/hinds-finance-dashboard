@@ -1,0 +1,131 @@
+"""SQLite database schema and initialization for the Hinds Finance Dashboard."""
+
+import os
+import sqlite3
+from contextlib import contextmanager
+
+# Database file lives in the top-level /data directory (kept out of backend/ so it's
+# easy to gitignore / back up independently of the code).
+DB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+DB_PATH = os.path.join(DB_DIR, "finance.db")
+
+
+def get_connection() -> sqlite3.Connection:
+    """Return a new SQLite connection with foreign keys enabled and Row factory."""
+    os.makedirs(DB_DIR, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+@contextmanager
+def get_db():
+    """Context manager / FastAPI dependency yielding a connection, committing on success."""
+    conn = get_connection()
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL CHECK (type IN ('checking', 'savings', 'credit', 'investment', 'retirement', 'loan')),
+    owner TEXT
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    is_income INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS category_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    keyword TEXT NOT NULL,
+    category_id INTEGER NOT NULL,
+    FOREIGN KEY (category_id) REFERENCES categories (id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    description TEXT NOT NULL,
+    amount REAL NOT NULL,
+    category TEXT,
+    import_batch_id TEXT,
+    FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS budgets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    category_id INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    amount REAL NOT NULL,
+    FOREIGN KEY (category_id) REFERENCES categories (id) ON DELETE CASCADE,
+    UNIQUE (category_id, month)
+);
+
+CREATE TABLE IF NOT EXISTS net_worth_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    month TEXT NOT NULL,
+    account_id INTEGER NOT NULL,
+    balance REAL NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE,
+    UNIQUE (month, account_id)
+);
+
+CREATE TABLE IF NOT EXISTS retirement_assumptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    current_balance REAL NOT NULL,
+    monthly_contribution REAL NOT NULL,
+    annual_return_pct REAL NOT NULL,
+    current_age INTEGER NOT NULL,
+    retirement_age INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions (account_id);
+CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions (date);
+CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions (category);
+CREATE INDEX IF NOT EXISTS idx_category_rules_category_id ON category_rules (category_id);
+CREATE INDEX IF NOT EXISTS idx_budgets_month ON budgets (month);
+CREATE INDEX IF NOT EXISTS idx_net_worth_snapshots_month ON net_worth_snapshots (month);
+"""
+
+
+DEFAULT_CATEGORIES = [
+    ("Income", 1),
+    ("Groceries", 0),
+    ("Dining", 0),
+    ("Utilities", 0),
+    ("Rent/Mortgage", 0),
+    ("Transportation", 0),
+    ("Insurance", 0),
+    ("Entertainment", 0),
+    ("Healthcare", 0),
+    ("Subscriptions", 0),
+    ("Shopping", 0),
+    ("Travel", 0),
+    ("Transfer", 0),
+    ("Fees/Interest", 0),
+    ("Uncategorized", 0),
+]
+
+
+def init_db() -> None:
+    """Create all tables (if they do not already exist) and seed default categories."""
+    with get_db() as conn:
+        conn.executescript(SCHEMA)
+        existing = {row["name"] for row in conn.execute("SELECT name FROM categories")}
+        for name, is_income in DEFAULT_CATEGORIES:
+            if name not in existing:
+                conn.execute(
+                    "INSERT INTO categories (name, is_income) VALUES (?, ?)",
+                    (name, is_income),
+                )

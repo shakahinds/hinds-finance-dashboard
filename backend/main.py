@@ -1,0 +1,615 @@
+"""FastAPI application for the Hinds Family Finance Dashboard backend."""
+
+import csv
+import io
+import sqlite3
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Optional
+
+from fastapi import Depends, FastAPI, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from backend.database import get_connection, init_db
+
+
+# ---------------------------------------------------------------------------
+# Lifespan / app setup
+# ---------------------------------------------------------------------------
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="Hinds Family Finance Dashboard API", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def get_db():
+    """FastAPI dependency: yields a sqlite3 connection, commits on success, always closes."""
+    conn = get_connection()
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Pydantic models
+# ---------------------------------------------------------------------------
+
+class AccountIn(BaseModel):
+    name: str
+    type: str = Field(description="checking | savings | credit | investment | retirement | loan")
+    owner: Optional[str] = None
+
+
+class AccountOut(AccountIn):
+    id: int
+
+
+class CategoryIn(BaseModel):
+    name: str
+    is_income: bool = False
+
+
+class CategoryOut(CategoryIn):
+    id: int
+
+
+class CategoryRuleIn(BaseModel):
+    keyword: str
+    category_id: int
+
+
+class CategoryRuleOut(CategoryRuleIn):
+    id: int
+
+
+class TransactionOut(BaseModel):
+    id: int
+    account_id: int
+    date: str
+    description: str
+    amount: float
+    category: Optional[str] = None
+    import_batch_id: Optional[str] = None
+
+
+class TransactionPatch(BaseModel):
+    category: str
+
+
+class ImportResult(BaseModel):
+    import_batch_id: str
+    rows_imported: int
+    rows_skipped: int
+    account_id: int
+
+
+class BudgetIn(BaseModel):
+    category_id: int
+    month: str = Field(description="YYYY-MM")
+    amount: float
+
+
+class BudgetOut(BudgetIn):
+    id: int
+    category_name: Optional[str] = None
+
+
+class NetWorthSnapshotIn(BaseModel):
+    month: str = Field(description="YYYY-MM")
+    account_id: int
+    balance: float
+
+
+class NetWorthSnapshotOut(NetWorthSnapshotIn):
+    id: int
+    account_name: Optional[str] = None
+    account_type: Optional[str] = None
+
+
+class RetirementAssumptionsIn(BaseModel):
+    current_balance: float
+    monthly_contribution: float
+    annual_return_pct: float
+    current_age: int
+    retirement_age: int
+
+
+class RetirementProjectionYear(BaseModel):
+    year: int
+    age: int
+    balance: float
+
+
+class RetirementAssumptionsOut(RetirementAssumptionsIn):
+    id: int
+    updated_at: str
+    projection: list[RetirementProjectionYear] = []
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def row_to_dict(row: sqlite3.Row) -> dict:
+    return dict(row) if row is not None else {}
+
+
+def auto_categorize(conn: sqlite3.Connection, description: str) -> Optional[str]:
+    """Return the category name matched by the first category_rule keyword found
+    (case-insensitive) in the transaction description, or None if no rule matches."""
+    desc_lower = description.lower()
+    rules = conn.execute(
+        """
+        SELECT cr.keyword AS keyword, c.name AS category_name
+        FROM category_rules cr
+        JOIN categories c ON c.id = cr.category_id
+        """
+    ).fetchall()
+    for rule in rules:
+        if rule["keyword"].lower() in desc_lower:
+            return rule["category_name"]
+    return None
+
+
+def compute_projection(
+    current_balance: float,
+    monthly_contribution: float,
+    annual_return_pct: float,
+    current_age: int,
+    retirement_age: int,
+) -> list[dict]:
+    """Simple deterministic year-by-year compound growth projection.
+
+    Each year: 12 monthly contributions are added, and growth is compounded
+    monthly using annual_return_pct / 12.
+    """
+    projection: list[dict] = []
+    balance = current_balance
+    monthly_rate = (annual_return_pct / 100.0) / 12.0
+    this_year = datetime.utcnow().year
+
+    years_to_project = max(retirement_age - current_age, 0)
+    projection.append({"year": this_year, "age": current_age, "balance": round(balance, 2)})
+
+    for i in range(1, years_to_project + 1):
+        for _ in range(12):
+            balance = balance * (1 + monthly_rate) + monthly_contribution
+        projection.append(
+            {
+                "year": this_year + i,
+                "age": current_age + i,
+                "balance": round(balance, 2),
+            }
+        )
+
+    return projection
+
+
+# ---------------------------------------------------------------------------
+# Accounts
+# ---------------------------------------------------------------------------
+
+@app.get("/api/accounts", response_model=list[AccountOut])
+def list_accounts(conn: sqlite3.Connection = Depends(get_db)):
+    rows = conn.execute("SELECT * FROM accounts ORDER BY name").fetchall()
+    return [AccountOut(**row_to_dict(r)) for r in rows]
+
+
+@app.post("/api/accounts", response_model=AccountOut)
+def create_account(account: AccountIn, conn: sqlite3.Connection = Depends(get_db)):
+    valid_types = {"checking", "savings", "credit", "investment", "retirement", "loan"}
+    if account.type not in valid_types:
+        raise HTTPException(status_code=400, detail=f"type must be one of {sorted(valid_types)}")
+    cur = conn.execute(
+        "INSERT INTO accounts (name, type, owner) VALUES (?, ?, ?)",
+        (account.name, account.type, account.owner),
+    )
+    row = conn.execute("SELECT * FROM accounts WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return AccountOut(**row_to_dict(row))
+
+
+# ---------------------------------------------------------------------------
+# Categories
+# ---------------------------------------------------------------------------
+
+@app.get("/api/categories", response_model=list[CategoryOut])
+def list_categories(conn: sqlite3.Connection = Depends(get_db)):
+    rows = conn.execute("SELECT * FROM categories ORDER BY name").fetchall()
+    return [CategoryOut(id=r["id"], name=r["name"], is_income=bool(r["is_income"])) for r in rows]
+
+
+@app.post("/api/categories", response_model=CategoryOut)
+def create_category(category: CategoryIn, conn: sqlite3.Connection = Depends(get_db)):
+    try:
+        cur = conn.execute(
+            "INSERT INTO categories (name, is_income) VALUES (?, ?)",
+            (category.name, int(category.is_income)),
+        )
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=400, detail="Category name already exists")
+    row = conn.execute("SELECT * FROM categories WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return CategoryOut(id=row["id"], name=row["name"], is_income=bool(row["is_income"]))
+
+
+# ---------------------------------------------------------------------------
+# Category rules (used by auto-categorization on import)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/category-rules", response_model=list[CategoryRuleOut])
+def list_category_rules(conn: sqlite3.Connection = Depends(get_db)):
+    rows = conn.execute("SELECT * FROM category_rules ORDER BY keyword").fetchall()
+    return [CategoryRuleOut(**row_to_dict(r)) for r in rows]
+
+
+@app.post("/api/category-rules", response_model=CategoryRuleOut)
+def create_category_rule(rule: CategoryRuleIn, conn: sqlite3.Connection = Depends(get_db)):
+    category = conn.execute("SELECT id FROM categories WHERE id = ?", (rule.category_id,)).fetchone()
+    if category is None:
+        raise HTTPException(status_code=404, detail="category_id not found")
+    cur = conn.execute(
+        "INSERT INTO category_rules (keyword, category_id) VALUES (?, ?)",
+        (rule.keyword, rule.category_id),
+    )
+    row = conn.execute("SELECT * FROM category_rules WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return CategoryRuleOut(**row_to_dict(row))
+
+
+# ---------------------------------------------------------------------------
+# CSV import
+# ---------------------------------------------------------------------------
+
+@app.post("/api/import/csv", response_model=ImportResult)
+def import_csv(
+    file: UploadFile,
+    account_id: int = Query(..., description="Account to attach imported transactions to"),
+    date_column: str = Query("date", description="CSV header name for the transaction date"),
+    description_column: str = Query("description", description="CSV header name for the description"),
+    amount_column: str = Query("amount", description="CSV header name for the amount"),
+    category_column: Optional[str] = Query(
+        None, description="Optional CSV header name for an existing category column"
+    ),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    # NOTE: this endpoint is intentionally a sync `def` (not `async def`). FastAPI
+    # runs sync endpoints and sync dependencies in the same worker thread, which
+    # keeps the SQLite connection (created in `get_db`) on a single thread for its
+    # whole lifetime, avoiding sqlite3's "objects created in a thread can only be
+    # used in that same thread" error.
+    account = conn.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if account is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+
+    raw_bytes = file.file.read()
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw_bytes.decode("latin-1")
+
+    reader = csv.DictReader(io.StringIO(text))
+    if reader.fieldnames is None:
+        raise HTTPException(status_code=400, detail="CSV file has no header row")
+
+    missing = [
+        col
+        for col in (date_column, description_column, amount_column)
+        if col not in reader.fieldnames
+    ]
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail=f"CSV is missing expected column(s) {missing}. Found columns: {reader.fieldnames}",
+        )
+
+    batch_id = str(uuid.uuid4())
+    imported = 0
+    skipped = 0
+
+    for raw_row in reader:
+        try:
+            tx_date = raw_row[date_column].strip()
+            description = raw_row[description_column].strip()
+            amount_str = raw_row[amount_column].strip().replace(",", "").replace("$", "")
+            if not tx_date or not description or not amount_str:
+                skipped += 1
+                continue
+            amount = float(amount_str)
+        except (KeyError, ValueError):
+            skipped += 1
+            continue
+
+        category = None
+        if category_column and raw_row.get(category_column):
+            category = raw_row[category_column].strip() or None
+        if not category:
+            category = auto_categorize(conn, description)
+        if not category:
+            category = "Uncategorized"
+
+        conn.execute(
+            """
+            INSERT INTO transactions (account_id, date, description, amount, category, import_batch_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (account_id, tx_date, description, amount, category, batch_id),
+        )
+        imported += 1
+
+    return ImportResult(
+        import_batch_id=batch_id,
+        rows_imported=imported,
+        rows_skipped=skipped,
+        account_id=account_id,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Transactions
+# ---------------------------------------------------------------------------
+
+@app.get("/api/transactions", response_model=list[TransactionOut])
+def list_transactions(
+    month: Optional[str] = Query(None, description="Filter by YYYY-MM"),
+    category: Optional[str] = Query(None),
+    account_id: Optional[int] = Query(None),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    query = "SELECT * FROM transactions WHERE 1=1"
+    params: list = []
+    if month:
+        query += " AND date LIKE ?"
+        params.append(f"{month}%")
+    if category:
+        query += " AND category = ?"
+        params.append(category)
+    if account_id is not None:
+        query += " AND account_id = ?"
+        params.append(account_id)
+    query += " ORDER BY date DESC, id DESC"
+
+    rows = conn.execute(query, params).fetchall()
+    return [TransactionOut(**row_to_dict(r)) for r in rows]
+
+
+@app.patch("/api/transactions/{transaction_id}", response_model=TransactionOut)
+def update_transaction_category(
+    transaction_id: int, patch: TransactionPatch, conn: sqlite3.Connection = Depends(get_db)
+):
+    existing = conn.execute("SELECT * FROM transactions WHERE id = ?", (transaction_id,)).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    conn.execute(
+        "UPDATE transactions SET category = ? WHERE id = ?",
+        (patch.category, transaction_id),
+    )
+    row = conn.execute("SELECT * FROM transactions WHERE id = ?", (transaction_id,)).fetchone()
+    return TransactionOut(**row_to_dict(row))
+
+
+# ---------------------------------------------------------------------------
+# Spending summary
+# ---------------------------------------------------------------------------
+
+@app.get("/api/spending/summary")
+def spending_summary(
+    month: str = Query(..., description="YYYY-MM"),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    by_category_rows = conn.execute(
+        """
+        SELECT category, SUM(amount) AS total, COUNT(*) AS count
+        FROM transactions
+        WHERE date LIKE ?
+        GROUP BY category
+        ORDER BY total ASC
+        """,
+        (f"{month}%",),
+    ).fetchall()
+
+    by_account_rows = conn.execute(
+        """
+        SELECT a.id AS account_id, a.name AS account_name, a.type AS account_type,
+               SUM(t.amount) AS total, COUNT(*) AS count
+        FROM transactions t
+        JOIN accounts a ON a.id = t.account_id
+        WHERE t.date LIKE ?
+        GROUP BY a.id
+        ORDER BY total ASC
+        """,
+        (f"{month}%",),
+    ).fetchall()
+
+    return {
+        "month": month,
+        "by_category": [row_to_dict(r) for r in by_category_rows],
+        "by_account": [row_to_dict(r) for r in by_account_rows],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Budgets
+# ---------------------------------------------------------------------------
+
+@app.get("/api/budgets", response_model=list[BudgetOut])
+def list_budgets(
+    month: Optional[str] = Query(None, description="Filter by YYYY-MM"),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    query = """
+        SELECT b.*, c.name AS category_name
+        FROM budgets b
+        JOIN categories c ON c.id = b.category_id
+        WHERE 1=1
+    """
+    params: list = []
+    if month:
+        query += " AND b.month = ?"
+        params.append(month)
+    query += " ORDER BY b.month DESC, c.name"
+    rows = conn.execute(query, params).fetchall()
+    return [BudgetOut(**row_to_dict(r)) for r in rows]
+
+
+@app.post("/api/budgets", response_model=BudgetOut)
+def create_or_update_budget(budget: BudgetIn, conn: sqlite3.Connection = Depends(get_db)):
+    category = conn.execute("SELECT id FROM categories WHERE id = ?", (budget.category_id,)).fetchone()
+    if category is None:
+        raise HTTPException(status_code=404, detail="category_id not found")
+
+    conn.execute(
+        """
+        INSERT INTO budgets (category_id, month, amount)
+        VALUES (?, ?, ?)
+        ON CONFLICT (category_id, month) DO UPDATE SET amount = excluded.amount
+        """,
+        (budget.category_id, budget.month, budget.amount),
+    )
+    row = conn.execute(
+        """
+        SELECT b.*, c.name AS category_name
+        FROM budgets b
+        JOIN categories c ON c.id = b.category_id
+        WHERE b.category_id = ? AND b.month = ?
+        """,
+        (budget.category_id, budget.month),
+    ).fetchone()
+    return BudgetOut(**row_to_dict(row))
+
+
+# ---------------------------------------------------------------------------
+# Net worth
+# ---------------------------------------------------------------------------
+
+@app.get("/api/networth")
+def list_networth(
+    month: Optional[str] = Query(None, description="Filter by YYYY-MM"),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    query = """
+        SELECT n.*, a.name AS account_name, a.type AS account_type
+        FROM net_worth_snapshots n
+        JOIN accounts a ON a.id = n.account_id
+        WHERE 1=1
+    """
+    params: list = []
+    if month:
+        query += " AND n.month = ?"
+        params.append(month)
+    query += " ORDER BY n.month, a.name"
+    rows = conn.execute(query, params).fetchall()
+    snapshots = [row_to_dict(r) for r in rows]
+
+    liability_types = {"credit", "loan"}
+    totals_by_month: dict[str, float] = {}
+    for s in snapshots:
+        sign = -1 if s["account_type"] in liability_types else 1
+        totals_by_month[s["month"]] = totals_by_month.get(s["month"], 0.0) + sign * s["balance"]
+
+    net_worth_by_month = [
+        {"month": m, "net_worth": round(v, 2)} for m, v in sorted(totals_by_month.items())
+    ]
+
+    return {"snapshots": snapshots, "net_worth_by_month": net_worth_by_month}
+
+
+@app.post("/api/networth", response_model=NetWorthSnapshotOut)
+def create_or_update_networth(snapshot: NetWorthSnapshotIn, conn: sqlite3.Connection = Depends(get_db)):
+    account = conn.execute("SELECT id FROM accounts WHERE id = ?", (snapshot.account_id,)).fetchone()
+    if account is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+
+    conn.execute(
+        """
+        INSERT INTO net_worth_snapshots (month, account_id, balance)
+        VALUES (?, ?, ?)
+        ON CONFLICT (month, account_id) DO UPDATE SET balance = excluded.balance
+        """,
+        (snapshot.month, snapshot.account_id, snapshot.balance),
+    )
+    row = conn.execute(
+        """
+        SELECT n.*, a.name AS account_name, a.type AS account_type
+        FROM net_worth_snapshots n
+        JOIN accounts a ON a.id = n.account_id
+        WHERE n.month = ? AND n.account_id = ?
+        """,
+        (snapshot.month, snapshot.account_id),
+    ).fetchone()
+    return NetWorthSnapshotOut(**row_to_dict(row))
+
+
+# ---------------------------------------------------------------------------
+# Retirement assumptions + projection
+# ---------------------------------------------------------------------------
+
+@app.get("/api/retirement", response_model=Optional[RetirementAssumptionsOut])
+def get_retirement(conn: sqlite3.Connection = Depends(get_db)):
+    row = conn.execute(
+        "SELECT * FROM retirement_assumptions ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return None
+    data = row_to_dict(row)
+    projection = compute_projection(
+        current_balance=data["current_balance"],
+        monthly_contribution=data["monthly_contribution"],
+        annual_return_pct=data["annual_return_pct"],
+        current_age=data["current_age"],
+        retirement_age=data["retirement_age"],
+    )
+    return RetirementAssumptionsOut(**data, projection=projection)
+
+
+@app.post("/api/retirement", response_model=RetirementAssumptionsOut)
+def create_retirement(assumptions: RetirementAssumptionsIn, conn: sqlite3.Connection = Depends(get_db)):
+    if assumptions.retirement_age < assumptions.current_age:
+        raise HTTPException(status_code=400, detail="retirement_age must be >= current_age")
+
+    updated_at = datetime.utcnow().isoformat()
+    cur = conn.execute(
+        """
+        INSERT INTO retirement_assumptions
+            (current_balance, monthly_contribution, annual_return_pct, current_age, retirement_age, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            assumptions.current_balance,
+            assumptions.monthly_contribution,
+            assumptions.annual_return_pct,
+            assumptions.current_age,
+            assumptions.retirement_age,
+            updated_at,
+        ),
+    )
+    row = conn.execute(
+        "SELECT * FROM retirement_assumptions WHERE id = ?", (cur.lastrowid,)
+    ).fetchone()
+    data = row_to_dict(row)
+    projection = compute_projection(
+        current_balance=data["current_balance"],
+        monthly_contribution=data["monthly_contribution"],
+        annual_return_pct=data["annual_return_pct"],
+        current_age=data["current_age"],
+        retirement_age=data["retirement_age"],
+    )
+    return RetirementAssumptionsOut(**data, projection=projection)
+
+
+@app.get("/")
+def root():
+    return {"status": "ok", "service": "hinds-finance-dashboard-api"}
