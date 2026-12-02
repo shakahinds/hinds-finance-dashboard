@@ -154,14 +154,19 @@
 </head>
 <body>
 
-<!-- ═══════════════ PIN GATE MODAL ═══════════════ -->
+<!-- ═══════════════ LOGIN GATE ═══════════════ -->
 <div class="pin-overlay active" id="pin-overlay">
   <div class="pin-box">
     <h3>🔒 Hinds Finance Dashboard</h3>
-    <p>Enter the 4-digit PIN to unlock</p>
-    <input type="text" class="pin-input" id="pin-input" maxlength="4" placeholder="••••" inputmode="numeric" onkeydown="if(event.key==='Enter')submitPin()">
-    <div class="pin-error" id="pin-error"></div>
-    <button class="pin-btn" onclick="submitPin()">Unlock</button>
+    <p>Sign in to continue</p>
+    <form id="login-form" autocomplete="on">
+      <input type="text" class="pin-input" id="login-username" name="username"
+             placeholder="Username" autocomplete="username" style="margin-bottom:0.5rem;">
+      <input type="password" class="pin-input" id="login-password" name="password"
+             placeholder="Password" autocomplete="current-password">
+      <div class="pin-error" id="pin-error"></div>
+      <button type="submit" class="pin-btn">Sign In</button>
+    </form>
   </div>
 </div>
 
@@ -413,22 +418,32 @@
   }
 
   // ═══════════════════════════════════════════
-  //  PIN GATE
-  //  TODO: move PIN verification server-side (e.g. POST /api/auth/verify)
-  //  once an auth endpoint exists on the backend. Hardcoded for now.
+  //  LOGIN
   // ═══════════════════════════════════════════
-  const HARDCODED_PIN = '1234';
-
-  function submitPin() {
-    const pin = document.getElementById('pin-input').value;
-    if (pin === HARDCODED_PIN) {
+  document.getElementById('login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const username = document.getElementById('login-username').value.trim();
+    const password = document.getElementById('login-password').value;
+    const errorEl = document.getElementById('pin-error');
+    errorEl.textContent = '';
+    try {
+      const resp = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ username, password }),
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: 'Login failed' }));
+        throw new Error(err.detail || 'Login failed');
+      }
       document.getElementById('pin-overlay').classList.remove('active');
       document.getElementById('app').style.display = 'block';
       initApp();
-    } else {
-      document.getElementById('pin-error').textContent = 'Wrong PIN. Try again.';
+    } catch (err) {
+      errorEl.textContent = err.message || 'Invalid username or password.';
     }
-  }
+  });
 
   // ═══════════════════════════════════════════
   //  TOAST
@@ -447,6 +462,7 @@
     try {
       const resp = await fetch(url, {
         headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+        credentials: 'include',
         ...options,
       });
       if (!resp.ok) {
@@ -900,7 +916,7 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
-    setTimeout(() => document.getElementById('pin-input').focus(), 100);
+    setTimeout(() => document.getElementById('login-username').focus(), 100);
   });
 </script>
 </body>

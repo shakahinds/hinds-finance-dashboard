@@ -90,6 +90,23 @@ CREATE TABLE IF NOT EXISTS retirement_assumptions (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    salt TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    FOREIGN KEY (username) REFERENCES users (username) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions (account_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions (date);
 CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions (category);
@@ -129,3 +146,31 @@ def init_db() -> None:
                     "INSERT INTO categories (name, is_income) VALUES (?, ?)",
                     (name, is_income),
                 )
+        _seed_users(conn)
+
+
+def _seed_users(conn: sqlite3.Connection) -> None:
+    """Seed shaka/candy user accounts on first run only.
+
+    Initial passwords come from env vars (FINANCE_PIN_SHAKA / FINANCE_PIN_CANDY),
+    set once in a local, gitignored .env file — never hardcoded, never committed.
+    If a user already exists, this is a no-op for them (does not reset passwords).
+    """
+    from backend.auth import hash_password  # local import avoids a circular import at module load
+
+    seeds = [
+        ("shaka", "Shaka", os.environ.get("FINANCE_PIN_SHAKA")),
+        ("candy", "Candy", os.environ.get("FINANCE_PIN_CANDY")),
+    ]
+    for username, display_name, password in seeds:
+        exists = conn.execute(
+            "SELECT 1 FROM users WHERE username = ?", (username,)
+        ).fetchone()
+        if exists or not password:
+            continue
+        password_hash, salt = hash_password(password)
+        conn.execute(
+            "INSERT INTO users (username, display_name, password_hash, salt, created_at) "
+            "VALUES (?, ?, ?, ?, datetime('now'))",
+            (username, display_name, password_hash, salt),
+        )

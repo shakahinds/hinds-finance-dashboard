@@ -9,11 +9,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Query, UploadFile
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from backend.auth import authenticate, create_session, delete_session, get_session_user
 from backend.database import get_connection, init_db
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -74,6 +75,27 @@ app.add_middleware(
 def serve_dashboard():
     """Serve the single-page frontend."""
     return FileResponse(FRONTEND_DIR / "index.html")
+
+
+# Paths reachable without a valid session: the page shell itself, the login
+# endpoint, and FastAPI's own docs/openapi (handy for local debugging).
+_AUTH_EXEMPT_PATHS = {"/", "/api/auth/login", "/docs", "/openapi.json", "/redoc"}
+
+
+@app.middleware("http")
+async def require_session(request: Request, call_next):
+    if request.url.path not in _AUTH_EXEMPT_PATHS and request.url.path.startswith("/api/"):
+        token = request.cookies.get("session_token")
+        conn = get_connection()
+        try:
+            username = get_session_user(conn, token)
+            conn.commit()  # persists a lazily-expired session cleanup, if any
+        finally:
+            conn.close()
+        if username is None:
+            return JSONResponse(status_code=401, content={"detail": "Not authenticated"})
+        request.state.username = username
+    return await call_next(request)
 
 
 def get_db():
@@ -239,6 +261,54 @@ def compute_projection(
         )
 
     return projection
+
+
+# ---------------------------------------------------------------------------
+# Auth
+# ---------------------------------------------------------------------------
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class LoginOut(BaseModel):
+    username: str
+    display_name: str
+
+
+@app.post("/api/auth/login", response_model=LoginOut)
+def login(credentials: LoginIn, response: Response, conn: sqlite3.Connection = Depends(get_db)):
+    if not authenticate(conn, credentials.username, credentials.password):
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+    token = create_session(conn, credentials.username)
+    user = conn.execute(
+        "SELECT display_name FROM users WHERE username = ?", (credentials.username,)
+    ).fetchone()
+    response.set_cookie(
+        key="session_token",
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=60 * 60 * 24 * 14,  # 2 weeks, matches backend.auth.SESSION_TTL_HOURS
+    )
+    return LoginOut(username=credentials.username, display_name=user["display_name"])
+
+
+@app.post("/api/auth/logout")
+def logout(
+    response: Response,
+    session_token: Optional[str] = Cookie(None),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    delete_session(conn, session_token)
+    response.delete_cookie("session_token")
+    return {"status": "ok"}
+
+
+@app.get("/api/auth/me")
+def whoami(request: Request):
+    return {"username": getattr(request.state, "username", None)}
 
 
 # ---------------------------------------------------------------------------
@@ -649,8 +719,3 @@ def create_retirement(assumptions: RetirementAssumptionsIn, conn: sqlite3.Connec
         retirement_age=data["retirement_age"],
     )
     return RetirementAssumptionsOut(**data, projection=projection)
-
-
-@app.get("/")
-def root():
-    return {"status": "ok", "service": "hinds-finance-dashboard-api"}
