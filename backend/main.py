@@ -114,7 +114,9 @@ def get_db():
 
 class AccountIn(BaseModel):
     name: str
-    type: str = Field(description="checking | savings | credit | investment | retirement | loan")
+    type: str = Field(
+        description="checking | savings | credit | investment | retirement | loan | real_estate"
+    )
     owner: Optional[str] = None
 
 
@@ -159,6 +161,18 @@ class ImportResult(BaseModel):
     rows_imported: int
     rows_skipped: int
     account_id: int
+
+
+class HoldingOut(BaseModel):
+    id: int
+    account_id: int
+    symbol: str
+    description: Optional[str] = None
+    shares: Optional[float] = None
+    price: Optional[float] = None
+    value: Optional[float] = None
+    as_of_date: str
+    import_batch_id: Optional[str] = None
 
 
 class BudgetIn(BaseModel):
@@ -323,7 +337,7 @@ def list_accounts(conn: sqlite3.Connection = Depends(get_db)):
 
 @app.post("/api/accounts", response_model=AccountOut)
 def create_account(account: AccountIn, conn: sqlite3.Connection = Depends(get_db)):
-    valid_types = {"checking", "savings", "credit", "investment", "retirement", "loan"}
+    valid_types = {"checking", "savings", "credit", "investment", "retirement", "loan", "real_estate"}
     if account.type not in valid_types:
         raise HTTPException(status_code=400, detail=f"type must be one of {sorted(valid_types)}")
     cur = conn.execute(
@@ -469,6 +483,133 @@ def import_csv(
 
 
 # ---------------------------------------------------------------------------
+# Holdings (brokerage/IRA positions, imported per account + as-of date)
+# ---------------------------------------------------------------------------
+
+def _parse_number(raw: Optional[str]) -> Optional[float]:
+    """Parse a brokerage-export numeric cell ('1,234.56', '$98.20') to float, None if blank."""
+    if raw is None:
+        return None
+    cleaned = raw.strip().replace(",", "").replace("$", "")
+    if not cleaned:
+        return None
+    return float(cleaned)
+
+
+@app.post("/api/import/holdings", response_model=ImportResult)
+def import_holdings(
+    file: UploadFile,
+    account_id: int = Query(..., description="Account to attach imported holdings to"),
+    as_of_date: Optional[str] = Query(
+        None, description="As-of date for these holdings (YYYY-MM-DD); defaults to today"
+    ),
+    symbol_column: str = Query("symbol", description="CSV header name for the ticker symbol"),
+    description_column: Optional[str] = Query(
+        None, description="Optional CSV header name for the security description"
+    ),
+    shares_column: Optional[str] = Query(
+        None, description="Optional CSV header name for the share count"
+    ),
+    price_column: Optional[str] = Query(
+        None, description="Optional CSV header name for the per-share price"
+    ),
+    value_column: Optional[str] = Query(
+        None, description="Optional CSV header name for the market value"
+    ),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    # Sync `def` for the same reason as import_csv: FastAPI runs it in a
+    # threadpool, and get_connection() opens with check_same_thread=False so
+    # it works regardless of which thread the middleware stack schedules it on.
+    account = conn.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if account is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+
+    if as_of_date is None:
+        as_of_date = datetime.now().strftime("%Y-%m-%d")
+    else:
+        try:
+            as_of_date = normalize_date(as_of_date)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="as_of_date must be YYYY-MM-DD")
+
+    raw_bytes = file.file.read()
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw_bytes.decode("latin-1")
+
+    reader = csv.DictReader(io.StringIO(text))
+    if reader.fieldnames is None:
+        raise HTTPException(status_code=400, detail="CSV file has no header row")
+
+    required = [symbol_column]
+    optional = [c for c in (description_column, shares_column, price_column, value_column) if c]
+    missing = [col for col in required + optional if col not in reader.fieldnames]
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail=f"CSV is missing expected column(s) {missing}. Found columns: {reader.fieldnames}",
+        )
+
+    batch_id = str(uuid.uuid4())
+    imported = 0
+    skipped = 0
+
+    for raw_row in reader:
+        try:
+            symbol = (raw_row.get(symbol_column) or "").strip()
+            if not symbol:
+                skipped += 1
+                continue
+            description = None
+            if description_column:
+                description = (raw_row.get(description_column) or "").strip() or None
+            shares = _parse_number(raw_row.get(shares_column)) if shares_column else None
+            price = _parse_number(raw_row.get(price_column)) if price_column else None
+            value = _parse_number(raw_row.get(value_column)) if value_column else None
+        except ValueError:
+            skipped += 1
+            continue
+
+        if value is None and shares is not None and price is not None:
+            value = round(shares * price, 2)
+
+        conn.execute(
+            """
+            INSERT INTO holdings
+                (account_id, symbol, description, shares, price, value, as_of_date, import_batch_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (account_id, symbol, description, shares, price, value, as_of_date, batch_id),
+        )
+        imported += 1
+
+    return ImportResult(
+        import_batch_id=batch_id,
+        rows_imported=imported,
+        rows_skipped=skipped,
+        account_id=account_id,
+    )
+
+
+@app.get("/api/holdings", response_model=list[HoldingOut])
+def list_holdings(
+    account_id: int = Query(..., description="Account whose holdings to list"),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    rows = conn.execute(
+        """
+        SELECT * FROM holdings
+        WHERE account_id = ?
+        ORDER BY as_of_date DESC, symbol, id
+        """,
+        (account_id,),
+    ).fetchall()
+    return [HoldingOut(**row_to_dict(r)) for r in rows]
+
+
+# ---------------------------------------------------------------------------
 # Transactions
 # ---------------------------------------------------------------------------
 
@@ -607,7 +748,9 @@ def create_or_update_budget(budget: BudgetIn, conn: sqlite3.Connection = Depends
 
 @app.get("/api/networth")
 def list_networth(
-    month: Optional[str] = Query(None, description="Filter by YYYY-MM"),
+    month: Optional[str] = Query(None, description="Filter by a single YYYY-MM"),
+    start_month: Optional[str] = Query(None, description="Range start, YYYY-MM inclusive"),
+    end_month: Optional[str] = Query(None, description="Range end, YYYY-MM inclusive"),
     conn: sqlite3.Connection = Depends(get_db),
 ):
     query = """
@@ -620,6 +763,14 @@ def list_networth(
     if month:
         query += " AND n.month = ?"
         params.append(month)
+    # YYYY-MM strings sort lexicographically in date order, so plain string
+    # comparison implements the inclusive range filter correctly.
+    if start_month:
+        query += " AND n.month >= ?"
+        params.append(start_month)
+    if end_month:
+        query += " AND n.month <= ?"
+        params.append(end_month)
     query += " ORDER BY n.month, a.name"
     rows = conn.execute(query, params).fetchall()
     snapshots = [row_to_dict(r) for r in rows]
@@ -634,7 +785,42 @@ def list_networth(
         {"month": m, "net_worth": round(v, 2)} for m, v in sorted(totals_by_month.items())
     ]
 
-    return {"snapshots": snapshots, "net_worth_by_month": net_worth_by_month}
+    # Totals and per-type breakdown from the LATEST month present in the
+    # filtered result set (one snapshot per account per month, enforced by the
+    # UNIQUE(month, account_id) constraint — so this is the latest snapshot per
+    # account, not a sum across months).
+    assets_total = 0.0
+    liabilities_total = 0.0
+    asset_totals_by_type: dict[str, float] = {}
+    if snapshots:
+        latest_month = max(s["month"] for s in snapshots)
+        for s in snapshots:
+            if s["month"] != latest_month:
+                continue
+            if s["account_type"] in liability_types:
+                liabilities_total += s["balance"]
+            else:
+                assets_total += s["balance"]
+                asset_totals_by_type[s["account_type"]] = (
+                    asset_totals_by_type.get(s["account_type"], 0.0) + s["balance"]
+                )
+
+    by_type = [
+        {"type": t, "total": round(v, 2)} for t, v in sorted(asset_totals_by_type.items())
+    ]
+    if liabilities_total:
+        by_type.append({"type": "liabilities", "total": round(-liabilities_total, 2)})
+
+    return {
+        "snapshots": snapshots,
+        "net_worth_by_month": net_worth_by_month,
+        "totals": {
+            "assets": round(assets_total, 2),
+            "liabilities": round(liabilities_total, 2),
+            "net_worth": round(assets_total - liabilities_total, 2),
+        },
+        "by_type": by_type,
+    }
 
 
 @app.post("/api/networth", response_model=NetWorthSnapshotOut)

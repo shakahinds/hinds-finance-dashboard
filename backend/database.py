@@ -43,7 +43,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    type TEXT NOT NULL CHECK (type IN ('checking', 'savings', 'credit', 'investment', 'retirement', 'loan')),
+    type TEXT NOT NULL CHECK (type IN ('checking', 'savings', 'credit', 'investment', 'retirement', 'loan', 'real_estate')),
     owner TEXT
 );
 
@@ -89,6 +89,19 @@ CREATE TABLE IF NOT EXISTS net_worth_snapshots (
     UNIQUE (month, account_id)
 );
 
+CREATE TABLE IF NOT EXISTS holdings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL,
+    symbol TEXT NOT NULL,
+    description TEXT,
+    shares REAL,
+    price REAL,
+    value REAL,
+    as_of_date TEXT NOT NULL,
+    import_batch_id TEXT,
+    FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS retirement_assumptions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     current_balance REAL NOT NULL,
@@ -122,6 +135,8 @@ CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions (category);
 CREATE INDEX IF NOT EXISTS idx_category_rules_category_id ON category_rules (category_id);
 CREATE INDEX IF NOT EXISTS idx_budgets_month ON budgets (month);
 CREATE INDEX IF NOT EXISTS idx_net_worth_snapshots_month ON net_worth_snapshots (month);
+CREATE INDEX IF NOT EXISTS idx_holdings_account_id ON holdings (account_id);
+CREATE INDEX IF NOT EXISTS idx_holdings_as_of_date ON holdings (as_of_date);
 """
 
 
@@ -144,10 +159,45 @@ DEFAULT_CATEGORIES = [
 ]
 
 
+def _migrate_accounts_type_check(conn: sqlite3.Connection) -> None:
+    """Rebuild the accounts table if its CHECK constraint predates 'real_estate'.
+
+    SQLite cannot ALTER a CHECK constraint in place, so existing databases need
+    the standard rebuild-and-rename dance. No-op for fresh databases (SCHEMA
+    already includes real_estate) and for databases already migrated.
+    """
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'accounts'"
+    ).fetchone()
+    if row is None or "real_estate" in (row["sql"] or ""):
+        return
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.executescript(
+            """
+            BEGIN;
+            CREATE TABLE accounts_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                type TEXT NOT NULL CHECK (type IN ('checking', 'savings', 'credit', 'investment', 'retirement', 'loan', 'real_estate')),
+                owner TEXT
+            );
+            INSERT INTO accounts_new (id, name, type, owner)
+                SELECT id, name, type, owner FROM accounts;
+            DROP TABLE accounts;
+            ALTER TABLE accounts_new RENAME TO accounts;
+            COMMIT;
+            """
+        )
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
 def init_db() -> None:
-    """Create all tables (if they do not already exist) and seed default categories."""
+    """Create all tables (if they do not already exist), run migrations, and seed default categories."""
     with get_db() as conn:
         conn.executescript(SCHEMA)
+        _migrate_accounts_type_check(conn)
         existing = {row["name"] for row in conn.execute("SELECT name FROM categories")}
         for name, is_income in DEFAULT_CATEGORIES:
             if name not in existing:

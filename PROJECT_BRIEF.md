@@ -61,6 +61,30 @@ Monthly workflow: export CSVs from bank/credit card portals, upload them here, r
 - No multi-currency
 - No tax calculations
 - No Monte Carlo — single deterministic projection line is enough for v1
+- No live Zillow API integration — Zillow has no public free API; Zestimate values
+  are entered manually by the user (typed in from the Zillow website periodically)
+
+## v2 Features (in progress)
+
+### Dark theme
+Site-wide dark color palette (replaces the current light Apple-style theme).
+
+### Net Worth tab — overhauled
+- Date-range selector: This Month, Last Month, 90 Days, 1 Year, YTD, Last Year, Custom
+- Trend chart respects the selected range
+- Prominent Assets total / Liabilities total / Net Worth summary cards
+- Breakdown list grouped by account type
+
+### Investments tab (new)
+- Lists investment/retirement/real-estate accounts with current value
+- Brokerage/IRA holdings import: CSV upload (symbol, shares, price columns — flexible
+  mapping like the transaction importer), stored per account + as-of date
+- Real estate: manual value entry (no live Zillow API — see non-goals), tracked as
+  a net worth snapshot like any other asset account
+- `accounts.type` gains a new value: `real_estate` (counts as an asset, like `investment`)
+
+## Data Model additions (v2)
+- `holdings` — id, account_id, symbol, description, shares, price, value, as_of_date, import_batch_id
 
 ## Status
 Scaffolding in progress — see git log for build history.
