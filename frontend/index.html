@@ -6,18 +6,19 @@
 <title>Hinds Family Finance Dashboard</title>
 <style>
   :root {
-    --bg: #f5f5f7;
-    --card: #ffffff;
-    --text: #1d1d1f;
-    --muted: #86868b;
-    --border: #d2d2d7;
+    --bg: #121214;
+    --card: #1c1c1e;
+    --text: #f2f2f7;
+    --muted: #8e8e93;
+    --border: #38383a;
     --accent: #3498db;
     --accent-dark: #2980b9;
-    --good: #27ae60;
-    --bad: #e74c3c;
-    --warn: #f39c12;
-    --shadow: 0 2px 12px rgba(0,0,0,0.08);
+    --good: #30d158;
+    --bad: #ff453a;
+    --warn: #ff9f0a;
+    --shadow: 0 2px 12px rgba(0,0,0,0.4);
     --radius: 16px;
+    color-scheme: dark;
   }
 
   * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -42,7 +43,7 @@
   .pin-input {
     font-size: 2rem; width: 140px; text-align: center; padding: 0.5rem;
     border: 2px solid var(--border); border-radius: 12px; outline: none;
-    letter-spacing: 0.75rem;
+    letter-spacing: 0.75rem; background: var(--bg); color: var(--text);
   }
   .pin-input:focus { border-color: var(--accent); }
   .pin-btn {
@@ -99,7 +100,7 @@
   }
   .btn:hover { background: var(--accent-dark); }
   .btn.secondary { background: var(--bg); color: var(--text); border: 1px solid var(--border); }
-  .btn.secondary:hover { background: #e8e8ed; }
+  .btn.secondary:hover { background: #2c2c2e; }
   .btn-link { background: none; border: none; color: var(--accent); font-size: 0.85rem; cursor: pointer; margin-top: 0.5rem; }
 
   .form-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 1rem; }
@@ -144,7 +145,8 @@
 
   .toast {
     position: fixed; bottom: 2rem; left: 50%; transform: translateX(-50%);
-    background: #333; color: white; padding: 0.75rem 1.5rem; border-radius: 12px;
+    background: #2c2c2e; color: var(--text); border: 1px solid var(--border);
+    padding: 0.75rem 1.5rem; border-radius: 12px;
     font-size: 0.9rem; opacity: 0; transition: opacity 0.3s; z-index: 200; pointer-events: none;
   }
   .toast.show { opacity: 1; }
@@ -181,6 +183,7 @@
       <button class="tab-btn active" data-tab="spending" onclick="showTab('spending')">Spending</button>
       <button class="tab-btn" data-tab="budget" onclick="showTab('budget')">Budget</button>
       <button class="tab-btn" data-tab="networth" onclick="showTab('networth')">Net Worth</button>
+      <button class="tab-btn" data-tab="investments" onclick="showTab('investments')">Investments</button>
       <button class="tab-btn" data-tab="retirement" onclick="showTab('retirement')">Retirement</button>
     </nav>
   </div>
@@ -211,6 +214,7 @@
                   <option value="investment">Investment</option>
                   <option value="retirement">Retirement</option>
                   <option value="loan">Loan</option>
+                  <option value="real_estate">Real Estate</option>
                 </select>
               </div>
             </div>
@@ -319,6 +323,7 @@
                   <option value="investment">Investment</option>
                   <option value="retirement">Retirement</option>
                   <option value="loan">Loan</option>
+                  <option value="real_estate">Real Estate</option>
                 </select>
               </div>
             </div>
@@ -340,6 +345,34 @@
         </form>
       </div>
 
+      <div class="card">
+        <h2>🗓️ Date Range</h2>
+        <div class="form-row">
+          <div>
+            <label for="nw-range">Range</label>
+            <select id="nw-range" onchange="onNetWorthRangeChange()">
+              <option value="this_month">This Month</option>
+              <option value="last_month">Last Month</option>
+              <option value="90_days">90 Days</option>
+              <option value="1_year" selected>1 Year</option>
+              <option value="ytd">YTD</option>
+              <option value="last_year">Last Year</option>
+              <option value="custom">Custom Range</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row" id="nw-custom-range" style="display:none; margin-top:0.75rem;">
+          <div>
+            <label for="nw-range-start">Start month</label>
+            <input type="month" id="nw-range-start" onchange="loadNetWorthData()">
+          </div>
+          <div>
+            <label for="nw-range-end">End month</label>
+            <input type="month" id="nw-range-end" onchange="loadNetWorthData()">
+          </div>
+        </div>
+      </div>
+
       <div class="stat-row">
         <div class="stat-box assets"><div class="label">Total Assets</div><div class="value" id="nw-total-assets">—</div></div>
         <div class="stat-box liabilities"><div class="label">Total Liabilities</div><div class="value" id="nw-total-liabilities">—</div></div>
@@ -347,8 +380,104 @@
       </div>
 
       <div class="card" style="margin-top:1.5rem;">
+        <h2>🧮 Breakdown by Account Type</h2>
+        <table>
+          <thead><tr><th>Type</th><th>Total</th></tr></thead>
+          <tbody id="nw-by-type-tbody">
+            <tr><td colspan="2" class="empty-state">No data for this range.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
         <h2>📈 Net Worth Over Time</h2>
         <canvas id="networth-line-chart" height="280"></canvas>
+      </div>
+    </section>
+
+    <!-- ═══════════ INVESTMENTS TAB ═══════════ -->
+    <section id="tab-investments" class="tab-page">
+
+      <div class="card">
+        <h2>💼 Investment Accounts</h2>
+        <table>
+          <thead>
+            <tr><th>Account</th><th>Type</th><th>Owner</th><th>Latest Balance</th><th>As of</th></tr>
+          </thead>
+          <tbody id="inv-accounts-tbody">
+            <tr><td colspan="5" class="empty-state">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>📥 Import Brokerage Holdings</h2>
+        <form id="holdings-import-form" onsubmit="submitHoldingsImport(event)">
+          <label for="hold-account">Account (investment / retirement)</label>
+          <select id="hold-account" required></select>
+
+          <label for="hold-file">CSV file</label>
+          <input type="file" id="hold-file" accept=".csv" required>
+
+          <div class="form-row">
+            <div>
+              <label for="hold-symbol-col">Symbol column name</label>
+              <input type="text" id="hold-symbol-col" value="Symbol">
+            </div>
+            <div>
+              <label for="hold-shares-col">Shares column name</label>
+              <input type="text" id="hold-shares-col" value="Shares">
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
+              <label for="hold-price-col">Price column name</label>
+              <input type="text" id="hold-price-col" value="Price">
+            </div>
+            <div>
+              <label for="hold-desc-col">Description column name (optional)</label>
+              <input type="text" id="hold-desc-col" placeholder="e.g. Description">
+            </div>
+          </div>
+
+          <button type="submit" class="btn">Import Holdings</button>
+          <div class="status-msg" id="hold-status"></div>
+        </form>
+
+        <div id="holdings-table-wrap" style="display:none; margin-top:1.5rem;">
+          <h3 id="holdings-table-title">Holdings</h3>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr><th>Symbol</th><th>Description</th><th>Shares</th><th>Price</th><th>Value</th><th>As of</th></tr>
+              </thead>
+              <tbody id="holdings-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>🏠 Real Estate</h2>
+        <form id="realestate-form" onsubmit="submitRealEstate(event)">
+          <label for="re-account">Real estate account</label>
+          <select id="re-account" required></select>
+          <button type="button" class="btn-link" onclick="toggleInline('re-new-account')">+ Create a new real estate account</button>
+          <div class="inline-fields" id="re-new-account">
+            <label>New account name</label>
+            <input type="text" id="re-new-account-name" placeholder="e.g. 123 Main St">
+            <button type="button" class="btn secondary" onclick="createRealEstateAccount()">Create Account</button>
+          </div>
+
+          <label for="re-value">Zestimate value (enter manually from zillow.com)</label>
+          <input type="number" id="re-value" step="0.01" required style="max-width:260px;">
+          <p style="font-size:0.8rem; color:var(--muted); margin-top:0.5rem;">
+            (No live Zillow integration available — Zillow does not offer a public API;
+            update this manually whenever you check your Zestimate.)
+          </p>
+          <button type="submit" class="btn">Save Current Value</button>
+          <div class="status-msg" id="re-status"></div>
+        </form>
       </div>
     </section>
 
@@ -490,6 +619,7 @@
     if (name === 'spending') loadSpendingTab();
     if (name === 'budget') loadBudgetTab();
     if (name === 'networth') loadNetWorthTab();
+    if (name === 'investments') loadInvestmentsTab();
     if (name === 'retirement') loadRetirementTab();
   }
 
@@ -508,15 +638,25 @@
   }
 
   function renderAccountSelects() {
-    const opts = accounts.length
-      ? accounts.map(a => `<option value="${a.id}">${a.name} (${a.type})</option>`).join('')
-      : '<option value="">No accounts yet — create one below</option>';
-    ['csv-account', 'nw-account'].forEach(id => {
+    const optionsFor = (list, emptyMsg) => list.length
+      ? list.map(a => `<option value="${a.id}">${a.name} (${a.type})</option>`).join('')
+      : `<option value="">${emptyMsg}</option>`;
+
+    const fill = (id, list, emptyMsg) => {
       const el = document.getElementById(id);
       const prev = el.value;
-      el.innerHTML = opts;
-      if (accounts.some(a => String(a.id) === prev)) el.value = prev;
-    });
+      el.innerHTML = optionsFor(list, emptyMsg);
+      if (list.some(a => String(a.id) === prev)) el.value = prev;
+    };
+
+    fill('csv-account', accounts, 'No accounts yet — create one below');
+    fill('nw-account', accounts, 'No accounts yet — create one below');
+    fill('hold-account',
+         accounts.filter(a => a.type === 'investment' || a.type === 'retirement'),
+         'No investment/retirement accounts yet');
+    fill('re-account',
+         accounts.filter(a => a.type === 'real_estate'),
+         'No real estate accounts yet — create one below');
   }
 
   async function loadCategories() {
@@ -752,29 +892,100 @@
   // ═══════════════════════════════════════════
   //  NET WORTH TAB
   // ═══════════════════════════════════════════
+  function monthStr(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  function monthsAgo(n) {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth() - n, 1);
+  }
+
+  function netWorthRange() {
+    const range = document.getElementById('nw-range').value;
+    const now = new Date();
+    switch (range) {
+      case 'this_month':
+        return { start: monthStr(now), end: monthStr(now) };
+      case 'last_month': {
+        const lm = monthsAgo(1);
+        return { start: monthStr(lm), end: monthStr(lm) };
+      }
+      case '90_days':
+        return { start: monthStr(monthsAgo(3)), end: monthStr(now) };
+      case '1_year':
+        return { start: monthStr(monthsAgo(12)), end: monthStr(now) };
+      case 'ytd':
+        return { start: `${now.getFullYear()}-01`, end: monthStr(now) };
+      case 'last_year': {
+        const y = now.getFullYear() - 1;
+        return { start: `${y}-01`, end: `${y}-12` };
+      }
+      case 'custom': {
+        const start = document.getElementById('nw-range-start').value;
+        const end = document.getElementById('nw-range-end').value;
+        if (!start || !end) return null; // wait until both chosen
+        return { start, end };
+      }
+    }
+    return null;
+  }
+
+  function onNetWorthRangeChange() {
+    const isCustom = document.getElementById('nw-range').value === 'custom';
+    document.getElementById('nw-custom-range').style.display = isCustom ? 'grid' : 'none';
+    loadNetWorthData();
+  }
+
   async function loadNetWorthTab() {
     if (!document.getElementById('nw-month').value) {
       document.getElementById('nw-month').value = currentMonthStr();
     }
+    await loadNetWorthData();
+  }
+
+  async function loadNetWorthData() {
+    const range = netWorthRange();
+    if (!range) return; // custom range with missing dates
     try {
-      const data = await apiFetch(`${API}/networth`);
+      const params = new URLSearchParams({ start_month: range.start, end_month: range.end });
+      const data = await apiFetch(`${API}/networth?${params.toString()}`);
       renderNetWorthSummary(data);
+      renderNetWorthByType(data);
       renderNetWorthChart(data);
     } catch (e) { /* toast already shown */ }
   }
 
   function renderNetWorthSummary(data) {
-    const month = currentMonthStr();
-    const liabilityTypes = ['credit', 'loan'];
-    const monthSnapshots = data.snapshots.filter(s => s.month === month);
-    let assets = 0, liabilities = 0;
-    monthSnapshots.forEach(s => {
-      if (liabilityTypes.includes(s.account_type)) liabilities += s.balance;
-      else assets += s.balance;
-    });
-    document.getElementById('nw-total-assets').textContent = `$${assets.toFixed(2)}`;
-    document.getElementById('nw-total-liabilities').textContent = `$${liabilities.toFixed(2)}`;
-    document.getElementById('nw-total-net').textContent = `$${(assets - liabilities).toFixed(2)}`;
+    const totals = data.totals || { assets: 0, liabilities: 0, net_worth: 0 };
+    const fmt = v => `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    document.getElementById('nw-total-assets').textContent = fmt(totals.assets);
+    document.getElementById('nw-total-liabilities').textContent = fmt(totals.liabilities);
+    const netEl = document.getElementById('nw-total-net');
+    netEl.textContent = fmt(totals.net_worth);
+    netEl.style.color = totals.net_worth >= 0 ? 'var(--good)' : 'var(--bad)';
+  }
+
+  const TYPE_LABELS = {
+    checking: 'Checking', savings: 'Savings', credit: 'Credit',
+    investment: 'Investment', retirement: 'Retirement', loan: 'Loan',
+    real_estate: 'Real Estate', liabilities: 'Liabilities',
+  };
+
+  function renderNetWorthByType(data) {
+    const tbody = document.getElementById('nw-by-type-tbody');
+    const byType = data.by_type || [];
+    if (byType.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="2" class="empty-state">No data for this range.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = byType.map(row => {
+      const cls = row.total < 0 ? 'amount-neg' : 'amount-pos';
+      return `<tr>
+        <td>${TYPE_LABELS[row.type] || row.type}</td>
+        <td class="${cls}">$${row.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+      </tr>`;
+    }).join('');
   }
 
   function renderNetWorthChart(data) {
@@ -817,6 +1028,163 @@
       statusEl.className = 'status-msg success';
       document.getElementById('nw-balance').value = '';
       loadNetWorthTab();
+    } catch (e) {
+      statusEl.textContent = `⚠️ ${e.message}`;
+      statusEl.className = 'status-msg error';
+    }
+  }
+
+  // ═══════════════════════════════════════════
+  //  INVESTMENTS TAB
+  // ═══════════════════════════════════════════
+  const INVESTMENT_TYPES = ['investment', 'retirement', 'real_estate'];
+
+  async function loadInvestmentsTab() {
+    await loadAccounts(); // refresh account list + selects
+    const tbody = document.getElementById('inv-accounts-tbody');
+    const invAccounts = accounts.filter(a => INVESTMENT_TYPES.includes(a.type));
+    if (invAccounts.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No investment, retirement, or real estate accounts yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = invAccounts.map(a =>
+      `<tr><td>${a.name}</td><td>${TYPE_LABELS[a.type] || a.type}</td><td>${a.owner || '—'}</td>
+       <td id="inv-balance-${a.id}">…</td><td id="inv-asof-${a.id}">—</td></tr>`
+    ).join('');
+
+    try {
+      const data = await apiFetch(`${API}/networth`);
+      // Most recent snapshot per account (snapshots are ordered by month asc).
+      const latest = {};
+      (data.snapshots || []).forEach(s => {
+        if (!latest[s.account_id] || s.month > latest[s.account_id].month) latest[s.account_id] = s;
+      });
+      invAccounts.forEach(a => {
+        const snap = latest[a.id];
+        const balEl = document.getElementById(`inv-balance-${a.id}`);
+        const asOfEl = document.getElementById(`inv-asof-${a.id}`);
+        if (snap) {
+          balEl.textContent = `$${snap.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+          asOfEl.textContent = snap.month;
+        } else {
+          balEl.textContent = 'No snapshot';
+        }
+      });
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function submitHoldingsImport(event) {
+    event.preventDefault();
+    const statusEl = document.getElementById('hold-status');
+    statusEl.textContent = '';
+    statusEl.className = 'status-msg';
+
+    const accountId = document.getElementById('hold-account').value;
+    const fileInput = document.getElementById('hold-file');
+    if (!accountId) { statusEl.textContent = 'Select an investment/retirement account first.'; statusEl.className = 'status-msg error'; return; }
+    if (!fileInput.files.length) { statusEl.textContent = 'Choose a CSV file.'; statusEl.className = 'status-msg error'; return; }
+
+    const params = new URLSearchParams({
+      account_id: accountId,
+      symbol_column: document.getElementById('hold-symbol-col').value.trim() || 'Symbol',
+    });
+    const sharesCol = document.getElementById('hold-shares-col').value.trim();
+    const priceCol = document.getElementById('hold-price-col').value.trim();
+    const descCol = document.getElementById('hold-desc-col').value.trim();
+    if (sharesCol) params.set('shares_column', sharesCol);
+    if (priceCol) params.set('price_column', priceCol);
+    if (descCol) params.set('description_column', descCol);
+
+    const formData = new FormData();
+    formData.append('file', fileInput.files[0]);
+
+    try {
+      const resp = await fetch(`${API}/import/holdings?${params.toString()}`, {
+        method: 'POST',
+        credentials: 'include',
+        body: formData,
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: 'Import failed' }));
+        throw new Error(err.detail || `HTTP ${resp.status}`);
+      }
+      const result = await resp.json();
+      statusEl.textContent = `✅ Imported ${result.rows_imported} holdings (${result.rows_skipped} skipped).`;
+      statusEl.className = 'status-msg success';
+      fileInput.value = '';
+      await loadHoldings(accountId);
+    } catch (e) {
+      statusEl.textContent = `⚠️ ${e.message}`;
+      statusEl.className = 'status-msg error';
+    }
+  }
+
+  async function loadHoldings(accountId) {
+    try {
+      const holdings = await apiFetch(`${API}/holdings?account_id=${accountId}`);
+      const wrap = document.getElementById('holdings-table-wrap');
+      const tbody = document.getElementById('holdings-tbody');
+      const account = accounts.find(a => String(a.id) === String(accountId));
+      document.getElementById('holdings-table-title').textContent =
+        `Holdings${account ? ` — ${account.name}` : ''}`;
+      wrap.style.display = 'block';
+      if (holdings.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No holdings for this account.</td></tr>';
+        return;
+      }
+      const num = (v, digits = 2) => v == null ? '—'
+        : v.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+      tbody.innerHTML = holdings.map(h => `
+        <tr>
+          <td>${h.symbol}</td>
+          <td>${h.description || '—'}</td>
+          <td>${h.shares == null ? '—' : h.shares.toLocaleString(undefined, { maximumFractionDigits: 4 })}</td>
+          <td>${h.price == null ? '—' : '$' + num(h.price)}</td>
+          <td>${h.value == null ? '—' : '$' + num(h.value)}</td>
+          <td>${h.as_of_date}</td>
+        </tr>
+      `).join('');
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function createRealEstateAccount() {
+    const name = document.getElementById('re-new-account-name').value.trim();
+    if (!name) { showToast('⚠️ Enter an account name'); return; }
+    try {
+      const account = await apiFetch(`${API}/accounts`, {
+        method: 'POST',
+        body: JSON.stringify({ name, type: 'real_estate' }),
+      });
+      accounts.push(account);
+      renderAccountSelects();
+      document.getElementById('re-account').value = account.id;
+      document.getElementById('re-new-account-name').value = '';
+      document.getElementById('re-new-account').classList.remove('active');
+      showToast(`✅ Account "${account.name}" created`);
+      loadInvestmentsTab();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function submitRealEstate(event) {
+    event.preventDefault();
+    const statusEl = document.getElementById('re-status');
+    statusEl.textContent = '';
+    statusEl.className = 'status-msg';
+
+    const accountId = document.getElementById('re-account').value;
+    const value = parseFloat(document.getElementById('re-value').value);
+    if (!accountId) { statusEl.textContent = 'Select or create a real estate account first.'; statusEl.className = 'status-msg error'; return; }
+    if (isNaN(value)) { statusEl.textContent = 'Enter a valid value.'; statusEl.className = 'status-msg error'; return; }
+
+    try {
+      await apiFetch(`${API}/networth`, {
+        method: 'POST',
+        body: JSON.stringify({ month: currentMonthStr(), account_id: parseInt(accountId), balance: value }),
+      });
+      statusEl.textContent = '✅ Value saved for this month.';
+      statusEl.className = 'status-msg success';
+      document.getElementById('re-value').value = '';
+      loadInvestmentsTab();
     } catch (e) {
       statusEl.textContent = `⚠️ ${e.message}`;
       statusEl.className = 'status-msg error';
