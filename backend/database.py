@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     type TEXT NOT NULL CHECK (type IN ('checking', 'savings', 'credit', 'investment', 'retirement', 'loan', 'real_estate')),
-    owner TEXT
+    owner TEXT,
+    aliases TEXT DEFAULT NULL
 );
 
 CREATE TABLE IF NOT EXISTS categories (
@@ -202,11 +203,24 @@ def _migrate_accounts_type_check(conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA foreign_keys = ON")
 
 
+def _migrate_accounts_aliases(conn: sqlite3.Connection) -> None:
+    """Add the accounts.aliases column to databases created before it existed.
+
+    SQLite's ALTER TABLE ... ADD COLUMN errors if the column is already there,
+    so check PRAGMA table_info first. No-op for fresh databases (SCHEMA already
+    includes aliases) and for databases already migrated.
+    """
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(accounts)")}
+    if "aliases" not in columns:
+        conn.execute("ALTER TABLE accounts ADD COLUMN aliases TEXT DEFAULT NULL")
+
+
 def init_db() -> None:
     """Create all tables (if they do not already exist), run migrations, and seed default categories."""
     with get_db() as conn:
         conn.executescript(SCHEMA)
         _migrate_accounts_type_check(conn)
+        _migrate_accounts_aliases(conn)
         existing = {row["name"] for row in conn.execute("SELECT name FROM categories")}
         for name, is_income in DEFAULT_CATEGORIES:
             if name not in existing:

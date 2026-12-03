@@ -122,10 +122,24 @@ class AccountIn(BaseModel):
         description="checking | savings | credit | investment | retirement | loan | real_estate"
     )
     owner: Optional[str] = None
+    aliases: Optional[str] = Field(
+        None,
+        description="Comma-separated identifying strings used by import account "
+        'detection, e.g. "Metro,...1111,Checking"',
+    )
 
 
 class AccountOut(AccountIn):
     id: int
+
+
+class AccountPatch(BaseModel):
+    """Partial update for an account; only provided fields are changed."""
+
+    name: Optional[str] = None
+    type: Optional[str] = None
+    owner: Optional[str] = None
+    aliases: Optional[str] = None
 
 
 class CategoryIn(BaseModel):
@@ -362,17 +376,84 @@ def list_accounts(conn: sqlite3.Connection = Depends(get_db)):
     return [AccountOut(**row_to_dict(r)) for r in rows]
 
 
+_VALID_ACCOUNT_TYPES = {
+    "checking", "savings", "credit", "investment", "retirement", "loan", "real_estate"
+}
+
+
 @app.post("/api/accounts", response_model=AccountOut)
 def create_account(account: AccountIn, conn: sqlite3.Connection = Depends(get_db)):
-    valid_types = {"checking", "savings", "credit", "investment", "retirement", "loan", "real_estate"}
-    if account.type not in valid_types:
-        raise HTTPException(status_code=400, detail=f"type must be one of {sorted(valid_types)}")
+    if account.type not in _VALID_ACCOUNT_TYPES:
+        raise HTTPException(
+            status_code=400, detail=f"type must be one of {sorted(_VALID_ACCOUNT_TYPES)}"
+        )
     cur = conn.execute(
-        "INSERT INTO accounts (name, type, owner) VALUES (?, ?, ?)",
-        (account.name, account.type, account.owner),
+        "INSERT INTO accounts (name, type, owner, aliases) VALUES (?, ?, ?, ?)",
+        (account.name, account.type, account.owner, account.aliases),
     )
     row = conn.execute("SELECT * FROM accounts WHERE id = ?", (cur.lastrowid,)).fetchone()
     return AccountOut(**row_to_dict(row))
+
+
+@app.patch("/api/accounts/{account_id}", response_model=AccountOut)
+def update_account(
+    account_id: int, patch: AccountPatch, conn: sqlite3.Connection = Depends(get_db)
+):
+    """Update name/type/owner/aliases on an existing account.
+
+    Only fields present in the request body are changed; sending an explicit
+    null clears that field (owner/aliases only — name/type stay NOT NULL).
+    """
+    existing = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    updates = patch.model_dump(exclude_unset=True)
+    if updates.get("name") is None and "name" in updates:
+        raise HTTPException(status_code=400, detail="name cannot be null")
+    if "type" in updates:
+        if updates["type"] not in _VALID_ACCOUNT_TYPES:
+            raise HTTPException(
+                status_code=400, detail=f"type must be one of {sorted(_VALID_ACCOUNT_TYPES)}"
+            )
+    if updates:
+        set_clause = ", ".join(f"{col} = ?" for col in updates)
+        conn.execute(
+            f"UPDATE accounts SET {set_clause} WHERE id = ?",
+            (*updates.values(), account_id),
+        )
+    row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    return AccountOut(**row_to_dict(row))
+
+
+@app.delete("/api/accounts/{account_id}")
+def delete_account(account_id: int, conn: sqlite3.Connection = Depends(get_db)):
+    """Delete an account, but only if no financial data references it.
+
+    The accounts table has ON DELETE CASCADE foreign keys, so an unguarded
+    delete would silently wipe transactions/snapshots/holdings. Safety first:
+    refuse with a 400 if anything still references the account.
+    """
+    existing = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    for table, label in (
+        ("transactions", "transactions"),
+        ("net_worth_snapshots", "net worth snapshots"),
+        ("holdings", "holdings"),
+    ):
+        count = conn.execute(
+            f"SELECT COUNT(*) AS n FROM {table} WHERE account_id = ?", (account_id,)
+        ).fetchone()["n"]
+        if count:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot delete: {count} {label} reference this account",
+            )
+
+    conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
+    return {"status": "ok"}
 
 
 # ---------------------------------------------------------------------------
@@ -750,91 +831,158 @@ def import_pdf(
 
 
 # ---------------------------------------------------------------------------
+# Import account detection
+# ---------------------------------------------------------------------------
+
+class DetectCandidate(BaseModel):
+    account_id: int
+    account_name: str
+    score: int
+
+
+class DetectResult(BaseModel):
+    snippet: str
+    candidates: list[DetectCandidate]
+
+
+def _extract_detection_snippet(filename: str, raw_bytes: bytes) -> str:
+    """Pull a representative text snippet from an uploaded statement file.
+
+    Mirrors how the real importers read each format: pdfplumber extract_text
+    for PDFs (first ~1500 chars), header row + first 3 data rows for CSV/XLSX.
+    """
+    ext = Path(filename or "").suffix.lower()
+
+    if ext == ".pdf":
+        try:
+            with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+                chunks: list[str] = []
+                total = 0
+                for page in pdf.pages:
+                    text = page.extract_text() or ""
+                    chunks.append(text)
+                    total += len(text)
+                    if total >= 1500:
+                        break
+                return "\n".join(chunks)[:1500]
+        except Exception:
+            raise HTTPException(status_code=400, detail="File is not a valid PDF or could not be read")
+
+    if ext == ".xlsx":
+        try:
+            workbook = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+        except Exception:
+            raise HTTPException(status_code=400, detail="File is not a valid .xlsx workbook")
+        try:
+            sheet = workbook.active
+            lines = []
+            for i, row in enumerate(sheet.iter_rows(values_only=True)):
+                if i >= 4:  # header + first 3 data rows
+                    break
+                lines.append(" ".join(str(c) for c in row if c is not None))
+            return "\n".join(lines)
+        finally:
+            workbook.close()
+
+    if ext == ".csv":
+        try:
+            text = raw_bytes.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw_bytes.decode("latin-1")
+        lines = text.splitlines()
+        return "\n".join(lines[:4])  # header + first 3 data rows
+
+    raise HTTPException(
+        status_code=400,
+        detail=f"Unsupported file extension {ext or '(none)'!r}; expected .csv, .xlsx, or .pdf",
+    )
+
+
+def _tokenize_account_identity(name: str, aliases: Optional[str]) -> set[str]:
+    """Split an account's name + aliases on whitespace/commas into lowercase tokens.
+
+    Tokens shorter than 3 characters are dropped: substring matching with
+    tokens like "s" or "rd" (common in address-style account names) matches
+    almost any statement text and produces false-positive candidates — the
+    very wrong-account problem this detection exists to prevent.
+    """
+    combined = f"{name or ''},{aliases or ''}"
+    return {tok for tok in re.split(r"[\s,]+", combined.lower()) if len(tok) >= 3}
+
+
+@app.post("/api/import/detect", response_model=DetectResult)
+def detect_import_account(file: UploadFile, conn: sqlite3.Connection = Depends(get_db)):
+    """Suggest which account an uploaded statement file belongs to.
+
+    No account_id required — this exists so batch uploads of statements from
+    DIFFERENT accounts can get a per-file suggestion instead of one global
+    dropdown choice applied to every file. Scores each account by how many of
+    its name/alias tokens appear in the file's text snippet; zero-score
+    accounts are omitted (an empty candidates list is a valid answer — the
+    frontend asks the user to pick manually in that case).
+    """
+    raw_bytes = file.file.read()
+    snippet = _extract_detection_snippet(file.filename or "", raw_bytes)
+    snippet_lower = snippet.lower()
+
+    candidates: list[DetectCandidate] = []
+    for row in conn.execute("SELECT id, name, aliases FROM accounts").fetchall():
+        tokens = _tokenize_account_identity(row["name"], row["aliases"])
+        score = sum(1 for tok in tokens if tok in snippet_lower)
+        if score >= 1:
+            candidates.append(
+                DetectCandidate(account_id=row["id"], account_name=row["name"], score=score)
+            )
+    candidates.sort(key=lambda c: c.score, reverse=True)
+
+    return DetectResult(snippet=snippet[:300], candidates=candidates)
+
+
+# ---------------------------------------------------------------------------
 # Holdings (brokerage/IRA positions, imported per account + as-of date)
 # ---------------------------------------------------------------------------
 
-def _parse_number(raw: Optional[str]) -> Optional[float]:
-    """Parse a brokerage-export numeric cell ('1,234.56', '$98.20') to float, None if blank."""
+def _parse_number(raw) -> Optional[float]:
+    """Parse a brokerage-export numeric cell ('1,234.56', '$98.20', or an
+    already-numeric XLSX cell) to float, None if blank."""
     if raw is None:
         return None
-    cleaned = raw.strip().replace(",", "").replace("$", "")
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    cleaned = str(raw).strip().replace(",", "").replace("$", "")
     if not cleaned:
         return None
     return float(cleaned)
 
 
-@app.post("/api/import/holdings", response_model=ImportResult)
-def import_holdings(
-    file: UploadFile,
-    account_id: int = Query(..., description="Account to attach imported holdings to"),
-    as_of_date: Optional[str] = Query(
-        None, description="As-of date for these holdings (YYYY-MM-DD); defaults to today"
-    ),
-    symbol_column: str = Query("symbol", description="CSV header name for the ticker symbol"),
-    description_column: Optional[str] = Query(
-        None, description="Optional CSV header name for the security description"
-    ),
-    shares_column: Optional[str] = Query(
-        None, description="Optional CSV header name for the share count"
-    ),
-    price_column: Optional[str] = Query(
-        None, description="Optional CSV header name for the per-share price"
-    ),
-    value_column: Optional[str] = Query(
-        None, description="Optional CSV header name for the market value"
-    ),
-    conn: sqlite3.Connection = Depends(get_db),
-):
-    # Sync `def` for the same reason as import_csv: FastAPI runs it in a
-    # threadpool, and get_connection() opens with check_same_thread=False so
-    # it works regardless of which thread the middleware stack schedules it on.
-    account = conn.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
-    if account is None:
-        raise HTTPException(status_code=404, detail="account_id not found")
+def _insert_holding_rows(
+    conn: sqlite3.Connection,
+    account_id: int,
+    batch_id: str,
+    as_of_date: str,
+    rows: list[dict],
+) -> tuple[int, int]:
+    """Insert holding rows with validation; shared core of the CSV/XLSX/PDF paths.
 
-    if as_of_date is None:
-        as_of_date = datetime.now().strftime("%Y-%m-%d")
-    else:
-        try:
-            as_of_date = normalize_date(as_of_date)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="as_of_date must be YYYY-MM-DD")
-
-    raw_bytes = file.file.read()
-    try:
-        text = raw_bytes.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = raw_bytes.decode("latin-1")
-
-    reader = csv.DictReader(io.StringIO(text))
-    if reader.fieldnames is None:
-        raise HTTPException(status_code=400, detail="CSV file has no header row")
-
-    required = [symbol_column]
-    optional = [c for c in (description_column, shares_column, price_column, value_column) if c]
-    missing = [col for col in required + optional if col not in reader.fieldnames]
-    if missing:
-        raise HTTPException(
-            status_code=400,
-            detail=f"CSV is missing expected column(s) {missing}. Found columns: {reader.fieldnames}",
-        )
-
-    batch_id = str(uuid.uuid4())
+    Each row is a dict with keys symbol / description / shares / price / value
+    (raw strings or numerics). Rows with a blank symbol or unparseable numbers
+    are skipped individually, mirroring _insert_transaction_rows. Returns
+    (imported, skipped).
+    """
     imported = 0
     skipped = 0
 
-    for raw_row in reader:
+    for row in rows:
         try:
-            symbol = (raw_row.get(symbol_column) or "").strip()
+            symbol = str(row.get("symbol") or "").strip()
             if not symbol:
                 skipped += 1
                 continue
-            description = None
-            if description_column:
-                description = (raw_row.get(description_column) or "").strip() or None
-            shares = _parse_number(raw_row.get(shares_column)) if shares_column else None
-            price = _parse_number(raw_row.get(price_column)) if price_column else None
-            value = _parse_number(raw_row.get(value_column)) if value_column else None
+            desc_raw = row.get("description")
+            description = (str(desc_raw).strip() or None) if desc_raw is not None else None
+            shares = _parse_number(row.get("shares"))
+            price = _parse_number(row.get("price"))
+            value = _parse_number(row.get("value"))
         except ValueError:
             skipped += 1
             continue
@@ -851,6 +999,194 @@ def import_holdings(
             (account_id, symbol, description, shares, price, value, as_of_date, batch_id),
         )
         imported += 1
+
+    return imported, skipped
+
+
+# Matches a brokerage-statement holdings line: ticker symbol, optional
+# description, decimal share count, dollar price, optional market value.
+# Same heuristic spirit as _PDF_LINE_RE for transactions. Examples:
+#   AAPL 10.5 $182.50
+#   BRK.B BERKSHIRE HATHAWAY CL B 4 412.00 $1,648.00
+#   VOO S&P 500 INDEX 12.25 $415.10 5,085.00
+_PDF_HOLDING_LINE_RE = re.compile(
+    r"""^\s*
+    (?P<symbol>[A-Z]{1,5}(?:\.[A-Z]{1,2})?)       # AAPL, VOO, BRK.B
+    (?:\s+(?P<description>\D.*?))?                # optional description (starts non-digit)
+    \s+
+    (?P<shares>\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)
+    \s+
+    \$?\s?(?P<price>\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)
+    (?:\s+\$?\s?(?P<value>\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?))?
+    \s*$
+    """,
+    re.VERBOSE,
+)
+
+
+def _parse_pdf_holding_line(line: str) -> Optional[dict]:
+    """Parse one statement text line into a holdings row dict, None if no match."""
+    match = _PDF_HOLDING_LINE_RE.match(line)
+    if match is None:
+        return None
+    return {
+        "symbol": match.group("symbol"),
+        "description": match.group("description"),
+        "shares": match.group("shares"),
+        "price": match.group("price"),
+        "value": match.group("value"),
+    }
+
+
+@app.post("/api/import/holdings", response_model=ImportResult)
+def import_holdings(
+    file: UploadFile,
+    account_id: int = Query(..., description="Account to attach imported holdings to"),
+    as_of_date: Optional[str] = Query(
+        None, description="As-of date for these holdings (YYYY-MM-DD); defaults to today"
+    ),
+    symbol_column: str = Query(
+        "symbol", description="CSV/XLSX header name for the ticker symbol (ignored for PDF)"
+    ),
+    description_column: Optional[str] = Query(
+        None, description="Optional CSV/XLSX header name for the security description"
+    ),
+    shares_column: Optional[str] = Query(
+        None, description="Optional CSV/XLSX header name for the share count"
+    ),
+    price_column: Optional[str] = Query(
+        None, description="Optional CSV/XLSX header name for the per-share price"
+    ),
+    value_column: Optional[str] = Query(
+        None, description="Optional CSV/XLSX header name for the market value"
+    ),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """Import holdings from a .csv, .xlsx, or .pdf export (detected by extension).
+
+    One endpoint branching internally (rather than three near-identical routes
+    like the transaction importers) because the account/date validation and row
+    insertion are shared verbatim across formats.
+
+    Sync `def` for the same reason as import_csv: FastAPI runs it in a
+    threadpool, and get_connection() opens with check_same_thread=False so
+    it works regardless of which thread the middleware stack schedules it on.
+    """
+    account = conn.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if account is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+
+    if as_of_date is None:
+        as_of_date = datetime.now().strftime("%Y-%m-%d")
+    else:
+        try:
+            as_of_date = normalize_date(as_of_date)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="as_of_date must be YYYY-MM-DD")
+
+    ext = Path(file.filename or "").suffix.lower()
+    raw_bytes = file.file.read()
+
+    if ext == ".csv":
+        try:
+            text = raw_bytes.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw_bytes.decode("latin-1")
+
+        reader = csv.DictReader(io.StringIO(text))
+        if reader.fieldnames is None:
+            raise HTTPException(status_code=400, detail="CSV file has no header row")
+
+        required = [symbol_column]
+        optional = [c for c in (description_column, shares_column, price_column, value_column) if c]
+        missing = [col for col in required + optional if col not in reader.fieldnames]
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"CSV is missing expected column(s) {missing}. Found columns: {reader.fieldnames}",
+            )
+
+        rows = [
+            {
+                "symbol": raw_row.get(symbol_column),
+                "description": raw_row.get(description_column) if description_column else None,
+                "shares": raw_row.get(shares_column) if shares_column else None,
+                "price": raw_row.get(price_column) if price_column else None,
+                "value": raw_row.get(value_column) if value_column else None,
+            }
+            for raw_row in reader
+        ]
+
+    elif ext == ".xlsx":
+        try:
+            workbook = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+        except Exception:
+            raise HTTPException(status_code=400, detail="File is not a valid .xlsx workbook")
+
+        try:
+            sheet = workbook.active
+            row_iter = sheet.iter_rows(values_only=True)
+            header_row = next(row_iter, None)
+            if header_row is None:
+                raise HTTPException(status_code=400, detail="XLSX file has no header row")
+            headers = [str(h).strip() if h is not None else "" for h in header_row]
+
+            required = [symbol_column]
+            optional = [c for c in (description_column, shares_column, price_column, value_column) if c]
+            missing = [col for col in required + optional if col not in headers]
+            if missing:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"XLSX is missing expected column(s) {missing}. Found columns: {headers}",
+                )
+
+            col_index = {name: i for i, name in enumerate(headers)}
+
+            def cell(row: tuple, column: Optional[str]):
+                if not column:
+                    return None
+                idx = col_index.get(column)
+                if idx is None or idx >= len(row):
+                    return None
+                return row[idx]
+
+            rows = [
+                {
+                    "symbol": cell(raw_row, symbol_column),
+                    "description": cell(raw_row, description_column),
+                    "shares": cell(raw_row, shares_column),
+                    "price": cell(raw_row, price_column),
+                    "value": cell(raw_row, value_column),
+                }
+                for raw_row in row_iter
+            ]
+        finally:
+            workbook.close()
+
+    elif ext == ".pdf":
+        rows = []
+        try:
+            with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+                for page in pdf.pages:
+                    text = page.extract_text() or ""
+                    for line in text.splitlines():
+                        line = line.strip()
+                        if not line:
+                            continue
+                        parsed = _parse_pdf_holding_line(line)
+                        if parsed is not None:
+                            rows.append(parsed)
+        except Exception:
+            raise HTTPException(status_code=400, detail="File is not a valid PDF or could not be read")
+
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file extension {ext or '(none)'!r}; expected .csv, .xlsx, or .pdf",
+        )
+
+    batch_id = str(uuid.uuid4())
+    imported, skipped = _insert_holding_rows(conn, account_id, batch_id, as_of_date, rows)
 
     return ImportResult(
         import_batch_id=batch_id,
