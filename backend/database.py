@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     name TEXT NOT NULL,
     type TEXT NOT NULL CHECK (type IN ('checking', 'savings', 'credit', 'investment', 'retirement', 'loan', 'real_estate')),
     owner TEXT,
-    aliases TEXT DEFAULT NULL
+    aliases TEXT DEFAULT NULL,
+    tax_treatment TEXT DEFAULT NULL
 );
 
 CREATE TABLE IF NOT EXISTS categories (
@@ -215,12 +216,27 @@ def _migrate_accounts_aliases(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE accounts ADD COLUMN aliases TEXT DEFAULT NULL")
 
 
+def _migrate_accounts_tax_treatment(conn: sqlite3.Connection) -> None:
+    """Add the accounts.tax_treatment column to databases created before it existed.
+
+    Nullable TEXT; valid values ('pretax', 'roth', 'taxable', 'n/a') are
+    enforced at the API layer, not with a CHECK, so adding a value later never
+    requires another table rebuild. Same PRAGMA-check pattern as
+    _migrate_accounts_aliases: no-op for fresh databases (SCHEMA already
+    includes the column) and for databases already migrated.
+    """
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(accounts)")}
+    if "tax_treatment" not in columns:
+        conn.execute("ALTER TABLE accounts ADD COLUMN tax_treatment TEXT DEFAULT NULL")
+
+
 def init_db() -> None:
     """Create all tables (if they do not already exist), run migrations, and seed default categories."""
     with get_db() as conn:
         conn.executescript(SCHEMA)
         _migrate_accounts_type_check(conn)
         _migrate_accounts_aliases(conn)
+        _migrate_accounts_tax_treatment(conn)
         existing = {row["name"] for row in conn.execute("SELECT name FROM categories")}
         for name, is_income in DEFAULT_CATEGORIES:
             if name not in existing:

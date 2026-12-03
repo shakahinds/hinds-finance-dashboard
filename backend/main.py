@@ -127,6 +127,9 @@ class AccountIn(BaseModel):
         description="Comma-separated identifying strings used by import account "
         'detection, e.g. "Metro,...1111,Checking"',
     )
+    tax_treatment: Optional[str] = Field(
+        None, description="pretax | roth | taxable | n/a (null = not yet classified)"
+    )
 
 
 class AccountOut(AccountIn):
@@ -140,6 +143,7 @@ class AccountPatch(BaseModel):
     type: Optional[str] = None
     owner: Optional[str] = None
     aliases: Optional[str] = None
+    tax_treatment: Optional[str] = None
 
 
 class CategoryIn(BaseModel):
@@ -276,6 +280,7 @@ def auto_categorize(conn: sqlite3.Connection, description: str) -> Optional[str]
         SELECT cr.keyword AS keyword, c.name AS category_name
         FROM category_rules cr
         JOIN categories c ON c.id = cr.category_id
+        ORDER BY cr.id
         """
     ).fetchall()
     for rule in rules:
@@ -380,6 +385,22 @@ _VALID_ACCOUNT_TYPES = {
     "checking", "savings", "credit", "investment", "retirement", "loan", "real_estate"
 }
 
+# Tax treatment buckets (see DESIGN_retirement_and_tax_treatment.md):
+#   pretax  — Traditional 401(k)/IRA/Rollover IRA: RMDs at 73, withdrawals
+#             taxed as ordinary income.
+#   roth    — Roth IRA/401(k): no RMDs, qualified withdrawals tax-free.
+#   taxable — brokerage/checking/savings: gains/dividends taxed as realized.
+#   n/a     — real estate/credit/loan: not a withdrawable retirement asset.
+_VALID_TAX_TREATMENTS = {"pretax", "roth", "taxable", "n/a"}
+
+
+def _validate_tax_treatment(value: Optional[str]) -> None:
+    if value is not None and value not in _VALID_TAX_TREATMENTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"tax_treatment must be one of {sorted(_VALID_TAX_TREATMENTS)} or null",
+        )
+
 
 @app.post("/api/accounts", response_model=AccountOut)
 def create_account(account: AccountIn, conn: sqlite3.Connection = Depends(get_db)):
@@ -387,12 +408,33 @@ def create_account(account: AccountIn, conn: sqlite3.Connection = Depends(get_db
         raise HTTPException(
             status_code=400, detail=f"type must be one of {sorted(_VALID_ACCOUNT_TYPES)}"
         )
+    _validate_tax_treatment(account.tax_treatment)
     cur = conn.execute(
-        "INSERT INTO accounts (name, type, owner, aliases) VALUES (?, ?, ?, ?)",
-        (account.name, account.type, account.owner, account.aliases),
+        "INSERT INTO accounts (name, type, owner, aliases, tax_treatment) VALUES (?, ?, ?, ?, ?)",
+        (account.name, account.type, account.owner, account.aliases, account.tax_treatment),
     )
     row = conn.execute("SELECT * FROM accounts WHERE id = ?", (cur.lastrowid,)).fetchone()
     return AccountOut(**row_to_dict(row))
+
+
+@app.get("/api/accounts/missing-snapshot", response_model=list[AccountOut])
+def list_accounts_missing_snapshot(conn: sqlite3.Connection = Depends(get_db)):
+    """Accounts with ZERO net worth snapshots on file.
+
+    Drives the frontend's "complete your net worth" nudge banner: any account
+    listed here is invisible to historical net-worth math until a snapshot is
+    logged for it.
+    """
+    rows = conn.execute(
+        """
+        SELECT a.* FROM accounts a
+        WHERE NOT EXISTS (
+            SELECT 1 FROM net_worth_snapshots n WHERE n.account_id = a.id
+        )
+        ORDER BY a.name
+        """
+    ).fetchall()
+    return [AccountOut(**row_to_dict(r)) for r in rows]
 
 
 @app.patch("/api/accounts/{account_id}", response_model=AccountOut)
@@ -416,6 +458,8 @@ def update_account(
             raise HTTPException(
                 status_code=400, detail=f"type must be one of {sorted(_VALID_ACCOUNT_TYPES)}"
             )
+    if "tax_treatment" in updates:
+        _validate_tax_treatment(updates["tax_treatment"])
     if updates:
         set_clause = ", ".join(f"{col} = ?" for col in updates)
         conn.execute(
@@ -737,25 +781,111 @@ _PDF_LINE_RE = re.compile(
 )
 
 
-def _parse_pdf_statement_line(line: str, default_year: int) -> Optional[dict]:
+# Month-name lookup for statement-period parsing: full names, 3-letter
+# abbreviations, and the odd 4-letter "Sept".
+_MONTHS = {
+    name.lower(): i
+    for i, name in enumerate(
+        ["January", "February", "March", "April", "May", "June", "July",
+         "August", "September", "October", "November", "December"],
+        start=1,
+    )
+}
+_MONTHS.update({name[:3]: i for name, i in list(_MONTHS.items())})
+_MONTHS["sept"] = 9
+
+# Statement period headers, e.g.:
+#   "January 1, 2024 to January 31, 2024"
+#   "Dec 5, 2024 through Jan 4, 2025"
+#   "12/05/2024 - 01/04/2025"
+_PDF_PERIOD_NAMED_RE = re.compile(
+    r"([A-Za-z]{3,9})\.?\s+\d{1,2},?\s+(\d{4})\s*(?:to|through|-|–)\s*"
+    r"([A-Za-z]{3,9})\.?\s+\d{1,2},?\s+(\d{4})",
+    re.IGNORECASE,
+)
+_PDF_PERIOD_NUMERIC_RE = re.compile(
+    r"(\d{1,2})/\d{1,2}/(\d{4})\s*(?:to|through|-|–)\s*(\d{1,2})/\d{1,2}/(\d{4})",
+    re.IGNORECASE,
+)
+
+
+def _extract_pdf_statement_period(text: str) -> Optional[tuple[int, int, int, int]]:
+    """Find the statement's covered date range in extracted PDF text.
+
+    Returns (start_month, start_year, end_month, end_year), or None if no
+    recognizable range is present. Only the first match is used — statement
+    period headers appear early in the document, before any transaction lines.
+    """
+    named = _PDF_PERIOD_NAMED_RE.search(text)
+    if named:
+        start_month = _MONTHS.get(named.group(1).lower())
+        end_month = _MONTHS.get(named.group(3).lower())
+        if start_month and end_month:
+            return (start_month, int(named.group(2)), end_month, int(named.group(4)))
+    numeric = _PDF_PERIOD_NUMERIC_RE.search(text)
+    if numeric:
+        start_month, end_month = int(numeric.group(1)), int(numeric.group(3))
+        if 1 <= start_month <= 12 and 1 <= end_month <= 12:
+            return (start_month, int(numeric.group(2)), end_month, int(numeric.group(4)))
+    return None
+
+
+def _year_for_line_month(
+    line_month: int,
+    statement_period: Optional[tuple[int, int, int, int]],
+    default_year: int,
+) -> int:
+    """Pick the year for a year-less transaction line month.
+
+    Statements spanning a year boundary (Dec 5, 2024 – Jan 4, 2025) contain
+    December lines belonging to the START year and January lines belonging to
+    the END year. Rule: a line whose month is >= the statement's start month
+    belongs to the start year; otherwise (it wrapped past December) the end
+    year. For single-year statements both branches give the same answer. With
+    no period found, fall back to default_year (current year at import time).
+    """
+    if statement_period is None:
+        return default_year
+    start_month, start_year, _end_month, end_year = statement_period
+    if start_year == end_year:
+        return start_year
+    return start_year if line_month >= start_month else end_year
+
+
+def _parse_pdf_statement_line(
+    line: str,
+    default_year: int,
+    statement_period: Optional[tuple[int, int, int, int]] = None,
+) -> Optional[dict]:
     """Parse one statement text line into a {date, description, amount} dict.
 
     Returns None if the line doesn't look like a transaction. Dates without a
-    year (e.g. "01/15" or "Jan 15") get default_year appended so normalize_date
-    can parse them.
+    year (e.g. "01/15" or "Jan 15") get a year appended so normalize_date can
+    parse them: chosen from the statement's own covered period when one was
+    found (per-line, handling Dec->Jan rollover), else default_year. Dates
+    that already carry a year are never altered.
     """
     match = _PDF_LINE_RE.match(line)
     if match is None:
         return None
 
     date_token = match.group("date").strip().replace(".", "")
-    # Add the default year to year-less date tokens, and normalize "Jan 15 2025"
+    # Add a year to year-less date tokens, and normalize "Jan 15 2025"
     # to "Jan 15, 2025" (the comma form normalize_date accepts).
     if re.fullmatch(r"\d{1,2}[/-]\d{1,2}", date_token):
         sep = "/" if "/" in date_token else "-"
-        date_token = f"{date_token}{sep}{default_year}"
+        line_month = int(re.split(r"[/-]", date_token)[0])
+        year = _year_for_line_month(line_month, statement_period, default_year)
+        date_token = f"{date_token}{sep}{year}"
     elif re.fullmatch(r"[A-Za-z]{3,9}\s+\d{1,2}", date_token):
-        date_token = f"{date_token}, {default_year}"
+        month_name = date_token.split()[0].lower()
+        line_month = _MONTHS.get(month_name)
+        year = (
+            _year_for_line_month(line_month, statement_period, default_year)
+            if line_month
+            else default_year
+        )
+        date_token = f"{date_token}, {year}"
     else:
         month_day_year = re.fullmatch(r"([A-Za-z]{3,9}\s+\d{1,2}),?\s+(\d{4})", date_token)
         two_digit_year = re.fullmatch(r"(\d{1,2}[/-]\d{1,2}[/-])(\d{2})", date_token)
@@ -797,26 +927,35 @@ def import_pdf(
     raw_bytes = file.file.read()
     default_year = datetime.now().year
 
+    try:
+        with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+            page_texts = [page.extract_text() or "" for page in pdf.pages]
+    except Exception:
+        raise HTTPException(status_code=400, detail="File is not a valid PDF or could not be read")
+
+    # The covered period (e.g. "Dec 5, 2024 through Jan 4, 2025" in the
+    # header) determines the year for year-less transaction lines, so Dec/Jan
+    # lines land in the statement's own years rather than the import-time year.
+    full_text = "\n".join(page_texts)
+    statement_period = _extract_pdf_statement_period(full_text)
+
     rows: list[dict] = []
     unparsed = 0
     warnings: list[str] = []
-    try:
-        with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
-            for page in pdf.pages:
-                text = page.extract_text() or ""
-                for line in text.splitlines():
-                    line = line.strip()
-                    if not line:
-                        continue
-                    parsed = _parse_pdf_statement_line(line, default_year)
-                    if parsed is None:
-                        unparsed += 1
-                        if len(warnings) < 5:
-                            warnings.append(f"Unparsed line: {line!r}")
-                        continue
-                    rows.append(parsed)
-    except Exception:
-        raise HTTPException(status_code=400, detail="File is not a valid PDF or could not be read")
+    for text in page_texts:
+        for line in text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            parsed = _parse_pdf_statement_line(
+                line, default_year, statement_period=statement_period
+            )
+            if parsed is None:
+                unparsed += 1
+                if len(warnings) < 5:
+                    warnings.append(f"Unparsed line: {line!r}")
+                continue
+            rows.append(parsed)
 
     batch_id = str(uuid.uuid4())
     imported, skipped = _insert_transaction_rows(conn, account_id, batch_id, rows)
@@ -1439,8 +1578,37 @@ def list_networth(
     if liabilities_total:
         by_type.append({"type": "liabilities", "total": round(-liabilities_total, 2)})
 
+    # Per-account view covering EVERY account — including ones with zero
+    # snapshots in the queried range. Previously those were silently invisible
+    # on the Net Worth tab (the actual bug this fixes: checking, both credit
+    # cards, mortgage, brokerage, and all Harbor accounts had no snapshots and
+    # just vanished). Accounts without a snapshot get balance=null and
+    # needs_snapshot=true so the UI can show a "no balance on file" warning.
+    latest_by_account: dict[int, dict] = {}
+    for s in snapshots:  # already ordered by month ASC, so later months overwrite
+        latest_by_account[s["account_id"]] = s
+    account_rows = conn.execute(
+        "SELECT id, name, type, owner, tax_treatment FROM accounts ORDER BY name"
+    ).fetchall()
+    accounts_view = []
+    for a in account_rows:
+        snap = latest_by_account.get(a["id"])
+        accounts_view.append(
+            {
+                "account_id": a["id"],
+                "account_name": a["name"],
+                "account_type": a["type"],
+                "owner": a["owner"],
+                "tax_treatment": a["tax_treatment"],
+                "balance": snap["balance"] if snap else None,
+                "month": snap["month"] if snap else None,
+                "needs_snapshot": snap is None,
+            }
+        )
+
     return {
         "snapshots": snapshots,
+        "accounts": accounts_view,
         "net_worth_by_month": net_worth_by_month,
         "totals": {
             "assets": round(assets_total, 2),
