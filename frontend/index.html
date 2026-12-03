@@ -144,6 +144,14 @@
   .status-msg.error { color: var(--bad); }
 
   .file-hint { font-size: 0.78rem; color: var(--muted); margin-top: 0.35rem; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .import-review { display: none; margin-top: 1rem; border-top: 1px dashed var(--border); padding-top: 1rem; }
+  .import-review.active { display: block; }
+  .import-review h3 { font-size: 0.9rem; color: var(--muted); margin-bottom: 0.5rem; }
+  .review-snippet { color: var(--muted); font-size: 0.78rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+  tr.review-warn td { background: rgba(255,159,10,0.14); }
+  .review-warn-note { color: var(--warn); font-size: 0.75rem; display: block; margin-top: 0.25rem; }
+  .acct-edit-input { padding: 0.35rem 0.5rem; font-size: 0.85rem; }
   .import-summary { display: none; margin-top: 0.75rem; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 0.75rem 1rem; font-size: 0.85rem; }
   .import-summary.active { display: block; }
   .import-summary ul { margin: 0.4rem 0 0 1.1rem; }
@@ -206,8 +214,7 @@
       <div class="card">
         <h2>📂 Import Transactions (CSV / XLSX / PDF)</h2>
         <form id="csv-import-form" onsubmit="submitCsvImport(event)">
-          <label for="csv-account">Account</label>
-          <select id="csv-account" required></select>
+          <p class="file-hint" style="margin-top:0;">Each file is matched to an account automatically — you'll confirm (or change) the account per file before anything is imported.</p>
           <button type="button" class="btn-link" onclick="toggleInline('csv-new-account')">+ Create a new account</button>
           <div class="inline-fields" id="csv-new-account">
             <div class="form-row">
@@ -267,7 +274,19 @@
           </div>
           <p class="file-hint">Column names apply to .csv/.xlsx files only — PDFs are parsed automatically.</p>
 
-          <button type="submit" class="btn" id="csv-import-btn">Import</button>
+          <button type="submit" class="btn" id="csv-detect-btn">Detect Accounts</button>
+
+          <div class="import-review" id="csv-review">
+            <h3>Review detected accounts — confirm each file before importing</h3>
+            <table>
+              <thead>
+                <tr><th>File</th><th>Preview</th><th style="width:30%;">Account</th></tr>
+              </thead>
+              <tbody id="csv-review-tbody"></tbody>
+            </table>
+            <button type="button" class="btn" id="csv-import-all-btn" disabled onclick="runConfirmedImport('csv')">Import All</button>
+          </div>
+
           <div class="status-msg" id="csv-status"></div>
           <div class="import-summary" id="csv-summary"></div>
         </form>
@@ -325,6 +344,21 @@
 
     <!-- ═══════════ NET WORTH TAB ═══════════ -->
     <section id="tab-networth" class="tab-page">
+      <div class="card">
+        <h2>🛠️ Manage Accounts</h2>
+        <p class="file-hint" style="margin-top:0;">Aliases are comma-separated strings (bank name, last-4 digits, …) used to auto-detect which account an imported statement belongs to.</p>
+        <div class="table-scroll" style="margin-top:0.75rem;">
+          <table>
+            <thead>
+              <tr><th>Name</th><th>Type</th><th>Owner</th><th>Aliases</th><th></th></tr>
+            </thead>
+            <tbody id="manage-accounts-tbody">
+              <tr><td colspan="5" class="empty-state">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <div class="card">
         <h2>🏦 Update Account Balance</h2>
         <form id="networth-form" onsubmit="submitNetWorth(event)">
@@ -434,13 +468,22 @@
       </div>
 
       <div class="card">
-        <h2>📥 Import Brokerage Holdings</h2>
+        <h2>📥 Import Brokerage Holdings (CSV / XLSX / PDF)</h2>
         <form id="holdings-import-form" onsubmit="submitHoldingsImport(event)">
-          <label for="hold-account">Account (investment / retirement)</label>
-          <select id="hold-account" required></select>
-
-          <label for="hold-file">CSV file</label>
-          <input type="file" id="hold-file" accept=".csv" required>
+          <p class="file-hint" style="margin-top:0;">Each file is matched to an investment/retirement account automatically — you'll confirm (or change) the account per file before anything is imported.</p>
+          <div class="form-row">
+            <div>
+              <label for="hold-file">Select files (.csv, .xlsx, .pdf)</label>
+              <input type="file" id="hold-file" multiple accept=".csv,.xlsx,.pdf"
+                     onchange="clearOtherHoldingsInput('hold-folder')">
+            </div>
+            <div>
+              <label for="hold-folder">…or select a folder</label>
+              <input type="file" id="hold-folder" multiple webkitdirectory accept=".csv,.xlsx,.pdf"
+                     onchange="clearOtherHoldingsInput('hold-file')">
+            </div>
+          </div>
+          <div class="file-hint" id="hold-file-hint"></div>
 
           <div class="form-row">
             <div>
@@ -463,8 +506,23 @@
             </div>
           </div>
 
-          <button type="submit" class="btn">Import Holdings</button>
+          <p class="file-hint">Column names apply to .csv/.xlsx files only — PDFs are parsed automatically.</p>
+
+          <button type="submit" class="btn" id="hold-detect-btn">Detect Accounts</button>
+
+          <div class="import-review" id="hold-review">
+            <h3>Review detected accounts — confirm each file before importing</h3>
+            <table>
+              <thead>
+                <tr><th>File</th><th>Preview</th><th style="width:30%;">Account</th></tr>
+              </thead>
+              <tbody id="hold-review-tbody"></tbody>
+            </table>
+            <button type="button" class="btn" id="hold-import-all-btn" disabled onclick="runConfirmedImport('hold')">Import All</button>
+          </div>
+
           <div class="status-msg" id="hold-status"></div>
+          <div class="import-summary" id="hold-summary"></div>
         </form>
 
         <div id="holdings-table-wrap" style="display:none; margin-top:1.5rem;">
@@ -752,6 +810,60 @@
     try {
       accounts = await apiFetch(`${API}/accounts`);
       renderAccountSelects();
+      renderManageAccounts();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  // ───── Manage Accounts (Net Worth tab): inline edit + delete ─────
+  function renderManageAccounts() {
+    const tbody = document.getElementById('manage-accounts-tbody');
+    if (!accounts.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No accounts yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = accounts.map(a => `
+      <tr>
+        <td><input type="text" class="acct-edit-input" id="acct-name-${a.id}" value="${escapeHtml(a.name)}"></td>
+        <td>${TYPE_LABELS[a.type] || a.type}</td>
+        <td><input type="text" class="acct-edit-input" id="acct-owner-${a.id}" value="${escapeHtml(a.owner || '')}" placeholder="—"></td>
+        <td><input type="text" class="acct-edit-input" id="acct-aliases-${a.id}" value="${escapeHtml(a.aliases || '')}" placeholder="e.g. Metro, ...1111"></td>
+        <td style="white-space:nowrap;">
+          <button type="button" class="btn-link" onclick="saveAccountEdits(${a.id})">Save</button>
+          <button type="button" class="btn-link" style="color:var(--bad);" onclick="deleteAccount(${a.id})">Delete</button>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  async function saveAccountEdits(accountId) {
+    const name = document.getElementById(`acct-name-${accountId}`).value.trim();
+    const owner = document.getElementById(`acct-owner-${accountId}`).value.trim();
+    const aliases = document.getElementById(`acct-aliases-${accountId}`).value.trim();
+    if (!name) { showToast('⚠️ Account name cannot be empty'); return; }
+    try {
+      const updated = await apiFetch(`${API}/accounts/${accountId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name, owner: owner || null, aliases: aliases || null }),
+      });
+      const idx = accounts.findIndex(a => a.id === accountId);
+      if (idx !== -1) accounts[idx] = updated;
+      renderAccountSelects();
+      renderManageAccounts();
+      showToast(`✅ Account "${updated.name}" updated`);
+    } catch (e) { /* toast already shown (includes backend error message) */ }
+  }
+
+  async function deleteAccount(accountId) {
+    const account = accounts.find(a => a.id === accountId);
+    if (!confirm(`Delete account "${account ? account.name : accountId}"? This cannot be undone.`)) return;
+    try {
+      // apiFetch surfaces the backend's detail message (e.g. "Cannot delete:
+      // N transactions reference this account") in a toast on failure.
+      await apiFetch(`${API}/accounts/${accountId}`, { method: 'DELETE' });
+      accounts = accounts.filter(a => a.id !== accountId);
+      renderAccountSelects();
+      renderManageAccounts();
+      showToast('✅ Account deleted');
     } catch (e) { /* toast already shown */ }
   }
 
@@ -767,11 +879,7 @@
       if (list.some(a => String(a.id) === prev)) el.value = prev;
     };
 
-    fill('csv-account', accounts, 'No accounts yet — create one below');
     fill('nw-account', accounts, 'No accounts yet — create one below');
-    fill('hold-account',
-         accounts.filter(a => a.type === 'investment' || a.type === 'retirement'),
-         'No investment/retirement accounts yet');
     fill('re-account',
          accounts.filter(a => a.type === 'real_estate'),
          'No real estate accounts yet — create one below');
@@ -797,7 +905,8 @@
       });
       accounts.push(account);
       renderAccountSelects();
-      document.getElementById(prefix === 'csv' ? 'csv-account' : 'nw-account').value = account.id;
+      renderManageAccounts();
+      if (prefix === 'nw') document.getElementById('nw-account').value = account.id;
       document.getElementById(`${prefix}-new-account-name`).value = '';
       document.getElementById(`${prefix}-new-account`).classList.remove('active');
       showToast(`✅ Account "${account.name}" created`);
@@ -908,7 +1017,8 @@
 
   function clearOtherFileInput(otherId) {
     document.getElementById(otherId).value = '';
-    const files = selectedImportFiles();
+    resetImportReview('csv');
+    const files = selectedFilesFor('csv');
     const supported = files.filter(f => IMPORT_ENDPOINTS[fileExtension(f.name)]);
     const hint = document.getElementById('csv-file-hint');
     hint.textContent = files.length
@@ -916,31 +1026,131 @@
       : '';
   }
 
-  function selectedImportFiles() {
-    const picked = Array.from(document.getElementById('csv-file').files);
-    const fromFolder = Array.from(document.getElementById('csv-folder').files);
-    return picked.concat(fromFolder);
+  function clearOtherHoldingsInput(otherId) {
+    document.getElementById(otherId).value = '';
+    resetImportReview('hold');
+    const files = selectedFilesFor('hold');
+    const supported = files.filter(f => IMPORT_ENDPOINTS[fileExtension(f.name)]);
+    const hint = document.getElementById('hold-file-hint');
+    hint.textContent = files.length
+      ? `${files.length} file(s) selected, ${supported.length} importable (.csv/.xlsx/.pdf).`
+      : '';
   }
 
-  async function submitCsvImport(event) {
-    event.preventDefault();
-    const statusEl = document.getElementById('csv-status');
-    const summaryEl = document.getElementById('csv-summary');
-    const importBtn = document.getElementById('csv-import-btn');
-    statusEl.textContent = '';
-    statusEl.className = 'status-msg';
+  // ───── Per-file detect + confirm import flow (shared by Spending + Holdings) ─────
+  //
+  // Production bug this replaces: one global account <select> was applied to
+  // EVERY file in a multi-file batch, so statements from different accounts all
+  // landed on whichever single account happened to be selected. Now each file
+  // is run through POST /api/import/detect first, the user confirms (or fixes)
+  // the account per file in a review table, and only then does the import loop
+  // run — using each row's confirmed account_id.
+
+  const IMPORT_FLOWS = {
+    csv: {
+      fileInputIds: ['csv-file', 'csv-folder'],
+      hintId: 'csv-file-hint',
+      reviewId: 'csv-review',
+      reviewTbodyId: 'csv-review-tbody',
+      detectBtnId: 'csv-detect-btn',
+      importAllBtnId: 'csv-import-all-btn',
+      statusId: 'csv-status',
+      summaryId: 'csv-summary',
+      // Transactions can go to any account.
+      accountFilter: () => true,
+      noAccountsMsg: 'No accounts exist yet — create one first.',
+      importRequest(file, ext, accountId) {
+        const params = new URLSearchParams({ account_id: accountId });
+        if (ext !== 'pdf') {
+          // Column mapping only applies to tabular formats.
+          params.set('date_column', document.getElementById('csv-date-col').value.trim() || 'date');
+          params.set('description_column', document.getElementById('csv-desc-col').value.trim() || 'description');
+          params.set('amount_column', document.getElementById('csv-amount-col').value.trim() || 'amount');
+          const categoryCol = document.getElementById('csv-category-col').value.trim();
+          if (categoryCol) params.set('category_column', categoryCol);
+        }
+        return `${API}/import/${IMPORT_ENDPOINTS[ext]}?${params.toString()}`;
+      },
+      afterImport() { loadSpendingTab(); },
+    },
+    hold: {
+      fileInputIds: ['hold-file', 'hold-folder'],
+      hintId: 'hold-file-hint',
+      reviewId: 'hold-review',
+      reviewTbodyId: 'hold-review-tbody',
+      detectBtnId: 'hold-detect-btn',
+      importAllBtnId: 'hold-import-all-btn',
+      statusId: 'hold-status',
+      summaryId: 'hold-summary',
+      // Holdings only make sense on investment/retirement accounts; both the
+      // dropdown options AND the detect candidates are filtered to these types
+      // (the detect endpoint doesn't know use-context, so the frontend must).
+      accountFilter: a => a.type === 'investment' || a.type === 'retirement',
+      noAccountsMsg: 'No investment/retirement accounts exist yet — create one first.',
+      importRequest(file, ext, accountId) {
+        const params = new URLSearchParams({ account_id: accountId });
+        if (ext !== 'pdf') {
+          params.set('symbol_column', document.getElementById('hold-symbol-col').value.trim() || 'Symbol');
+          const sharesCol = document.getElementById('hold-shares-col').value.trim();
+          const priceCol = document.getElementById('hold-price-col').value.trim();
+          const descCol = document.getElementById('hold-desc-col').value.trim();
+          if (sharesCol) params.set('shares_column', sharesCol);
+          if (priceCol) params.set('price_column', priceCol);
+          if (descCol) params.set('description_column', descCol);
+        }
+        return `${API}/import/holdings?${params.toString()}`;
+      },
+      afterImport(lastAccountId) {
+        loadInvestmentsTab();
+        if (lastAccountId) loadHoldings(lastAccountId);
+      },
+    },
+  };
+
+  // Per-flow review state: null, or
+  // { rows: [{ file, ext, snippet, needsAttention }], skippedFiles: [name] }
+  const importReviewState = { csv: null, hold: null };
+
+  function selectedFilesFor(flowKey) {
+    const flow = IMPORT_FLOWS[flowKey];
+    return flow.fileInputIds.flatMap(id => Array.from(document.getElementById(id).files));
+  }
+
+  function resetImportReview(flowKey) {
+    const flow = IMPORT_FLOWS[flowKey];
+    importReviewState[flowKey] = null;
+    document.getElementById(flow.reviewId).classList.remove('active');
+    document.getElementById(flow.reviewTbodyId).innerHTML = '';
+    document.getElementById(flow.importAllBtnId).disabled = true;
+  }
+
+  function setImportStatus(flowKey, text, cls) {
+    const el = document.getElementById(IMPORT_FLOWS[flowKey].statusId);
+    el.textContent = text;
+    el.className = `status-msg${cls ? ' ' + cls : ''}`;
+  }
+
+  // Phase 1: detect — called by both import forms' onsubmit.
+  async function detectImportAccounts(flowKey) {
+    const flow = IMPORT_FLOWS[flowKey];
+    const detectBtn = document.getElementById(flow.detectBtnId);
+    const summaryEl = document.getElementById(flow.summaryId);
     summaryEl.className = 'import-summary';
     summaryEl.innerHTML = '';
+    resetImportReview(flowKey);
+    setImportStatus(flowKey, '');
 
-    const accountId = document.getElementById('csv-account').value;
-    const files = selectedImportFiles();
-    if (!accountId) { statusEl.textContent = 'Select or create an account first.'; statusEl.className = 'status-msg error'; return; }
-    if (!files.length) { statusEl.textContent = 'Choose at least one file (.csv, .xlsx, or .pdf).'; statusEl.className = 'status-msg error'; return; }
+    const eligibleAccounts = accounts.filter(flow.accountFilter);
+    if (!eligibleAccounts.length) {
+      setImportStatus(flowKey, flow.noAccountsMsg, 'error');
+      return;
+    }
 
-    const dateCol = document.getElementById('csv-date-col').value.trim() || 'date';
-    const descCol = document.getElementById('csv-desc-col').value.trim() || 'description';
-    const amountCol = document.getElementById('csv-amount-col').value.trim() || 'amount';
-    const categoryCol = document.getElementById('csv-category-col').value.trim();
+    const files = selectedFilesFor(flowKey);
+    if (!files.length) {
+      setImportStatus(flowKey, 'Choose at least one file (.csv, .xlsx, or .pdf).', 'error');
+      return;
+    }
 
     // Partition: importable files vs junk (e.g. .DS_Store in folder uploads).
     const importable = [];
@@ -950,36 +1160,159 @@
       else skippedFiles.push(f.name);
     }
     if (!importable.length) {
-      statusEl.textContent = 'No importable files found (need .csv, .xlsx, or .pdf).';
-      statusEl.className = 'status-msg error';
+      setImportStatus(flowKey, 'No importable files found (need .csv, .xlsx, or .pdf).', 'error');
       return;
     }
 
-    importBtn.disabled = true;
+    detectBtn.disabled = true;
+    const rows = [];
+    try {
+      for (let i = 0; i < importable.length; i++) {
+        const f = importable[i];
+        setImportStatus(flowKey, `Detecting accounts… file ${i + 1} of ${importable.length}: ${f.name}`);
+        const formData = new FormData();
+        formData.append('file', f);
+        let snippet = '';
+        let candidates = [];
+        let detectError = null;
+        try {
+          const resp = await fetch(`${API}/import/detect`, {
+            method: 'POST',
+            credentials: 'include',
+            body: formData,
+          });
+          if (!resp.ok) {
+            const err = await resp.json().catch(() => ({ detail: `HTTP ${resp.status}` }));
+            const detail = typeof err.detail === 'string' ? err.detail : JSON.stringify(err.detail);
+            throw new Error(detail || `HTTP ${resp.status}`);
+          }
+          const result = await resp.json();
+          snippet = result.snippet || '';
+          candidates = result.candidates || [];
+        } catch (e) {
+          detectError = e.message || 'Detection failed';
+        }
+        // Only offer candidates the user is allowed to pick in this flow
+        // (e.g. no checking accounts as holdings-import targets).
+        const eligibleIds = new Set(eligibleAccounts.map(a => a.id));
+        const usable = candidates.filter(c => eligibleIds.has(c.account_id));
+        // Candidates arrive sorted by score desc; a real tie at the top (or no
+        // candidate at all) means we must NOT guess — flag for manual choice.
+        const tie = usable.length >= 2 && usable[0].score === usable[1].score;
+        const preselectedId = (!detectError && usable.length && !tie) ? usable[0].account_id : null;
+        rows.push({
+          file: f,
+          ext: fileExtension(f.name),
+          snippet,
+          detectError,
+          preselectedId,
+          needsAttention: preselectedId === null,
+        });
+      }
+    } finally {
+      detectBtn.disabled = false;
+    }
+
+    importReviewState[flowKey] = { rows, skippedFiles };
+    renderImportReview(flowKey, eligibleAccounts);
+    const flagged = rows.filter(r => r.needsAttention).length;
+    setImportStatus(
+      flowKey,
+      flagged
+        ? `Detection done — ${flagged} file(s) need a manual account choice below.`
+        : 'Detection done — review the suggested accounts below, then click Import All.',
+      flagged ? 'error' : 'success'
+    );
+  }
+
+  function renderImportReview(flowKey, eligibleAccounts) {
+    const flow = IMPORT_FLOWS[flowKey];
+    const state = importReviewState[flowKey];
+    const tbody = document.getElementById(flow.reviewTbodyId);
+
+    const optionsHtml = (selectedId) =>
+      `<option value="">— choose account —</option>` +
+      eligibleAccounts.map(a =>
+        `<option value="${a.id}" ${a.id === selectedId ? 'selected' : ''}>${escapeHtml(a.name)} (${escapeHtml(a.type)})</option>`
+      ).join('');
+
+    tbody.innerHTML = state.rows.map((row, i) => {
+      const preview = row.detectError
+        ? `⚠️ ${escapeHtml(row.detectError)}`
+        : escapeHtml(row.snippet.length > 80 ? row.snippet.slice(0, 80) + '…' : row.snippet);
+      const warnNote = row.needsAttention
+        ? `<span class="review-warn-note">${row.detectError ? 'Detection failed' : 'No clear match'} — choose an account manually</span>`
+        : '';
+      return `
+        <tr id="${flowKey}-review-row-${i}" class="${row.needsAttention ? 'review-warn' : ''}">
+          <td>${escapeHtml(row.file.name)}</td>
+          <td><span class="review-snippet">${preview || '(empty file)'}</span>${warnNote}</td>
+          <td>
+            <select id="${flowKey}-review-select-${i}" onchange="onReviewSelectionChange('${flowKey}', ${i})">
+              ${optionsHtml(row.preselectedId)}
+            </select>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    document.getElementById(flow.reviewId).classList.add('active');
+    updateImportAllButton(flowKey);
+  }
+
+  function onReviewSelectionChange(flowKey, index) {
+    const select = document.getElementById(`${flowKey}-review-select-${index}`);
+    const rowEl = document.getElementById(`${flowKey}-review-row-${index}`);
+    rowEl.classList.toggle('review-warn', !select.value);
+    updateImportAllButton(flowKey);
+  }
+
+  function updateImportAllButton(flowKey) {
+    const flow = IMPORT_FLOWS[flowKey];
+    const state = importReviewState[flowKey];
+    const allChosen = !!state && state.rows.every((_, i) =>
+      document.getElementById(`${flowKey}-review-select-${i}`).value !== '');
+    document.getElementById(flow.importAllBtnId).disabled = !allChosen;
+  }
+
+  // Phase 2: import every reviewed file with its CONFIRMED per-file account.
+  async function runConfirmedImport(flowKey) {
+    const flow = IMPORT_FLOWS[flowKey];
+    const state = importReviewState[flowKey];
+    if (!state) return;
+
+    const importAllBtn = document.getElementById(flow.importAllBtnId);
+    const detectBtn = document.getElementById(flow.detectBtnId);
+    const summaryEl = document.getElementById(flow.summaryId);
+
+    // Re-validate: every row must have a confirmed account.
+    const confirmed = state.rows.map((row, i) => ({
+      ...row,
+      accountId: document.getElementById(`${flowKey}-review-select-${i}`).value,
+    }));
+    if (confirmed.some(r => !r.accountId)) {
+      setImportStatus(flowKey, 'Every file needs an account selected before importing.', 'error');
+      return;
+    }
+
+    importAllBtn.disabled = true;
+    detectBtn.disabled = true;
+
     let totalImported = 0;
     let totalSkippedRows = 0;
     let filesOk = 0;
+    let lastAccountId = null;
     const errors = []; // { name, message }
 
-    for (let i = 0; i < importable.length; i++) {
-      const f = importable[i];
-      const ext = fileExtension(f.name);
-      statusEl.textContent = `Importing file ${i + 1} of ${importable.length}: ${f.name}…`;
-
-      const params = new URLSearchParams({ account_id: accountId });
-      if (ext !== 'pdf') {
-        // Column mapping only applies to tabular formats.
-        params.set('date_column', dateCol);
-        params.set('description_column', descCol);
-        params.set('amount_column', amountCol);
-        if (categoryCol) params.set('category_column', categoryCol);
-      }
+    for (let i = 0; i < confirmed.length; i++) {
+      const row = confirmed[i];
+      setImportStatus(flowKey, `Importing file ${i + 1} of ${confirmed.length}: ${row.file.name}…`);
 
       const formData = new FormData();
-      formData.append('file', f);
+      formData.append('file', row.file);
 
       try {
-        const resp = await fetch(`${API}/import/${IMPORT_ENDPOINTS[ext]}?${params.toString()}`, {
+        const resp = await fetch(flow.importRequest(row.file, row.ext, row.accountId), {
           method: 'POST',
           credentials: 'include',
           body: formData,
@@ -994,37 +1327,46 @@
         totalImported += result.rows_imported;
         totalSkippedRows += result.rows_skipped;
         filesOk += 1;
+        lastAccountId = row.accountId;
       } catch (e) {
-        errors.push({ name: f.name, message: e.message || 'Import failed' });
+        errors.push({ name: row.file.name, message: e.message || 'Import failed' });
       }
     }
 
-    importBtn.disabled = false;
+    detectBtn.disabled = false;
 
     // Aggregate summary.
     const anyFailed = errors.length > 0;
-    statusEl.textContent = anyFailed
-      ? `⚠️ Done with errors: ${filesOk} of ${importable.length} file(s) imported.`
-      : `✅ Imported ${totalImported} rows from ${filesOk} file(s) (${totalSkippedRows} rows skipped).`;
-    statusEl.className = anyFailed ? 'status-msg error' : 'status-msg success';
+    setImportStatus(
+      flowKey,
+      anyFailed
+        ? `⚠️ Done with errors: ${filesOk} of ${confirmed.length} file(s) imported.`
+        : `✅ Imported ${totalImported} rows from ${filesOk} file(s) (${totalSkippedRows} rows skipped).`,
+      anyFailed ? 'error' : 'success'
+    );
 
-    if (importable.length > 1 || anyFailed || skippedFiles.length) {
+    if (confirmed.length > 1 || anyFailed || state.skippedFiles.length) {
       const items = [];
-      items.push(`<li class="file-ok">Files processed: ${filesOk}/${importable.length} — ${totalImported} rows imported, ${totalSkippedRows} rows skipped</li>`);
+      items.push(`<li class="file-ok">Files processed: ${filesOk}/${confirmed.length} — ${totalImported} rows imported, ${totalSkippedRows} rows skipped</li>`);
       for (const err of errors) {
         items.push(`<li class="file-err">❌ ${escapeHtml(err.name)}: ${escapeHtml(err.message)}</li>`);
       }
-      for (const name of skippedFiles) {
+      for (const name of state.skippedFiles) {
         items.push(`<li class="file-skip">⏭️ ${escapeHtml(name)}: unsupported file type, not uploaded</li>`);
       }
       summaryEl.innerHTML = `<strong>Import summary</strong><ul>${items.join('')}</ul>`;
       summaryEl.className = 'import-summary active';
     }
 
-    document.getElementById('csv-file').value = '';
-    document.getElementById('csv-folder').value = '';
-    document.getElementById('csv-file-hint').textContent = '';
-    if (filesOk > 0) loadSpendingTab();
+    for (const id of flow.fileInputIds) document.getElementById(id).value = '';
+    document.getElementById(flow.hintId).textContent = '';
+    resetImportReview(flowKey);
+    if (filesOk > 0) flow.afterImport(lastAccountId);
+  }
+
+  async function submitCsvImport(event) {
+    event.preventDefault();
+    await detectImportAccounts('csv');
   }
 
   function escapeHtml(s) {
@@ -1285,48 +1627,7 @@
 
   async function submitHoldingsImport(event) {
     event.preventDefault();
-    const statusEl = document.getElementById('hold-status');
-    statusEl.textContent = '';
-    statusEl.className = 'status-msg';
-
-    const accountId = document.getElementById('hold-account').value;
-    const fileInput = document.getElementById('hold-file');
-    if (!accountId) { statusEl.textContent = 'Select an investment/retirement account first.'; statusEl.className = 'status-msg error'; return; }
-    if (!fileInput.files.length) { statusEl.textContent = 'Choose a CSV file.'; statusEl.className = 'status-msg error'; return; }
-
-    const params = new URLSearchParams({
-      account_id: accountId,
-      symbol_column: document.getElementById('hold-symbol-col').value.trim() || 'Symbol',
-    });
-    const sharesCol = document.getElementById('hold-shares-col').value.trim();
-    const priceCol = document.getElementById('hold-price-col').value.trim();
-    const descCol = document.getElementById('hold-desc-col').value.trim();
-    if (sharesCol) params.set('shares_column', sharesCol);
-    if (priceCol) params.set('price_column', priceCol);
-    if (descCol) params.set('description_column', descCol);
-
-    const formData = new FormData();
-    formData.append('file', fileInput.files[0]);
-
-    try {
-      const resp = await fetch(`${API}/import/holdings?${params.toString()}`, {
-        method: 'POST',
-        credentials: 'include',
-        body: formData,
-      });
-      if (!resp.ok) {
-        const err = await resp.json().catch(() => ({ detail: 'Import failed' }));
-        throw new Error(err.detail || `HTTP ${resp.status}`);
-      }
-      const result = await resp.json();
-      statusEl.textContent = `✅ Imported ${result.rows_imported} holdings (${result.rows_skipped} skipped).`;
-      statusEl.className = 'status-msg success';
-      fileInput.value = '';
-      await loadHoldings(accountId);
-    } catch (e) {
-      statusEl.textContent = `⚠️ ${e.message}`;
-      statusEl.className = 'status-msg error';
-    }
+    await detectImportAccounts('hold');
   }
 
   async function loadHoldings(accountId) {
