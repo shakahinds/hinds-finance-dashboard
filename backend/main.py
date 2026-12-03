@@ -2,12 +2,16 @@
 
 import csv
 import io
+import re
 import sqlite3
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
+
+import openpyxl
+import pdfplumber
 
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -180,6 +184,10 @@ class ImportResult(BaseModel):
     rows_imported: int
     rows_skipped: int
     account_id: int
+
+
+class PdfImportResult(ImportResult):
+    warnings: list[str] = []
 
 
 class HoldingOut(BaseModel):
@@ -414,8 +422,77 @@ def create_category_rule(rule: CategoryRuleIn, conn: sqlite3.Connection = Depend
 
 
 # ---------------------------------------------------------------------------
-# CSV import
+# Transaction imports (CSV / XLSX / PDF)
 # ---------------------------------------------------------------------------
+
+def _insert_transaction_rows(
+    conn: sqlite3.Connection,
+    account_id: int,
+    batch_id: str,
+    rows: list[dict],
+) -> tuple[int, int]:
+    """Insert transaction rows with validation + auto-categorization.
+
+    Shared core of the CSV/XLSX/PDF importers. Each row is a dict with keys:
+      - "date": raw date string (any format normalize_date accepts) or datetime/date
+      - "description": raw description string
+      - "amount": raw string (may contain $ and thousands commas) or numeric
+      - "category": optional pre-assigned category name
+
+    Rows failing validation (blank fields, unparseable date/amount) are skipped
+    individually, never failing the whole import. Returns (imported, skipped).
+    """
+    imported = 0
+    skipped = 0
+
+    for row in rows:
+        try:
+            date_raw = row.get("date")
+            if isinstance(date_raw, datetime):
+                date_raw = date_raw.strftime("%Y-%m-%d")
+            elif isinstance(date_raw, date):
+                date_raw = date_raw.isoformat()
+            tx_date_raw = str(date_raw).strip() if date_raw is not None else ""
+
+            desc_raw = row.get("description")
+            description = str(desc_raw).strip() if desc_raw is not None else ""
+
+            amount_raw = row.get("amount")
+            if isinstance(amount_raw, str):
+                amount_str = amount_raw.strip().replace(",", "").replace("$", "")
+            elif amount_raw is None:
+                amount_str = ""
+            else:
+                amount_str = str(amount_raw)
+
+            if not tx_date_raw or not description or not amount_str:
+                skipped += 1
+                continue
+            tx_date = normalize_date(tx_date_raw)
+            amount = float(amount_str)
+        except (KeyError, ValueError, TypeError):
+            skipped += 1
+            continue
+
+        category = row.get("category")
+        if isinstance(category, str):
+            category = category.strip() or None
+        if not category:
+            category = auto_categorize(conn, description)
+        if not category:
+            category = "Uncategorized"
+
+        conn.execute(
+            """
+            INSERT INTO transactions (account_id, date, description, amount, category, import_batch_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (account_id, tx_date, description, amount, category, batch_id),
+        )
+        imported += 1
+
+    return imported, skipped
+
 
 @app.post("/api/import/csv", response_model=ImportResult)
 def import_csv(
@@ -459,45 +536,216 @@ def import_csv(
         )
 
     batch_id = str(uuid.uuid4())
-    imported = 0
-    skipped = 0
-
-    for raw_row in reader:
-        try:
-            tx_date_raw = raw_row[date_column].strip()
-            description = raw_row[description_column].strip()
-            amount_str = raw_row[amount_column].strip().replace(",", "").replace("$", "")
-            if not tx_date_raw or not description or not amount_str:
-                skipped += 1
-                continue
-            tx_date = normalize_date(tx_date_raw)
-            amount = float(amount_str)
-        except (KeyError, ValueError):
-            skipped += 1
-            continue
-
-        category = None
-        if category_column and raw_row.get(category_column):
-            category = raw_row[category_column].strip() or None
-        if not category:
-            category = auto_categorize(conn, description)
-        if not category:
-            category = "Uncategorized"
-
-        conn.execute(
-            """
-            INSERT INTO transactions (account_id, date, description, amount, category, import_batch_id)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (account_id, tx_date, description, amount, category, batch_id),
-        )
-        imported += 1
+    rows = [
+        {
+            "date": raw_row.get(date_column),
+            "description": raw_row.get(description_column),
+            "amount": raw_row.get(amount_column),
+            "category": raw_row.get(category_column) if category_column else None,
+        }
+        for raw_row in reader
+    ]
+    imported, skipped = _insert_transaction_rows(conn, account_id, batch_id, rows)
 
     return ImportResult(
         import_batch_id=batch_id,
         rows_imported=imported,
         rows_skipped=skipped,
         account_id=account_id,
+    )
+
+
+@app.post("/api/import/xlsx", response_model=ImportResult)
+def import_xlsx(
+    file: UploadFile,
+    account_id: int = Query(..., description="Account to attach imported transactions to"),
+    date_column: str = Query("date", description="Header name for the transaction date"),
+    description_column: str = Query("description", description="Header name for the description"),
+    amount_column: str = Query("amount", description="Header name for the amount"),
+    category_column: Optional[str] = Query(
+        None, description="Optional header name for an existing category column"
+    ),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """Import transactions from an .xlsx workbook (first sheet, first row = headers)."""
+    account = conn.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if account is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+
+    raw_bytes = file.file.read()
+    try:
+        workbook = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="File is not a valid .xlsx workbook")
+
+    try:
+        sheet = workbook.active
+        row_iter = sheet.iter_rows(values_only=True)
+        header_row = next(row_iter, None)
+        if header_row is None:
+            raise HTTPException(status_code=400, detail="XLSX file has no header row")
+        headers = [str(h).strip() if h is not None else "" for h in header_row]
+
+        missing = [
+            col
+            for col in (date_column, description_column, amount_column)
+            if col not in headers
+        ]
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"XLSX is missing expected column(s) {missing}. Found columns: {headers}",
+            )
+
+        col_index = {name: i for i, name in enumerate(headers)}
+
+        def cell(row: tuple, column: Optional[str]):
+            if not column:
+                return None
+            idx = col_index.get(column)
+            if idx is None or idx >= len(row):
+                return None
+            return row[idx]
+
+        rows = [
+            {
+                "date": cell(raw_row, date_column),
+                "description": cell(raw_row, description_column),
+                "amount": cell(raw_row, amount_column),
+                "category": cell(raw_row, category_column),
+            }
+            for raw_row in row_iter
+        ]
+    finally:
+        workbook.close()
+
+    batch_id = str(uuid.uuid4())
+    imported, skipped = _insert_transaction_rows(conn, account_id, batch_id, rows)
+
+    return ImportResult(
+        import_batch_id=batch_id,
+        rows_imported=imported,
+        rows_skipped=skipped,
+        account_id=account_id,
+    )
+
+
+# Matches a statement line: leading date token, description, trailing amount.
+# Date: MM/DD[/YY[YY]], MM-DD[-YY[YY]], YYYY-MM-DD, or "Jan 15[, 2025]" style.
+# Amount: optional $ sign, comma thousands separators, negative as leading
+# minus or parentheses. Examples:
+#   01/15/2025 STARBUCKS #1234 -$5.75
+#   Jan 15 ACME PAYROLL $2,500.00
+#   03/02 AMAZON.COM (129.99)
+_PDF_LINE_RE = re.compile(
+    r"""^\s*
+    (?P<date>
+        \d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?        # 01/15, 1-5-25, 01/15/2025
+        | \d{4}-\d{1,2}-\d{1,2}                   # 2025-01-15
+        | [A-Za-z]{3,9}\.?\s+\d{1,2}(?:,?\s+\d{4})?  # Jan 15 / January 15, 2025
+    )
+    \s+
+    (?P<description>.+?)
+    \s+
+    (?P<neg_paren>\()?                            # ( for parenthesized negatives
+    (?P<neg_minus>-)?\$?\s?(?P<amount>\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)
+    (?(neg_paren)\))                              # closing paren required if opened
+    \s*$
+    """,
+    re.VERBOSE,
+)
+
+
+def _parse_pdf_statement_line(line: str, default_year: int) -> Optional[dict]:
+    """Parse one statement text line into a {date, description, amount} dict.
+
+    Returns None if the line doesn't look like a transaction. Dates without a
+    year (e.g. "01/15" or "Jan 15") get default_year appended so normalize_date
+    can parse them.
+    """
+    match = _PDF_LINE_RE.match(line)
+    if match is None:
+        return None
+
+    date_token = match.group("date").strip().replace(".", "")
+    # Add the default year to year-less date tokens, and normalize "Jan 15 2025"
+    # to "Jan 15, 2025" (the comma form normalize_date accepts).
+    if re.fullmatch(r"\d{1,2}[/-]\d{1,2}", date_token):
+        sep = "/" if "/" in date_token else "-"
+        date_token = f"{date_token}{sep}{default_year}"
+    elif re.fullmatch(r"[A-Za-z]{3,9}\s+\d{1,2}", date_token):
+        date_token = f"{date_token}, {default_year}"
+    else:
+        month_day_year = re.fullmatch(r"([A-Za-z]{3,9}\s+\d{1,2}),?\s+(\d{4})", date_token)
+        two_digit_year = re.fullmatch(r"(\d{1,2}[/-]\d{1,2}[/-])(\d{2})", date_token)
+        if month_day_year:
+            date_token = f"{month_day_year.group(1)}, {month_day_year.group(2)}"
+        elif two_digit_year:
+            # Expand MM/DD/YY to MM/DD/20YY: normalize_date tries %Y before %y,
+            # and Python's %Y would mis-parse "25" as the year 0025.
+            date_token = f"{two_digit_year.group(1)}20{two_digit_year.group(2)}"
+
+    amount = match.group("amount")
+    if match.group("neg_paren") or match.group("neg_minus"):
+        amount = f"-{amount}"
+
+    return {
+        "date": date_token,
+        "description": match.group("description").strip(),
+        "amount": amount,
+    }
+
+
+@app.post("/api/import/pdf", response_model=PdfImportResult)
+def import_pdf(
+    file: UploadFile,
+    account_id: int = Query(..., description="Account to attach imported transactions to"),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """Import transactions from a bank/credit-card statement PDF.
+
+    Extracts text per page with pdfplumber, then applies a generic
+    date-description-amount regex per line (bank statement layouts vary, so
+    this is heuristic by design). Lines that don't match the pattern are
+    counted in rows_skipped and sampled (max 5) into `warnings` for debugging.
+    """
+    account = conn.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if account is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+
+    raw_bytes = file.file.read()
+    default_year = datetime.now().year
+
+    rows: list[dict] = []
+    unparsed = 0
+    warnings: list[str] = []
+    try:
+        with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+            for page in pdf.pages:
+                text = page.extract_text() or ""
+                for line in text.splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    parsed = _parse_pdf_statement_line(line, default_year)
+                    if parsed is None:
+                        unparsed += 1
+                        if len(warnings) < 5:
+                            warnings.append(f"Unparsed line: {line!r}")
+                        continue
+                    rows.append(parsed)
+    except Exception:
+        raise HTTPException(status_code=400, detail="File is not a valid PDF or could not be read")
+
+    batch_id = str(uuid.uuid4())
+    imported, skipped = _insert_transaction_rows(conn, account_id, batch_id, rows)
+
+    return PdfImportResult(
+        import_batch_id=batch_id,
+        rows_imported=imported,
+        rows_skipped=skipped + unparsed,
+        account_id=account_id,
+        warnings=warnings,
     )
 
 
