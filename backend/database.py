@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS retirement_assumptions (
     annual_return_pct REAL NOT NULL,
     current_age INTEGER NOT NULL,
     retirement_age INTEGER NOT NULL,
+    effective_tax_rate_pct REAL NOT NULL DEFAULT 22,
     updated_at TEXT NOT NULL
 );
 
@@ -230,6 +231,22 @@ def _migrate_accounts_tax_treatment(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE accounts ADD COLUMN tax_treatment TEXT DEFAULT NULL")
 
 
+def _migrate_retirement_effective_tax_rate(conn: sqlite3.Connection) -> None:
+    """Add retirement_assumptions.effective_tax_rate_pct to older databases.
+
+    Default 22 matches Empower's "edit assumptions" effective tax rate. Used
+    only for the supplementary after-tax pretax display figure, never for the
+    nominal projection math. Same PRAGMA-check pattern as the accounts
+    migrations: no-op for fresh databases and for databases already migrated.
+    """
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(retirement_assumptions)")}
+    if "effective_tax_rate_pct" not in columns:
+        conn.execute(
+            "ALTER TABLE retirement_assumptions "
+            "ADD COLUMN effective_tax_rate_pct REAL NOT NULL DEFAULT 22"
+        )
+
+
 def init_db() -> None:
     """Create all tables (if they do not already exist), run migrations, and seed default categories."""
     with get_db() as conn:
@@ -237,6 +254,7 @@ def init_db() -> None:
         _migrate_accounts_type_check(conn)
         _migrate_accounts_aliases(conn)
         _migrate_accounts_tax_treatment(conn)
+        _migrate_retirement_effective_tax_rate(conn)
         existing = {row["name"] for row in conn.execute("SELECT name FROM categories")}
         for name, is_income in DEFAULT_CATEGORIES:
             if name not in existing:

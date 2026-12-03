@@ -244,23 +244,59 @@ class NetWorthSnapshotOut(NetWorthSnapshotIn):
 
 
 class RetirementAssumptionsIn(BaseModel):
-    current_balance: float
+    current_balance: Optional[float] = Field(
+        None,
+        description="Manual fallback only — ignored (derived from linked account "
+        "buckets) whenever any retirement/investment account exists.",
+    )
     monthly_contribution: float
     annual_return_pct: float
     current_age: int
     retirement_age: int
+    effective_tax_rate_pct: float = Field(
+        22.0,
+        description="Effective tax rate applied ONLY to the supplementary "
+        "after-tax pretax display figure, never the nominal projection.",
+    )
 
 
 class RetirementProjectionYear(BaseModel):
     year: int
     age: int
     balance: float
+    pretax_balance: float
+    roth_balance: float
+    pretax_balance_after_tax: float
 
 
 class RetirementAssumptionsOut(RetirementAssumptionsIn):
     id: int
     updated_at: str
+    current_balance: float
+    balance_derived: bool
+    pretax_total: float
+    roth_total: float
+    taxable_investable_total: float
+    rmd_age: int
+    years_until_rmd: int
     projection: list[RetirementProjectionYear] = []
+
+
+class RetirementAccountEntry(BaseModel):
+    id: int
+    name: str
+    tax_treatment: Optional[str] = None
+    owner: Optional[str] = None
+    balance: Optional[float] = None
+    needs_snapshot: bool
+
+
+class RetirementAccountsOut(BaseModel):
+    accounts: list[RetirementAccountEntry]
+    pretax_total: float
+    roth_total: float
+    taxable_investable_total: float
+    has_linked_accounts: bool
 
 
 # ---------------------------------------------------------------------------
@@ -289,36 +325,58 @@ def auto_categorize(conn: sqlite3.Connection, description: str) -> Optional[str]
     return None
 
 
+# IRS Required Minimum Distribution age for pre-tax accounts (SECURE 2.0;
+# moving to 75 for younger cohorts, but 73 is correct for this household).
+RMD_AGE = 73
+
+
 def compute_projection(
-    current_balance: float,
+    pretax_total: float,
+    roth_total: float,
+    taxable_total: float,
     monthly_contribution: float,
     annual_return_pct: float,
     current_age: int,
     retirement_age: int,
+    effective_tax_rate_pct: float = 22.0,
 ) -> list[dict]:
-    """Simple deterministic year-by-year compound growth projection.
+    """Deterministic year-by-year compound growth projection, tax-aware at a
+    basic level: pretax/roth/taxable grow as three separate buckets at the SAME
+    annual_return_pct (deliberately no per-bucket return rates).
 
-    Each year: 12 monthly contributions are added, and growth is compounded
-    monthly using annual_return_pct / 12.
+    Each year: 12 monthly contributions are added (to the pretax bucket, where
+    this family's ongoing 401k contributions actually go), and growth is
+    compounded monthly using annual_return_pct / 12.
+
+    pretax_balance_after_tax is a supplementary DISPLAY figure only
+    (pretax * (1 - effective_tax_rate_pct/100)); it never feeds back into the
+    nominal balance math.
     """
     projection: list[dict] = []
-    balance = current_balance
+    pretax, roth, taxable = pretax_total, roth_total, taxable_total
     monthly_rate = (annual_return_pct / 100.0) / 12.0
+    after_tax_factor = 1 - effective_tax_rate_pct / 100.0
     this_year = datetime.utcnow().year
 
+    def year_entry(i: int) -> dict:
+        return {
+            "year": this_year + i,
+            "age": current_age + i,
+            "balance": round(pretax + roth + taxable, 2),
+            "pretax_balance": round(pretax, 2),
+            "roth_balance": round(roth, 2),
+            "pretax_balance_after_tax": round(pretax * after_tax_factor, 2),
+        }
+
     years_to_project = max(retirement_age - current_age, 0)
-    projection.append({"year": this_year, "age": current_age, "balance": round(balance, 2)})
+    projection.append(year_entry(0))
 
     for i in range(1, years_to_project + 1):
         for _ in range(12):
-            balance = balance * (1 + monthly_rate) + monthly_contribution
-        projection.append(
-            {
-                "year": this_year + i,
-                "age": current_age + i,
-                "balance": round(balance, 2),
-            }
-        )
+            pretax = pretax * (1 + monthly_rate) + monthly_contribution
+            roth = roth * (1 + monthly_rate)
+            taxable = taxable * (1 + monthly_rate)
+        projection.append(year_entry(i))
 
     return projection
 
@@ -1770,8 +1828,118 @@ def create_or_update_networth(snapshot: NetWorthSnapshotIn, conn: sqlite3.Connec
 
 
 # ---------------------------------------------------------------------------
-# Retirement assumptions + projection
+# Retirement accounts, assumptions + tax-aware projection
+# (DESIGN_retirement_and_tax_treatment.md §3)
 # ---------------------------------------------------------------------------
+
+def _retirement_buckets(conn: sqlite3.Connection) -> RetirementAccountsOut:
+    """Build the retirement account list + tax-treatment bucket totals.
+
+    Lists every type='retirement' account with its LATEST net worth snapshot
+    balance — accounts with zero snapshots are included with balance=null and
+    needs_snapshot=true (same never-silently-drop rule as /api/networth).
+
+    taxable_investable_total sums type='investment' accounts (the Northstar
+    brokerage): retirement-relevant money even though it isn't tax-advantaged.
+    Those accounts contribute to the total but aren't listed individually.
+    """
+    rows = conn.execute(
+        """
+        SELECT a.id, a.name, a.type, a.tax_treatment, a.owner,
+               (SELECT n.balance FROM net_worth_snapshots n
+                WHERE n.account_id = a.id ORDER BY n.month DESC LIMIT 1) AS balance
+        FROM accounts a
+        WHERE a.type IN ('retirement', 'investment')
+        ORDER BY a.name
+        """
+    ).fetchall()
+
+    accounts: list[RetirementAccountEntry] = []
+    pretax_total = roth_total = taxable_total = 0.0
+    for r in rows:
+        balance = r["balance"]
+        if r["type"] == "retirement":
+            accounts.append(
+                RetirementAccountEntry(
+                    id=r["id"],
+                    name=r["name"],
+                    tax_treatment=r["tax_treatment"],
+                    owner=r["owner"],
+                    balance=balance,
+                    needs_snapshot=balance is None,
+                )
+            )
+            if balance is not None:
+                if r["tax_treatment"] == "roth":
+                    roth_total += balance
+                else:
+                    # Default unclassified retirement money to pretax — that's
+                    # what this household actually holds (401k + Trad IRAs).
+                    pretax_total += balance
+        elif balance is not None:  # type == 'investment'
+            taxable_total += balance
+
+    return RetirementAccountsOut(
+        accounts=accounts,
+        pretax_total=round(pretax_total, 2),
+        roth_total=round(roth_total, 2),
+        taxable_investable_total=round(taxable_total, 2),
+        has_linked_accounts=len(rows) > 0,
+    )
+
+
+@app.get("/api/retirement/accounts", response_model=RetirementAccountsOut)
+def get_retirement_accounts(conn: sqlite3.Connection = Depends(get_db)):
+    return _retirement_buckets(conn)
+
+
+def _build_retirement_out(data: dict, conn: sqlite3.Connection) -> RetirementAssumptionsOut:
+    """Assemble the response: derive current_balance from the account buckets
+    unless NO retirement/investment accounts exist (manual fallback), then run
+    the tax-aware three-bucket projection."""
+    buckets = _retirement_buckets(conn)
+    if buckets.has_linked_accounts:
+        pretax = buckets.pretax_total
+        roth = buckets.roth_total
+        taxable = buckets.taxable_investable_total
+        current_balance = round(pretax + roth + taxable, 2)
+        balance_derived = True
+    else:
+        # Zero linked accounts: fall back to the manually entered lump sum,
+        # treated as pretax (conservative: shows the after-tax haircut).
+        current_balance = data["current_balance"] or 0.0
+        pretax, roth, taxable = current_balance, 0.0, 0.0
+        balance_derived = False
+
+    effective_tax_rate_pct = data.get("effective_tax_rate_pct", 22.0)
+    projection = compute_projection(
+        pretax_total=pretax,
+        roth_total=roth,
+        taxable_total=taxable,
+        monthly_contribution=data["monthly_contribution"],
+        annual_return_pct=data["annual_return_pct"],
+        current_age=data["current_age"],
+        retirement_age=data["retirement_age"],
+        effective_tax_rate_pct=effective_tax_rate_pct,
+    )
+    return RetirementAssumptionsOut(
+        id=data["id"],
+        updated_at=data["updated_at"],
+        current_balance=current_balance,
+        balance_derived=balance_derived,
+        monthly_contribution=data["monthly_contribution"],
+        annual_return_pct=data["annual_return_pct"],
+        current_age=data["current_age"],
+        retirement_age=data["retirement_age"],
+        effective_tax_rate_pct=effective_tax_rate_pct,
+        pretax_total=buckets.pretax_total,
+        roth_total=buckets.roth_total,
+        taxable_investable_total=buckets.taxable_investable_total,
+        rmd_age=RMD_AGE,
+        years_until_rmd=RMD_AGE - data["current_age"],
+        projection=projection,
+    )
+
 
 @app.get("/api/retirement", response_model=Optional[RetirementAssumptionsOut])
 def get_retirement(conn: sqlite3.Connection = Depends(get_db)):
@@ -1780,15 +1948,7 @@ def get_retirement(conn: sqlite3.Connection = Depends(get_db)):
     ).fetchone()
     if row is None:
         return None
-    data = row_to_dict(row)
-    projection = compute_projection(
-        current_balance=data["current_balance"],
-        monthly_contribution=data["monthly_contribution"],
-        annual_return_pct=data["annual_return_pct"],
-        current_age=data["current_age"],
-        retirement_age=data["retirement_age"],
-    )
-    return RetirementAssumptionsOut(**data, projection=projection)
+    return _build_retirement_out(row_to_dict(row), conn)
 
 
 @app.post("/api/retirement", response_model=RetirementAssumptionsOut)
@@ -1800,27 +1960,21 @@ def create_retirement(assumptions: RetirementAssumptionsIn, conn: sqlite3.Connec
     cur = conn.execute(
         """
         INSERT INTO retirement_assumptions
-            (current_balance, monthly_contribution, annual_return_pct, current_age, retirement_age, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+            (current_balance, monthly_contribution, annual_return_pct, current_age,
+             retirement_age, effective_tax_rate_pct, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         (
-            assumptions.current_balance,
+            assumptions.current_balance or 0.0,
             assumptions.monthly_contribution,
             assumptions.annual_return_pct,
             assumptions.current_age,
             assumptions.retirement_age,
+            assumptions.effective_tax_rate_pct,
             updated_at,
         ),
     )
     row = conn.execute(
         "SELECT * FROM retirement_assumptions WHERE id = ?", (cur.lastrowid,)
     ).fetchone()
-    data = row_to_dict(row)
-    projection = compute_projection(
-        current_balance=data["current_balance"],
-        monthly_contribution=data["monthly_contribution"],
-        annual_return_pct=data["annual_return_pct"],
-        current_age=data["current_age"],
-        retirement_age=data["retirement_age"],
-    )
-    return RetirementAssumptionsOut(**data, projection=projection)
+    return _build_retirement_out(row_to_dict(row), conn)

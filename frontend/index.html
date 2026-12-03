@@ -658,31 +658,49 @@
 
     <!-- ═══════════ RETIREMENT TAB ═══════════ -->
     <section id="tab-retirement" class="tab-page">
+
       <div class="card">
+        <h2>🏦 Your Retirement Accounts</h2>
+        <div id="ret-accounts-list"><p class="empty-state">Loading…</p></div>
+      </div>
+
+      <div class="stat-row">
+        <div class="stat-box"><div class="label">Total Pre-Tax</div><div class="value" id="ret-total-pretax">—</div></div>
+        <div class="stat-box"><div class="label">Total Roth</div><div class="value" id="ret-total-roth">—</div></div>
+        <div class="stat-box"><div class="label">Total Taxable Investable</div><div class="value" id="ret-total-taxable">—</div></div>
+      </div>
+
+      <div class="card" style="margin-top:1.5rem;">
         <h2>🏖️ Retirement Assumptions</h2>
         <form id="retirement-form" onsubmit="submitRetirement(event)">
+          <!-- Manual balance fallback: only shown when ZERO retirement/investment
+               accounts exist; otherwise current balance is derived from accounts. -->
+          <div id="ret-balance-fallback" style="display:none;">
+            <label for="ret-balance">Current balance ($) — no linked retirement accounts yet, enter manually</label>
+            <input type="number" id="ret-balance" step="0.01">
+          </div>
           <div class="form-row">
-            <div>
-              <label for="ret-balance">Current balance ($)</label>
-              <input type="number" id="ret-balance" step="0.01" required>
-            </div>
             <div>
               <label for="ret-contribution">Monthly contribution ($)</label>
               <input type="number" id="ret-contribution" step="0.01" required>
             </div>
-          </div>
-          <div class="form-row">
             <div>
               <label for="ret-return">Expected annual return (%)</label>
               <input type="number" id="ret-return" step="0.01" required>
             </div>
+          </div>
+          <div class="form-row">
             <div>
               <label for="ret-current-age">Current age</label>
               <input type="number" id="ret-current-age" step="1" required>
             </div>
+            <div>
+              <label for="ret-retirement-age">Target retirement age</label>
+              <input type="number" id="ret-retirement-age" step="1" required>
+            </div>
           </div>
-          <label for="ret-retirement-age">Target retirement age</label>
-          <input type="number" id="ret-retirement-age" step="1" required style="max-width:200px;">
+          <label for="ret-tax-rate">Effective tax rate on pre-tax withdrawals (%)</label>
+          <input type="number" id="ret-tax-rate" step="0.1" value="22" required style="max-width:200px;">
           <button type="submit" class="btn">Save & Project</button>
           <div class="status-msg" id="ret-status"></div>
         </form>
@@ -691,6 +709,7 @@
       <div class="summary-card" id="ret-summary-card" style="display:none;">
         <div class="label">Projected balance at retirement</div>
         <div class="value" id="ret-summary-value">—</div>
+        <div class="label" id="ret-summary-aftertax" style="margin-top:0.35rem;"></div>
       </div>
 
       <div class="card">
@@ -1853,36 +1872,108 @@
   // ═══════════════════════════════════════════
   //  RETIREMENT TAB
   // ═══════════════════════════════════════════
+  let retirementHasLinkedAccounts = false;
+
   async function loadRetirementTab() {
     try {
-      const data = await apiFetch(`${API}/retirement`);
+      const [accountsData, data] = await Promise.all([
+        apiFetch(`${API}/retirement/accounts`),
+        apiFetch(`${API}/retirement`),
+      ]);
+      retirementHasLinkedAccounts = accountsData.has_linked_accounts;
+      renderRetirementAccounts(accountsData, data);
+      document.getElementById('ret-balance-fallback').style.display =
+        retirementHasLinkedAccounts ? 'none' : 'block';
       if (data) {
-        document.getElementById('ret-balance').value = data.current_balance;
+        if (!retirementHasLinkedAccounts) {
+          document.getElementById('ret-balance').value = data.current_balance;
+        }
         document.getElementById('ret-contribution').value = data.monthly_contribution;
         document.getElementById('ret-return').value = data.annual_return_pct;
         document.getElementById('ret-current-age').value = data.current_age;
         document.getElementById('ret-retirement-age').value = data.retirement_age;
+        document.getElementById('ret-tax-rate').value = data.effective_tax_rate_pct;
         renderRetirementProjection(data);
       }
     } catch (e) { /* toast already shown */ }
   }
 
+  function renderRetirementAccounts(accountsData, assumptions) {
+    const fmt0 = v => `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+    const listEl = document.getElementById('ret-accounts-list');
+    const noBalance = '<span style="color:var(--muted);">⚠️ no balance on file — add one in Net Worth</span>';
+    const row = a =>
+      `<div style="display:flex; justify-content:space-between; gap:1rem; padding:0.35rem 0;">
+         <span>${a.name}${a.owner ? ` <span style="color:var(--muted); font-size:0.85em;">(${a.owner})</span>` : ''}</span>
+         <span>${a.balance == null ? noBalance : fmt0(a.balance)}</span>
+       </div>`;
+
+    // Unclassified retirement accounts bucket as pretax (matches backend).
+    const pretax = accountsData.accounts.filter(a => a.tax_treatment !== 'roth');
+    const roth = accountsData.accounts.filter(a => a.tax_treatment === 'roth');
+
+    // RMD notice: informational only, shown within 10 years of age 73 when
+    // there is any pre-tax money.
+    let rmdNotice = '';
+    if (assumptions && accountsData.pretax_total > 0 &&
+        assumptions.years_until_rmd <= 10) {
+      const y = assumptions.years_until_rmd;
+      const when = y > 0 ? `${y} year${y === 1 ? '' : 's'} away` : 'already in effect';
+      rmdNotice = `<p style="color:var(--muted); font-size:0.85rem; margin:0.25rem 0 0.5rem;">
+        ℹ️ Required Minimum Distributions start at age ${assumptions.rmd_age} — ${when}</p>`;
+    }
+
+    document.getElementById('ret-total-pretax').textContent = fmt0(accountsData.pretax_total);
+    document.getElementById('ret-total-roth').textContent = fmt0(accountsData.roth_total);
+    document.getElementById('ret-total-taxable').textContent = fmt0(accountsData.taxable_investable_total);
+
+    if (!accountsData.has_linked_accounts) {
+      listEl.innerHTML = '<p class="empty-state">No retirement or investment accounts yet — add them in Accounts, then log balances in Net Worth. Using manual balance entry below until then.</p>';
+      return;
+    }
+
+    listEl.innerHTML = `
+      <h3 style="margin-bottom:0.25rem;">Pre-Tax (401k/IRA)</h3>
+      ${rmdNotice}
+      ${pretax.length ? pretax.map(row).join('') : '<p class="empty-state">None</p>'}
+      <h3 style="margin-top:1rem; margin-bottom:0.25rem;">Roth</h3>
+      ${roth.length ? roth.map(row).join('') : '<p class="empty-state">None</p>'}
+      <div style="margin-top:1rem; color:var(--muted); font-size:0.9rem;">
+        Taxable investable assets (brokerage — retirement-relevant, not tax-advantaged):
+        <strong>${fmt0(accountsData.taxable_investable_total)}</strong>
+      </div>`;
+  }
+
   function renderRetirementProjection(data) {
     const projection = data.projection || [];
+    // After-tax estimate: after-tax pretax + roth + taxable. Roth/taxable
+    // aren't taxed on withdrawal the same way, so only pretax gets the
+    // effective-tax-rate haircut (balance - pretax = roth + taxable).
+    const afterTax = p => p.pretax_balance_after_tax + (p.balance - p.pretax_balance);
     renderChart('retirement-line-chart', {
       type: 'line',
       data: {
         labels: projection.map(p => `${p.year} (age ${p.age})`),
-        datasets: [{
-          label: 'Projected Balance',
-          data: projection.map(p => p.balance),
-          borderColor: '#2ecc71',
-          backgroundColor: 'rgba(46,204,113,0.15)',
-          fill: true,
-          tension: 0.3,
-        }],
+        datasets: [
+          {
+            label: 'Nominal Total',
+            data: projection.map(p => p.balance),
+            borderColor: '#2ecc71',
+            backgroundColor: 'rgba(46,204,113,0.15)',
+            fill: true,
+            tension: 0.3,
+          },
+          {
+            label: 'After-Tax Estimate',
+            data: projection.map(afterTax),
+            borderColor: '#f39c12',
+            borderDash: [6, 4],
+            fill: false,
+            tension: 0.3,
+          },
+        ],
       },
-      options: { responsive: true, plugins: { legend: { display: false } } },
+      options: { responsive: true, plugins: { legend: { display: true } } },
     });
 
     if (projection.length > 0) {
@@ -1890,6 +1981,9 @@
       document.getElementById('ret-summary-card').style.display = 'block';
       document.getElementById('ret-summary-value').textContent =
         `$${final.balance.toLocaleString(undefined, { maximumFractionDigits: 0 })} at age ${final.age}`;
+      document.getElementById('ret-summary-aftertax').textContent =
+        `≈ $${afterTax(final).toLocaleString(undefined, { maximumFractionDigits: 0 })} after-tax estimate ` +
+        `(${data.effective_tax_rate_pct}% effective rate on pre-tax money)`;
     }
   }
 
@@ -1900,12 +1994,15 @@
     statusEl.className = 'status-msg';
 
     const payload = {
-      current_balance: parseFloat(document.getElementById('ret-balance').value),
       monthly_contribution: parseFloat(document.getElementById('ret-contribution').value),
       annual_return_pct: parseFloat(document.getElementById('ret-return').value),
       current_age: parseInt(document.getElementById('ret-current-age').value),
       retirement_age: parseInt(document.getElementById('ret-retirement-age').value),
+      effective_tax_rate_pct: parseFloat(document.getElementById('ret-tax-rate').value),
     };
+    if (!retirementHasLinkedAccounts) {
+      payload.current_balance = parseFloat(document.getElementById('ret-balance').value);
+    }
 
     if (Object.values(payload).some(v => isNaN(v))) {
       statusEl.textContent = 'Fill in all fields with valid numbers.';
