@@ -5,7 +5,7 @@ import io
 import sqlite3
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
@@ -154,6 +154,25 @@ class TransactionOut(BaseModel):
 
 class TransactionPatch(BaseModel):
     category: str
+
+
+class TransactionIn(BaseModel):
+    account_id: int
+    date: str = Field(description="YYYY-MM-DD")
+    description: str
+    amount: float = Field(description="Positive = income/rent received, negative = expense")
+    category: Optional[str] = None
+
+
+class RentalConfigIn(BaseModel):
+    account_id: int
+    monthly_rent: Optional[float] = None
+    purchase_price: Optional[float] = None
+    notes: Optional[str] = None
+
+
+class RentalConfigOut(RentalConfigIn):
+    id: int
 
 
 class ImportResult(BaseModel):
@@ -652,6 +671,31 @@ def update_transaction_category(
     return TransactionOut(**row_to_dict(row))
 
 
+@app.post("/api/transactions", response_model=TransactionOut)
+def create_transaction(txn: TransactionIn, conn: sqlite3.Connection = Depends(get_db)):
+    """Manually log a single transaction (used by the Rental tab for rent/expense entries)."""
+    account = conn.execute("SELECT id FROM accounts WHERE id = ?", (txn.account_id,)).fetchone()
+    if account is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+    category = txn.category or auto_categorize(conn, txn.description)
+    cur = conn.execute(
+        "INSERT INTO transactions (account_id, date, description, amount, category) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (txn.account_id, txn.date, txn.description, txn.amount, category),
+    )
+    row = conn.execute("SELECT * FROM transactions WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return TransactionOut(**row_to_dict(row))
+
+
+@app.delete("/api/transactions/{transaction_id}")
+def delete_transaction(transaction_id: int, conn: sqlite3.Connection = Depends(get_db)):
+    existing = conn.execute("SELECT * FROM transactions WHERE id = ?", (transaction_id,)).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    conn.execute("DELETE FROM transactions WHERE id = ?", (transaction_id,))
+    return {"status": "ok"}
+
+
 # ---------------------------------------------------------------------------
 # Spending summary
 # ---------------------------------------------------------------------------
@@ -820,6 +864,130 @@ def list_networth(
             "net_worth": round(assets_total - liabilities_total, 2),
         },
         "by_type": by_type,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Rental property management (income/expenses/yield for a real_estate account)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/rental/config", response_model=RentalConfigOut)
+def get_rental_config(account_id: int = Query(...), conn: sqlite3.Connection = Depends(get_db)):
+    row = conn.execute(
+        "SELECT * FROM rental_config WHERE account_id = ?", (account_id,)
+    ).fetchone()
+    if row is None:
+        # Not configured yet — return zeroed defaults rather than a 404 so the
+        # frontend can render an empty form on first visit.
+        return RentalConfigOut(id=0, account_id=account_id, monthly_rent=None, purchase_price=None, notes=None)
+    return RentalConfigOut(**row_to_dict(row))
+
+
+@app.post("/api/rental/config", response_model=RentalConfigOut)
+def set_rental_config(config: RentalConfigIn, conn: sqlite3.Connection = Depends(get_db)):
+    account = conn.execute("SELECT id FROM accounts WHERE id = ?", (config.account_id,)).fetchone()
+    if account is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+    conn.execute(
+        """
+        INSERT INTO rental_config (account_id, monthly_rent, purchase_price, notes)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (account_id) DO UPDATE SET
+            monthly_rent = excluded.monthly_rent,
+            purchase_price = excluded.purchase_price,
+            notes = excluded.notes
+        """,
+        (config.account_id, config.monthly_rent, config.purchase_price, config.notes),
+    )
+    row = conn.execute(
+        "SELECT * FROM rental_config WHERE account_id = ?", (config.account_id,)
+    ).fetchone()
+    return RentalConfigOut(**row_to_dict(row))
+
+
+@app.get("/api/rental/summary")
+def rental_summary(
+    account_id: int = Query(...),
+    year: Optional[str] = Query(None, description="YYYY; defaults to current year"),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    account = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if account is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+
+    year = year or date.today().strftime("%Y")
+
+    txn_rows = conn.execute(
+        "SELECT * FROM transactions WHERE account_id = ? AND date LIKE ? ORDER BY date",
+        (account_id, f"{year}%"),
+    ).fetchall()
+    transactions = [row_to_dict(r) for r in txn_rows]
+
+    income_total = round(sum(t["amount"] for t in transactions if t["amount"] > 0), 2)
+    expense_total = round(sum(-t["amount"] for t in transactions if t["amount"] < 0), 2)
+    net_profit = round(income_total - expense_total, 2)
+
+    expense_by_category: dict[str, float] = {}
+    for t in transactions:
+        if t["amount"] < 0:
+            key = t["category"] or "Uncategorized"
+            expense_by_category[key] = round(expense_by_category.get(key, 0.0) + (-t["amount"]), 2)
+
+    monthly: dict[str, dict] = {}
+    for t in transactions:
+        m = t["date"][:7]
+        bucket = monthly.setdefault(m, {"month": m, "income": 0.0, "expenses": 0.0})
+        if t["amount"] > 0:
+            bucket["income"] = round(bucket["income"] + t["amount"], 2)
+        else:
+            bucket["expenses"] = round(bucket["expenses"] + (-t["amount"]), 2)
+    monthly_cashflow = [
+        {**v, "net": round(v["income"] - v["expenses"], 2)} for _, v in sorted(monthly.items())
+    ]
+
+    config_row = conn.execute(
+        "SELECT * FROM rental_config WHERE account_id = ?", (account_id,)
+    ).fetchone()
+    monthly_rent_target = config_row["monthly_rent"] if config_row else None
+    purchase_price = config_row["purchase_price"] if config_row else None
+
+    latest_snapshot = conn.execute(
+        "SELECT balance, month FROM net_worth_snapshots WHERE account_id = ? ORDER BY month DESC LIMIT 1",
+        (account_id,),
+    ).fetchone()
+    property_value = latest_snapshot["balance"] if latest_snapshot else purchase_price
+
+    # Annualize actual income/expenses using months-with-activity so a partial
+    # year (e.g. you just started logging in October) doesn't understate yield.
+    months_with_txns = len(monthly) or 1
+    annualized_income = round(income_total / months_with_txns * 12, 2) if transactions else (
+        round((monthly_rent_target or 0) * 12, 2)
+    )
+    annualized_expenses = round(expense_total / months_with_txns * 12, 2) if transactions else 0.0
+    annualized_profit = round(annualized_income - annualized_expenses, 2)
+
+    gross_yield_pct = round(annualized_income / property_value * 100, 2) if property_value else None
+    net_yield_pct = round(annualized_profit / property_value * 100, 2) if property_value else None
+
+    return {
+        "account": {"id": account["id"], "name": account["name"], "owner": account["owner"]},
+        "year": year,
+        "property_value": property_value,
+        "purchase_price": purchase_price,
+        "monthly_rent_target": monthly_rent_target,
+        "ytd_income": income_total,
+        "ytd_expenses": expense_total,
+        "ytd_net_profit": net_profit,
+        "annualized_income": annualized_income,
+        "annualized_expenses": annualized_expenses,
+        "annualized_net_profit": annualized_profit,
+        "gross_rental_yield_pct": gross_yield_pct,
+        "net_rental_yield_pct": net_yield_pct,
+        "expense_by_category": [
+            {"category": k, "total": v} for k, v in sorted(expense_by_category.items(), key=lambda kv: -kv[1])
+        ],
+        "monthly_cashflow": monthly_cashflow,
+        "transactions": transactions,
     }
 
 

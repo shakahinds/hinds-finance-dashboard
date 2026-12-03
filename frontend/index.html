@@ -184,6 +184,7 @@
       <button class="tab-btn" data-tab="budget" onclick="showTab('budget')">Budget</button>
       <button class="tab-btn" data-tab="networth" onclick="showTab('networth')">Net Worth</button>
       <button class="tab-btn" data-tab="investments" onclick="showTab('investments')">Investments</button>
+      <button class="tab-btn" data-tab="rental" onclick="showTab('rental')">Rental</button>
       <button class="tab-btn" data-tab="retirement" onclick="showTab('retirement')">Retirement</button>
     </nav>
   </div>
@@ -481,6 +482,100 @@
       </div>
     </section>
 
+    <!-- ═══════════ RENTAL TAB ═══════════ -->
+    <section id="tab-rental" class="tab-page">
+
+      <div class="card">
+        <h2>🏘️ Rental Property</h2>
+        <label for="rental-account">Real estate account</label>
+        <select id="rental-account" onchange="loadRentalTab()"></select>
+        <div class="form-row" style="margin-top:0.75rem;">
+          <div>
+            <label for="rental-year">Year</label>
+            <input type="number" id="rental-year" step="1" style="max-width:140px;" onchange="loadRentalTab()">
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>⚙️ Rental Config</h2>
+        <form id="rental-config-form" onsubmit="submitRentalConfig(event)">
+          <div class="form-row">
+            <div>
+              <label for="rental-cfg-rent">Target monthly rent ($)</label>
+              <input type="number" id="rental-cfg-rent" step="0.01">
+            </div>
+            <div>
+              <label for="rental-cfg-price">Purchase price ($, optional)</label>
+              <input type="number" id="rental-cfg-price" step="0.01">
+            </div>
+          </div>
+          <label for="rental-cfg-notes">Notes</label>
+          <input type="text" id="rental-cfg-notes" placeholder="e.g. tenant name, lease terms">
+          <button type="submit" class="btn">Save Config</button>
+          <div class="status-msg" id="rental-cfg-status"></div>
+        </form>
+      </div>
+
+      <div class="stat-row">
+        <div class="stat-box assets"><div class="label">Annualized Income</div><div class="value" id="rental-income">—</div></div>
+        <div class="stat-box liabilities"><div class="label">Annualized Expenses</div><div class="value" id="rental-expenses">—</div></div>
+        <div class="stat-box"><div class="label">Annualized Net Profit</div><div class="value" id="rental-profit">—</div></div>
+      </div>
+      <div class="stat-row" style="margin-top:1rem;">
+        <div class="stat-box"><div class="label">Property Value</div><div class="value" id="rental-value" style="font-size:1.2rem;">—</div></div>
+        <div class="stat-box"><div class="label">Gross Rental Yield</div><div class="value" id="rental-gross-yield">—</div></div>
+        <div class="stat-box"><div class="label">Net Rental Yield</div><div class="value" id="rental-net-yield">—</div></div>
+      </div>
+
+      <div class="card" style="margin-top:1.5rem;">
+        <h2>➕ Log Rent / Expense</h2>
+        <form id="rental-txn-form" onsubmit="submitRentalTransaction(event)">
+          <div class="form-row">
+            <div>
+              <label for="rental-txn-date">Date</label>
+              <input type="text" id="rental-txn-date" placeholder="YYYY-MM-DD" required>
+            </div>
+            <div>
+              <label for="rental-txn-amount">Amount ($)</label>
+              <input type="number" id="rental-txn-amount" step="0.01" placeholder="positive = rent received, negative = expense" required>
+            </div>
+          </div>
+          <label for="rental-txn-desc">Description</label>
+          <input type="text" id="rental-txn-desc" placeholder="e.g. Rent — December, Property tax Q4" required>
+          <label for="rental-txn-category">Category (optional)</label>
+          <input type="text" id="rental-txn-category" placeholder="e.g. Rental Income, Property Tax, Insurance, Maintenance">
+          <button type="submit" class="btn">Add Entry</button>
+          <div class="status-msg" id="rental-txn-status"></div>
+        </form>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Expenses by Category</h3>
+          <canvas id="rental-expense-chart" height="240"></canvas>
+        </div>
+        <div class="card">
+          <h3>Monthly Cash Flow</h3>
+          <canvas id="rental-cashflow-chart" height="240"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>🧾 Rental Transactions (this year)</h2>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr><th>Date</th><th>Description</th><th>Category</th><th>Amount</th><th></th></tr>
+            </thead>
+            <tbody id="rental-txn-tbody">
+              <tr><td colspan="5" class="empty-state">Select a real estate account above.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <!-- ═══════════ RETIREMENT TAB ═══════════ -->
     <section id="tab-retirement" class="tab-page">
       <div class="card">
@@ -620,6 +715,7 @@
     if (name === 'budget') loadBudgetTab();
     if (name === 'networth') loadNetWorthTab();
     if (name === 'investments') loadInvestmentsTab();
+    if (name === 'rental') loadRentalTab();
     if (name === 'retirement') loadRetirementTab();
   }
 
@@ -657,6 +753,9 @@
     fill('re-account',
          accounts.filter(a => a.type === 'real_estate'),
          'No real estate accounts yet — create one below');
+    fill('rental-account',
+         accounts.filter(a => a.type === 'real_estate'),
+         'No real estate accounts yet');
   }
 
   async function loadCategories() {
@@ -1189,6 +1288,154 @@
       statusEl.textContent = `⚠️ ${e.message}`;
       statusEl.className = 'status-msg error';
     }
+  }
+
+  // ═══════════════════════════════════════════
+  //  RENTAL TAB
+  // ═══════════════════════════════════════════
+  const fmtMoney = v => `$${(v ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  async function loadRentalTab() {
+    await loadAccounts();
+    if (!document.getElementById('rental-year').value) {
+      document.getElementById('rental-year').value = new Date().getFullYear();
+    }
+    const accountId = document.getElementById('rental-account').value;
+    if (!accountId) {
+      document.getElementById('rental-txn-tbody').innerHTML =
+        '<tr><td colspan="5" class="empty-state">Create a real estate account in the Investments tab first.</td></tr>';
+      return;
+    }
+    await Promise.all([loadRentalConfig(accountId), loadRentalSummary(accountId)]);
+  }
+
+  async function loadRentalConfig(accountId) {
+    try {
+      const cfg = await apiFetch(`${API}/rental/config?account_id=${accountId}`);
+      document.getElementById('rental-cfg-rent').value = cfg.monthly_rent ?? '';
+      document.getElementById('rental-cfg-price').value = cfg.purchase_price ?? '';
+      document.getElementById('rental-cfg-notes').value = cfg.notes ?? '';
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function submitRentalConfig(event) {
+    event.preventDefault();
+    const statusEl = document.getElementById('rental-cfg-status');
+    statusEl.textContent = ''; statusEl.className = 'status-msg';
+    const accountId = document.getElementById('rental-account').value;
+    if (!accountId) { statusEl.textContent = 'Select a real estate account first.'; statusEl.className = 'status-msg error'; return; }
+    const rent = document.getElementById('rental-cfg-rent').value;
+    const price = document.getElementById('rental-cfg-price').value;
+    try {
+      await apiFetch(`${API}/rental/config`, {
+        method: 'POST',
+        body: JSON.stringify({
+          account_id: parseInt(accountId),
+          monthly_rent: rent === '' ? null : parseFloat(rent),
+          purchase_price: price === '' ? null : parseFloat(price),
+          notes: document.getElementById('rental-cfg-notes').value || null,
+        }),
+      });
+      statusEl.textContent = '✅ Config saved.'; statusEl.className = 'status-msg success';
+      loadRentalSummary(accountId);
+    } catch (e) {
+      statusEl.textContent = `⚠️ ${e.message}`; statusEl.className = 'status-msg error';
+    }
+  }
+
+  async function loadRentalSummary(accountId) {
+    const year = document.getElementById('rental-year').value || new Date().getFullYear();
+    try {
+      const data = await apiFetch(`${API}/rental/summary?account_id=${accountId}&year=${year}`);
+      document.getElementById('rental-income').textContent = fmtMoney(data.annualized_income);
+      document.getElementById('rental-expenses').textContent = fmtMoney(data.annualized_expenses);
+      document.getElementById('rental-profit').textContent = fmtMoney(data.annualized_net_profit);
+      document.getElementById('rental-value').textContent = data.property_value ? fmtMoney(data.property_value) : '—';
+      document.getElementById('rental-gross-yield').textContent = data.gross_rental_yield_pct != null ? `${data.gross_rental_yield_pct}%` : '—';
+      document.getElementById('rental-net-yield').textContent = data.net_rental_yield_pct != null ? `${data.net_rental_yield_pct}%` : '—';
+
+      renderChart('rental-expense-chart', {
+        type: 'pie',
+        data: {
+          labels: data.expense_by_category.map(c => c.category),
+          datasets: [{ data: data.expense_by_category.map(c => c.total), backgroundColor: PALETTE }],
+        },
+        options: { responsive: true, plugins: { legend: { position: 'bottom' } } },
+      });
+
+      renderChart('rental-cashflow-chart', {
+        type: 'bar',
+        data: {
+          labels: data.monthly_cashflow.map(m => m.month),
+          datasets: [
+            { label: 'Income', data: data.monthly_cashflow.map(m => m.income), backgroundColor: '#30d158' },
+            { label: 'Expenses', data: data.monthly_cashflow.map(m => -m.expenses), backgroundColor: '#ff453a' },
+          ],
+        },
+        options: { responsive: true, plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: true }, y: { stacked: true } } },
+      });
+
+      renderRentalTransactions(data.transactions);
+    } catch (e) { /* toast already shown */ }
+  }
+
+  function renderRentalTransactions(transactions) {
+    const tbody = document.getElementById('rental-txn-tbody');
+    if (!transactions || transactions.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No rent/expense entries logged for this year yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = transactions.slice().reverse().map(t => {
+      const amountClass = t.amount < 0 ? 'amount-neg' : 'amount-pos';
+      return `
+        <tr>
+          <td>${t.date}</td>
+          <td>${t.description}</td>
+          <td>${t.category || '—'}</td>
+          <td class="${amountClass}">${fmtMoney(t.amount)}</td>
+          <td><button class="btn-link" onclick="deleteRentalTransaction(${t.id})">Delete</button></td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  async function submitRentalTransaction(event) {
+    event.preventDefault();
+    const statusEl = document.getElementById('rental-txn-status');
+    statusEl.textContent = ''; statusEl.className = 'status-msg';
+    const accountId = document.getElementById('rental-account').value;
+    if (!accountId) { statusEl.textContent = 'Select a real estate account first.'; statusEl.className = 'status-msg error'; return; }
+
+    const payload = {
+      account_id: parseInt(accountId),
+      date: document.getElementById('rental-txn-date').value.trim(),
+      description: document.getElementById('rental-txn-desc').value.trim(),
+      amount: parseFloat(document.getElementById('rental-txn-amount').value),
+      category: document.getElementById('rental-txn-category').value.trim() || null,
+    };
+    if (!payload.date || !payload.description || isNaN(payload.amount)) {
+      statusEl.textContent = 'Fill in date, description, and amount.'; statusEl.className = 'status-msg error'; return;
+    }
+
+    try {
+      await apiFetch(`${API}/transactions`, { method: 'POST', body: JSON.stringify(payload) });
+      statusEl.textContent = '✅ Entry added.'; statusEl.className = 'status-msg success';
+      document.getElementById('rental-txn-desc').value = '';
+      document.getElementById('rental-txn-amount').value = '';
+      document.getElementById('rental-txn-category').value = '';
+      loadRentalSummary(accountId);
+    } catch (e) {
+      statusEl.textContent = `⚠️ ${e.message}`; statusEl.className = 'status-msg error';
+    }
+  }
+
+  async function deleteRentalTransaction(id) {
+    const accountId = document.getElementById('rental-account').value;
+    try {
+      await apiFetch(`${API}/transactions/${id}`, { method: 'DELETE' });
+      showToast('✅ Entry deleted');
+      loadRentalSummary(accountId);
+    } catch (e) { /* toast already shown */ }
   }
 
   // ═══════════════════════════════════════════

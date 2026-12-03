@@ -102,6 +102,15 @@ CREATE TABLE IF NOT EXISTS holdings (
     FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS rental_config (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL UNIQUE,
+    monthly_rent REAL,
+    purchase_price REAL,
+    notes TEXT,
+    FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS retirement_assumptions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     current_balance REAL NOT NULL,
