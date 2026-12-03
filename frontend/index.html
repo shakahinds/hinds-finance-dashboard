@@ -143,6 +143,15 @@
   .status-msg.success { color: var(--good); }
   .status-msg.error { color: var(--bad); }
 
+  .file-hint { font-size: 0.78rem; color: var(--muted); margin-top: 0.35rem; }
+  .import-summary { display: none; margin-top: 0.75rem; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 0.75rem 1rem; font-size: 0.85rem; }
+  .import-summary.active { display: block; }
+  .import-summary ul { margin: 0.4rem 0 0 1.1rem; }
+  .import-summary li { margin-top: 0.2rem; }
+  .import-summary li.file-ok { color: var(--good); }
+  .import-summary li.file-err { color: var(--bad); }
+  .import-summary li.file-skip { color: var(--warn); }
+
   .toast {
     position: fixed; bottom: 2rem; left: 50%; transform: translateX(-50%);
     background: #2c2c2e; color: var(--text); border: 1px solid var(--border);
@@ -195,7 +204,7 @@
     <section id="tab-spending" class="tab-page active">
 
       <div class="card">
-        <h2>📂 Import CSV</h2>
+        <h2>📂 Import Transactions (CSV / XLSX / PDF)</h2>
         <form id="csv-import-form" onsubmit="submitCsvImport(event)">
           <label for="csv-account">Account</label>
           <select id="csv-account" required></select>
@@ -222,8 +231,19 @@
             <button type="button" class="btn secondary" onclick="createAccountInline('csv')">Create Account</button>
           </div>
 
-          <label for="csv-file">CSV file</label>
-          <input type="file" id="csv-file" accept=".csv" required>
+          <div class="form-row">
+            <div>
+              <label for="csv-file">Select files (.csv, .xlsx, .pdf)</label>
+              <input type="file" id="csv-file" multiple accept=".csv,.xlsx,.pdf"
+                     onchange="clearOtherFileInput('csv-folder')">
+            </div>
+            <div>
+              <label for="csv-folder">…or select a folder</label>
+              <input type="file" id="csv-folder" multiple webkitdirectory accept=".csv,.xlsx,.pdf"
+                     onchange="clearOtherFileInput('csv-file')">
+            </div>
+          </div>
+          <div class="file-hint" id="csv-file-hint"></div>
 
           <div class="form-row">
             <div>
@@ -245,9 +265,11 @@
               <input type="text" id="csv-category-col" placeholder="e.g. category">
             </div>
           </div>
+          <p class="file-hint">Column names apply to .csv/.xlsx files only — PDFs are parsed automatically.</p>
 
-          <button type="submit" class="btn">Import CSV</button>
+          <button type="submit" class="btn" id="csv-import-btn">Import</button>
           <div class="status-msg" id="csv-status"></div>
+          <div class="import-summary" id="csv-summary"></div>
         </form>
       </div>
 
@@ -875,51 +897,140 @@
     } catch (e) { /* toast already shown */ }
   }
 
+  // Selecting from one picker clears the other so the two inputs never both
+  // contribute files; also shows how many importable files are queued.
+  const IMPORT_ENDPOINTS = { csv: 'csv', xlsx: 'xlsx', pdf: 'pdf' };
+
+  function fileExtension(name) {
+    const dot = name.lastIndexOf('.');
+    return dot === -1 ? '' : name.slice(dot + 1).toLowerCase();
+  }
+
+  function clearOtherFileInput(otherId) {
+    document.getElementById(otherId).value = '';
+    const files = selectedImportFiles();
+    const supported = files.filter(f => IMPORT_ENDPOINTS[fileExtension(f.name)]);
+    const hint = document.getElementById('csv-file-hint');
+    hint.textContent = files.length
+      ? `${files.length} file(s) selected, ${supported.length} importable (.csv/.xlsx/.pdf).`
+      : '';
+  }
+
+  function selectedImportFiles() {
+    const picked = Array.from(document.getElementById('csv-file').files);
+    const fromFolder = Array.from(document.getElementById('csv-folder').files);
+    return picked.concat(fromFolder);
+  }
+
   async function submitCsvImport(event) {
     event.preventDefault();
     const statusEl = document.getElementById('csv-status');
+    const summaryEl = document.getElementById('csv-summary');
+    const importBtn = document.getElementById('csv-import-btn');
     statusEl.textContent = '';
     statusEl.className = 'status-msg';
+    summaryEl.className = 'import-summary';
+    summaryEl.innerHTML = '';
 
     const accountId = document.getElementById('csv-account').value;
-    const fileInput = document.getElementById('csv-file');
+    const files = selectedImportFiles();
     if (!accountId) { statusEl.textContent = 'Select or create an account first.'; statusEl.className = 'status-msg error'; return; }
-    if (!fileInput.files.length) { statusEl.textContent = 'Choose a CSV file.'; statusEl.className = 'status-msg error'; return; }
+    if (!files.length) { statusEl.textContent = 'Choose at least one file (.csv, .xlsx, or .pdf).'; statusEl.className = 'status-msg error'; return; }
 
     const dateCol = document.getElementById('csv-date-col').value.trim() || 'date';
     const descCol = document.getElementById('csv-desc-col').value.trim() || 'description';
     const amountCol = document.getElementById('csv-amount-col').value.trim() || 'amount';
     const categoryCol = document.getElementById('csv-category-col').value.trim();
 
-    const params = new URLSearchParams({
-      account_id: accountId,
-      date_column: dateCol,
-      description_column: descCol,
-      amount_column: amountCol,
-    });
-    if (categoryCol) params.set('category_column', categoryCol);
-
-    const formData = new FormData();
-    formData.append('file', fileInput.files[0]);
-
-    try {
-      const resp = await fetch(`${API}/import/csv?${params.toString()}`, {
-        method: 'POST',
-        body: formData,
-      });
-      if (!resp.ok) {
-        const err = await resp.json().catch(() => ({ detail: 'Import failed' }));
-        throw new Error(err.detail || `HTTP ${resp.status}`);
-      }
-      const result = await resp.json();
-      statusEl.textContent = `✅ Imported ${result.rows_imported} rows (${result.rows_skipped} skipped).`;
-      statusEl.className = 'status-msg success';
-      fileInput.value = '';
-      loadSpendingTab();
-    } catch (e) {
-      statusEl.textContent = `⚠️ ${e.message}`;
-      statusEl.className = 'status-msg error';
+    // Partition: importable files vs junk (e.g. .DS_Store in folder uploads).
+    const importable = [];
+    const skippedFiles = [];
+    for (const f of files) {
+      if (IMPORT_ENDPOINTS[fileExtension(f.name)]) importable.push(f);
+      else skippedFiles.push(f.name);
     }
+    if (!importable.length) {
+      statusEl.textContent = 'No importable files found (need .csv, .xlsx, or .pdf).';
+      statusEl.className = 'status-msg error';
+      return;
+    }
+
+    importBtn.disabled = true;
+    let totalImported = 0;
+    let totalSkippedRows = 0;
+    let filesOk = 0;
+    const errors = []; // { name, message }
+
+    for (let i = 0; i < importable.length; i++) {
+      const f = importable[i];
+      const ext = fileExtension(f.name);
+      statusEl.textContent = `Importing file ${i + 1} of ${importable.length}: ${f.name}…`;
+
+      const params = new URLSearchParams({ account_id: accountId });
+      if (ext !== 'pdf') {
+        // Column mapping only applies to tabular formats.
+        params.set('date_column', dateCol);
+        params.set('description_column', descCol);
+        params.set('amount_column', amountCol);
+        if (categoryCol) params.set('category_column', categoryCol);
+      }
+
+      const formData = new FormData();
+      formData.append('file', f);
+
+      try {
+        const resp = await fetch(`${API}/import/${IMPORT_ENDPOINTS[ext]}?${params.toString()}`, {
+          method: 'POST',
+          credentials: 'include',
+          body: formData,
+        });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({ detail: `HTTP ${resp.status}` }));
+          // FastAPI validation errors return detail as a list of objects.
+          const detail = typeof err.detail === 'string' ? err.detail : JSON.stringify(err.detail);
+          throw new Error(detail || `HTTP ${resp.status}`);
+        }
+        const result = await resp.json();
+        totalImported += result.rows_imported;
+        totalSkippedRows += result.rows_skipped;
+        filesOk += 1;
+      } catch (e) {
+        errors.push({ name: f.name, message: e.message || 'Import failed' });
+      }
+    }
+
+    importBtn.disabled = false;
+
+    // Aggregate summary.
+    const anyFailed = errors.length > 0;
+    statusEl.textContent = anyFailed
+      ? `⚠️ Done with errors: ${filesOk} of ${importable.length} file(s) imported.`
+      : `✅ Imported ${totalImported} rows from ${filesOk} file(s) (${totalSkippedRows} rows skipped).`;
+    statusEl.className = anyFailed ? 'status-msg error' : 'status-msg success';
+
+    if (importable.length > 1 || anyFailed || skippedFiles.length) {
+      const items = [];
+      items.push(`<li class="file-ok">Files processed: ${filesOk}/${importable.length} — ${totalImported} rows imported, ${totalSkippedRows} rows skipped</li>`);
+      for (const err of errors) {
+        items.push(`<li class="file-err">❌ ${escapeHtml(err.name)}: ${escapeHtml(err.message)}</li>`);
+      }
+      for (const name of skippedFiles) {
+        items.push(`<li class="file-skip">⏭️ ${escapeHtml(name)}: unsupported file type, not uploaded</li>`);
+      }
+      summaryEl.innerHTML = `<strong>Import summary</strong><ul>${items.join('')}</ul>`;
+      summaryEl.className = 'import-summary active';
+    }
+
+    document.getElementById('csv-file').value = '';
+    document.getElementById('csv-folder').value = '';
+    document.getElementById('csv-file-hint').textContent = '';
+    if (filesOk > 0) loadSpendingTab();
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+    ));
   }
 
   // ═══════════════════════════════════════════
