@@ -76,6 +76,54 @@ def test_missing_snapshot_endpoint(client):
     assert with_snap["id"] not in missing_ids
 
 
+def test_totals_include_accounts_whose_latest_snapshot_is_an_older_month(client):
+    """Regression: an account whose own most recent snapshot is from an earlier
+    month than some other account's latest snapshot must still be counted in
+    the current totals and by_type breakdown.
+
+    Real-world scenario: Acme 401(k) has snapshots through 2026-11,
+    while real estate and two Summit IRAs have 2026-12 snapshots. The old
+    code picked one global latest_month (2026-12) and summed only snapshots
+    exactly matching it, silently dropping the 401(k)'s $1,250,000.00.
+    """
+    k401 = _create_account(client, "Acme 401k", "retirement", "pretax")
+    house = _create_account(client, "Primary Residence", "real_estate")
+    ira_a = _create_account(client, "Summit IRA A", "retirement", "pretax")
+    ira_b = _create_account(client, "Summit IRA B", "retirement", "roth")
+
+    # 401(k)'s latest snapshot is month M (2026-11)...
+    client.post(
+        "/api/networth",
+        json={"month": "2026-11", "account_id": k401["id"], "balance": 1250000.00},
+    )
+    # ...while every other account's latest snapshot is month M+1 (2026-12).
+    client.post(
+        "/api/networth",
+        json={"month": "2026-12", "account_id": house["id"], "balance": 850000.0},
+    )
+    client.post(
+        "/api/networth",
+        json={"month": "2026-12", "account_id": ira_a["id"], "balance": 500000.0},
+    )
+    client.post(
+        "/api/networth",
+        json={"month": "2026-12", "account_id": ira_b["id"], "balance": 212500.00},
+    )
+
+    data = client.get("/api/networth").json()
+
+    expected_retirement = 1250000.00 + 500000.0 + 212500.00
+    expected_assets = expected_retirement + 850000.0
+
+    by_type = {e["type"]: e["total"] for e in data["by_type"]}
+    assert by_type["retirement"] == round(expected_retirement, 2), (
+        "401(k) with an older latest snapshot was dropped from by_type"
+    )
+    assert by_type["real_estate"] == 850000.0
+    assert data["totals"]["assets"] == round(expected_assets, 2)
+    assert data["totals"]["net_worth"] == round(expected_assets, 2)
+
+
 def test_networth_totals_unaffected_by_missing_accounts(client):
     asset = _create_account(client, "Asset Acct", "checking")
     _create_account(client, "Snapshot-less Acct", "loan")

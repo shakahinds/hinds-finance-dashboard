@@ -1610,25 +1610,29 @@ def list_networth(
         {"month": m, "net_worth": round(v, 2)} for m, v in sorted(totals_by_month.items())
     ]
 
-    # Totals and per-type breakdown from the LATEST month present in the
-    # filtered result set (one snapshot per account per month, enforced by the
-    # UNIQUE(month, account_id) constraint — so this is the latest snapshot per
-    # account, not a sum across months).
+    # Latest snapshot PER ACCOUNT within the queried range. Snapshots are
+    # ordered by month ASC, so later months overwrite earlier ones.
+    latest_by_account: dict[int, dict] = {}
+    for s in snapshots:
+        latest_by_account[s["account_id"]] = s
+
+    # Totals and per-type breakdown from each account's OWN most recent
+    # snapshot in the filtered result set. Previously this only summed
+    # snapshots matching one global latest month across all accounts, which
+    # silently dropped any account whose last snapshot was from an earlier
+    # month (e.g. a 401(k) last updated in 2026-11 vanished from totals
+    # because other accounts had 2026-12 snapshots).
     assets_total = 0.0
     liabilities_total = 0.0
     asset_totals_by_type: dict[str, float] = {}
-    if snapshots:
-        latest_month = max(s["month"] for s in snapshots)
-        for s in snapshots:
-            if s["month"] != latest_month:
-                continue
-            if s["account_type"] in liability_types:
-                liabilities_total += s["balance"]
-            else:
-                assets_total += s["balance"]
-                asset_totals_by_type[s["account_type"]] = (
-                    asset_totals_by_type.get(s["account_type"], 0.0) + s["balance"]
-                )
+    for s in latest_by_account.values():
+        if s["account_type"] in liability_types:
+            liabilities_total += s["balance"]
+        else:
+            assets_total += s["balance"]
+            asset_totals_by_type[s["account_type"]] = (
+                asset_totals_by_type.get(s["account_type"], 0.0) + s["balance"]
+            )
 
     by_type = [
         {"type": t, "total": round(v, 2)} for t, v in sorted(asset_totals_by_type.items())
@@ -1642,9 +1646,6 @@ def list_networth(
     # cards, mortgage, brokerage, and all Harbor accounts had no snapshots and
     # just vanished). Accounts without a snapshot get balance=null and
     # needs_snapshot=true so the UI can show a "no balance on file" warning.
-    latest_by_account: dict[int, dict] = {}
-    for s in snapshots:  # already ordered by month ASC, so later months overwrite
-        latest_by_account[s["account_id"]] = s
     account_rows = conn.execute(
         "SELECT id, name, type, owner, tax_treatment FROM accounts ORDER BY name"
     ).fetchall()
