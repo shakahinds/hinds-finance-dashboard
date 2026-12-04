@@ -1584,7 +1584,7 @@
     real_estate: 'Real Estate', insurance: 'Insurance', liabilities: 'Liabilities',
   };
 
-  const POLICY_TYPE_LABELS = { term: 'Term', whole_life: 'Whole Life' };
+  const POLICY_TYPE_LABELS = { term: 'Term', whole_life: 'Whole Life', disability: 'Disability (LTD)' };
 
   async function loadInsurancePolicies() {
     // Insurance card: coverage (face amount) is informational ONLY and never
@@ -1600,11 +1600,22 @@
 
       const fmt0 = v => `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
       const tbody = document.getElementById('insurance-policies-tbody');
+      // Disability policies replace income monthly rather than paying a lump
+      // sum: show their monthly_benefit in the coverage column (face_amount is
+      // null for them) and N/A cash value (like term — no asset).
+      const coverageCell = p => {
+        if (p.policy_type === 'disability') {
+          return `${fmt0(p.monthly_benefit || 0)}<span style="font-size:0.8em;">/mo benefit</span>`;
+        }
+        return p.face_amount == null
+          ? '—'
+          : `${fmt0(p.face_amount)} <span style="font-size:0.8em;">coverage</span>`;
+      };
       tbody.innerHTML = data.accounts.map(acct => acct.policies.map(p => `
         <tr>
           <td>${escapeHtml(p.insured_name)} <span style="color:var(--muted); font-size:0.85em;">(${escapeHtml(acct.account_name)})</span></td>
           <td>${POLICY_TYPE_LABELS[p.policy_type] || p.policy_type}</td>
-          <td style="color:var(--muted);">${fmt0(p.face_amount)} <span style="font-size:0.8em;">coverage</span></td>
+          <td style="color:var(--muted);">${coverageCell(p)}</td>
           <td>${p.policy_type === 'whole_life'
             ? `<strong class="amount-pos">${fmt0(acct.cash_value)}</strong>`
             : '<span style="color:var(--muted);">N/A</span>'}</td>
@@ -1612,9 +1623,12 @@
         </tr>`).join('')).join('');
 
       const s = data.summary;
+      const disabilityPart = s.total_disability_monthly_benefit > 0
+        ? `&nbsp;·&nbsp; Disability benefit: <span style="color:var(--muted);">${fmt0(s.total_disability_monthly_benefit)}/mo</span>`
+        : '';
       document.getElementById('insurance-summary').innerHTML = `
         Total term coverage: <span style="color:var(--muted);">${fmt0(s.total_term_coverage)}</span>
-        &nbsp;·&nbsp; Total whole life coverage: <span style="color:var(--muted);">${fmt0(s.total_whole_life_coverage)}</span>
+        &nbsp;·&nbsp; Total whole life coverage: <span style="color:var(--muted);">${fmt0(s.total_whole_life_coverage)}</span>${disabilityPart}
         &nbsp;·&nbsp; <strong>Whole life cash value (in net worth): ${fmt0(s.total_whole_life_cash_value)}</strong>`;
     } catch (e) { /* toast already shown */ }
   }

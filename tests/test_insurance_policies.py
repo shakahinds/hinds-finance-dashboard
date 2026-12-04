@@ -41,13 +41,15 @@ def _seed_policy(
     effective_date=None,
     status=None,
     as_of_date="2025-11-30",
+    monthly_benefit=None,
 ):
     db_conn.execute(
         """
         INSERT INTO insurance_policies
             (account_id, policy_number, insured_name, policy_type, face_amount,
-             beneficiary, annual_premium, effective_date, status, as_of_date)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             monthly_benefit, beneficiary, annual_premium, effective_date,
+             status, as_of_date)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             account_id,
@@ -55,6 +57,7 @@ def _seed_policy(
             insured_name,
             policy_type,
             face_amount,
+            monthly_benefit,
             beneficiary,
             annual_premium,
             effective_date,
@@ -146,12 +149,75 @@ def test_insurance_policies_endpoint_grouping_and_summary(client, db_conn):
     assert summary["total_whole_life_cash_value"] == 19000.0
 
 
+def test_disability_policy_round_trip_and_summary(client, db_conn):
+    """Disability (long-term disability income insurance):
+    - face_amount is NULL (no lump-sum death benefit) — must not crash anything;
+    - monthly_benefit carries the income-replacement figure;
+    - cash value is $0 (same mechanism as term — no snapshots, no asset);
+    - EXCLUDED from term and whole-life coverage totals;
+    - INCLUDED in its own summary figure: total_disability_monthly_benefit.
+    """
+    term = _create_account(client, "Banner Term Life")
+    ltd = _create_account(client, "Guardian LTD")
+
+    _seed_policy(
+        db_conn,
+        term["id"],
+        "T-789",
+        "Candy",
+        "term",
+        2000000.0,
+        annual_premium=950.0,
+        status="premium_paying",
+    )
+    _seed_policy(
+        db_conn,
+        ltd["id"],
+        "LTD-42",
+        "Shaka",
+        "disability",
+        None,  # no face amount for disability
+        beneficiary=None,
+        annual_premium=1200.0,
+        effective_date="2024-03-01",
+        status="premium_paying",
+        monthly_benefit=7500.0,
+    )
+
+    data = client.get("/api/insurance-policies").json()
+    accounts = {a["account_id"]: a for a in data["accounts"]}
+
+    ltd_acct = accounts[ltd["id"]]
+    # Same mechanism as term: no snapshots -> $0 cash value, never null/missing.
+    assert ltd_acct["cash_value"] == 0.0
+    dp = ltd_acct["policies"][0]
+    assert dp["policy_type"] == "disability"
+    assert dp["monthly_benefit"] == 7500.0
+    assert dp["face_amount"] is None
+    assert dp["annual_premium"] == 1200.0
+    assert dp["effective_date"] == "2024-03-01"
+    assert dp["status"] == "premium_paying"
+
+    # Term/whole-life policies carry monthly_benefit as null, not missing.
+    tp = accounts[term["id"]]["policies"][0]
+    assert tp["monthly_benefit"] is None
+
+    summary = data["summary"]
+    # Disability must not leak into the coverage totals...
+    assert summary["total_term_coverage"] == 2000000.0
+    assert summary["total_whole_life_coverage"] == 0.0
+    assert summary["total_whole_life_cash_value"] == 0.0
+    # ...but gets its own figure.
+    assert summary["total_disability_monthly_benefit"] == 7500.0
+
+
 def test_insurance_policies_endpoint_empty(client):
     data = client.get("/api/insurance-policies").json()
     assert data["accounts"] == []
     assert data["summary"]["total_term_coverage"] == 0.0
     assert data["summary"]["total_whole_life_coverage"] == 0.0
     assert data["summary"]["total_whole_life_cash_value"] == 0.0
+    assert data["summary"]["total_disability_monthly_benefit"] == 0.0
 
 
 def test_networth_counts_whole_life_cash_value_but_never_face_amount(client, db_conn):

@@ -346,8 +346,13 @@ class InsurancePolicyEntry(BaseModel):
     id: int
     policy_number: str
     insured_name: str
-    policy_type: str  # 'term' | 'whole_life'
-    face_amount: float  # death benefit / coverage — NEVER a net-worth asset
+    policy_type: str  # 'term' | 'whole_life' | 'disability'
+    # Death benefit / coverage — NEVER a net-worth asset. Null for disability
+    # policies (no lump sum); required for term/whole_life at the application
+    # layer, not via DB CHECK.
+    face_amount: Optional[float] = None
+    # Disability (LTD) income-replacement benefit per month; null otherwise.
+    monthly_benefit: Optional[float] = None
     beneficiary: Optional[str] = None
     annual_premium: Optional[float] = None
     effective_date: Optional[str] = None
@@ -369,6 +374,9 @@ class InsurancePoliciesSummary(BaseModel):
     total_term_coverage: float
     total_whole_life_coverage: float
     total_whole_life_cash_value: float
+    # Disability is monthly income replacement, not lump-sum coverage, so it
+    # gets its own figure and never mixes into the coverage totals above.
+    total_disability_monthly_benefit: float
 
 
 class InsurancePoliciesOut(BaseModel):
@@ -1887,19 +1895,23 @@ def list_insurance_policies(conn: sqlite3.Connection = Depends(get_db)):
     accounts: dict[int, InsurancePolicyAccount] = {}
     total_term_coverage = 0.0
     total_whole_life_coverage = 0.0
+    total_disability_monthly_benefit = 0.0
     whole_life_account_ids: set[int] = set()
     for r in rows:
         if r["policy_type"] == "term":
-            total_term_coverage += r["face_amount"]
-        else:
-            total_whole_life_coverage += r["face_amount"]
+            total_term_coverage += r["face_amount"] or 0.0
+        elif r["policy_type"] == "whole_life":
+            total_whole_life_coverage += r["face_amount"] or 0.0
             whole_life_account_ids.add(r["account_id"])
+        else:  # disability: monthly income replacement, never lump-sum coverage
+            total_disability_monthly_benefit += r["monthly_benefit"] or 0.0
         entry = InsurancePolicyEntry(
             id=r["id"],
             policy_number=r["policy_number"],
             insured_name=r["insured_name"],
             policy_type=r["policy_type"],
             face_amount=r["face_amount"],
+            monthly_benefit=r["monthly_benefit"],
             beneficiary=r["beneficiary"],
             annual_premium=r["annual_premium"],
             effective_date=r["effective_date"],
@@ -1927,6 +1939,7 @@ def list_insurance_policies(conn: sqlite3.Connection = Depends(get_db)):
             total_term_coverage=round(total_term_coverage, 2),
             total_whole_life_coverage=round(total_whole_life_coverage, 2),
             total_whole_life_cash_value=round(total_whole_life_cash_value, 2),
+            total_disability_monthly_benefit=round(total_disability_monthly_benefit, 2),
         ),
     )
 

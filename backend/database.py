@@ -139,8 +139,14 @@ CREATE TABLE IF NOT EXISTS insurance_policies (
     account_id INTEGER NOT NULL REFERENCES accounts(id),
     policy_number TEXT NOT NULL,
     insured_name TEXT NOT NULL,
-    policy_type TEXT NOT NULL CHECK (policy_type IN ('term', 'whole_life')),
-    face_amount REAL NOT NULL,
+    policy_type TEXT NOT NULL CHECK (policy_type IN ('term', 'whole_life', 'disability')),
+    -- face_amount is nullable at the DB layer: disability policies have no
+    -- lump-sum death benefit. NOT NULL for term/whole_life is enforced at the
+    -- application layer, not with a CHECK.
+    face_amount REAL,
+    -- Disability (LTD) income-replacement benefit per month; NULL for
+    -- term/whole_life policies.
+    monthly_benefit REAL,
     beneficiary TEXT,
     annual_premium REAL,
     effective_date TEXT,
@@ -308,6 +314,59 @@ def _migrate_accounts_tax_treatment(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE accounts ADD COLUMN tax_treatment TEXT DEFAULT NULL")
 
 
+def _migrate_insurance_policies_disability(conn: sqlite3.Connection) -> None:
+    """Rebuild insurance_policies if its CHECK constraint predates 'disability'.
+
+    Same rebuild-and-rename dance as the accounts.type CHECK migrations
+    (SQLite cannot ALTER a CHECK in place). One rebuild covers all three
+    changes for disability support: the widened policy_type CHECK, dropping
+    NOT NULL from face_amount (disability policies have no death benefit;
+    NOT NULL for term/whole_life stays an application-layer rule), and the
+    new nullable monthly_benefit column. No-op for fresh databases (SCHEMA
+    already includes all three) and for databases already migrated.
+    """
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'insurance_policies'"
+    ).fetchone()
+    if row is None or "disability" in (row["sql"] or ""):
+        return
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.executescript(
+            """
+            BEGIN;
+            CREATE TABLE insurance_policies_new (
+                id INTEGER PRIMARY KEY,
+                account_id INTEGER NOT NULL REFERENCES accounts(id),
+                policy_number TEXT NOT NULL,
+                insured_name TEXT NOT NULL,
+                policy_type TEXT NOT NULL CHECK (policy_type IN ('term', 'whole_life', 'disability')),
+                face_amount REAL,
+                monthly_benefit REAL,
+                beneficiary TEXT,
+                annual_premium REAL,
+                effective_date TEXT,
+                status TEXT,
+                as_of_date TEXT NOT NULL
+            );
+            INSERT INTO insurance_policies_new
+                (id, account_id, policy_number, insured_name, policy_type,
+                 face_amount, beneficiary, annual_premium, effective_date,
+                 status, as_of_date)
+                SELECT id, account_id, policy_number, insured_name, policy_type,
+                       face_amount, beneficiary, annual_premium, effective_date,
+                       status, as_of_date
+                FROM insurance_policies;
+            DROP TABLE insurance_policies;
+            ALTER TABLE insurance_policies_new RENAME TO insurance_policies;
+            CREATE INDEX IF NOT EXISTS idx_insurance_policies_account_id ON insurance_policies (account_id);
+            COMMIT;
+            """
+        )
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
 def _migrate_retirement_effective_tax_rate(conn: sqlite3.Connection) -> None:
     """Add retirement_assumptions.effective_tax_rate_pct to older databases.
 
@@ -332,6 +391,7 @@ def init_db() -> None:
         _migrate_accounts_aliases(conn)
         _migrate_accounts_tax_treatment(conn)
         _migrate_accounts_type_check_insurance(conn)
+        _migrate_insurance_policies_disability(conn)
         _migrate_retirement_effective_tax_rate(conn)
         existing = {row["name"] for row in conn.execute("SELECT name FROM categories")}
         for name, is_income in DEFAULT_CATEGORIES:
