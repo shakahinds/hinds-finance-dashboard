@@ -130,6 +130,12 @@
   .stat-box .value { font-size: 1.5rem; font-weight: 700; margin-top: 0.25rem; }
   .stat-box.assets .value { color: var(--good); }
   .stat-box.liabilities .value { color: var(--bad); }
+  .stat-box .value.stat-error {
+    color: var(--bad) !important;
+    font-size: 1rem;
+    cursor: pointer;
+    text-decoration: underline;
+  }
 
   .summary-card {
     background: linear-gradient(135deg, var(--accent) 0%, var(--accent-dark) 100%);
@@ -346,18 +352,69 @@
 
     <!-- ═══════════ NET WORTH TAB ═══════════ -->
     <section id="tab-networth" class="tab-page">
+      <div class="stat-row">
+        <div class="stat-box assets"><div class="label">Total Assets</div><div class="value" id="nw-total-assets">—</div></div>
+        <div class="stat-box liabilities"><div class="label">Total Liabilities</div><div class="value" id="nw-total-liabilities">—</div></div>
+        <div class="stat-box"><div class="label">Net Worth</div><div class="value" id="nw-total-net">—</div>
+          <div id="nw-unvested-note" style="display:none; color:var(--muted); font-size:0.78rem; margin-top:0.25rem;"></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:1.5rem;">
+        <h2>🧮 Breakdown by Account Type</h2>
+        <table>
+          <thead><tr><th>Type</th><th>Total</th></tr></thead>
+          <tbody id="nw-by-type-tbody">
+            <tr><td colspan="2" class="empty-state">No data for this range.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
       <div class="card">
-        <h2>🛠️ Manage Accounts</h2>
-        <p class="file-hint" style="margin-top:0;">Aliases are comma-separated strings (bank name, last-4 digits, …) used to auto-detect which account an imported statement belongs to.</p>
-        <div class="table-scroll" style="margin-top:0.75rem;">
-          <table>
-            <thead>
-              <tr><th>Name</th><th>Type</th><th>Owner</th><th>Aliases</th><th></th></tr>
-            </thead>
-            <tbody id="manage-accounts-tbody">
-              <tr><td colspan="5" class="empty-state">Loading…</td></tr>
-            </tbody>
-          </table>
+        <h2>📈 Net Worth Over Time</h2>
+        <canvas id="networth-line-chart" height="280"></canvas>
+      </div>
+
+      <div class="card" id="insurance-card" style="display:none;">
+        <h2>🛡️ Insurance</h2>
+        <p class="file-hint" style="margin-top:0;">
+          <strong>Coverage amount</strong> is the death benefit — it is <strong>not</strong> money you have and is never counted in net worth.
+          Only the <strong>cash value</strong> of whole life policies is a net-worth asset (tracked as a normal account balance).
+        </p>
+        <table>
+          <thead>
+            <tr><th>Insured</th><th>Policy Type</th><th>Coverage (death benefit — not an asset)</th><th>Cash Value (asset)</th><th>Status</th></tr>
+          </thead>
+          <tbody id="insurance-policies-tbody"></tbody>
+        </table>
+        <div id="insurance-summary" style="margin-top:0.75rem; font-size:0.95rem;"></div>
+      </div>
+
+      <div class="card">
+        <h2>🗓️ Date Range</h2>
+        <div class="form-row">
+          <div>
+            <label for="nw-range">Range</label>
+            <select id="nw-range" onchange="onNetWorthRangeChange()">
+              <option value="this_month">This Month</option>
+              <option value="last_month">Last Month</option>
+              <option value="90_days">90 Days</option>
+              <option value="1_year" selected>1 Year</option>
+              <option value="ytd">YTD</option>
+              <option value="last_year">Last Year</option>
+              <option value="custom">Custom Range</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row" id="nw-custom-range" style="display:none; margin-top:0.75rem;">
+          <div>
+            <label for="nw-range-start">Start month</label>
+            <input type="month" id="nw-range-start" onchange="loadNetWorthData()">
+          </div>
+          <div>
+            <label for="nw-range-end">End month</label>
+            <input type="month" id="nw-range-end" onchange="loadNetWorthData()">
+          </div>
         </div>
       </div>
 
@@ -407,69 +464,18 @@
       </div>
 
       <div class="card">
-        <h2>🗓️ Date Range</h2>
-        <div class="form-row">
-          <div>
-            <label for="nw-range">Range</label>
-            <select id="nw-range" onchange="onNetWorthRangeChange()">
-              <option value="this_month">This Month</option>
-              <option value="last_month">Last Month</option>
-              <option value="90_days">90 Days</option>
-              <option value="1_year" selected>1 Year</option>
-              <option value="ytd">YTD</option>
-              <option value="last_year">Last Year</option>
-              <option value="custom">Custom Range</option>
-            </select>
-          </div>
+        <h2>🛠️ Manage Accounts</h2>
+        <p class="file-hint" style="margin-top:0;">Aliases are comma-separated strings (bank name, last-4 digits, …) used to auto-detect which account an imported statement belongs to.</p>
+        <div class="table-scroll" style="margin-top:0.75rem;">
+          <table>
+            <thead>
+              <tr><th>Name</th><th>Type</th><th>Owner</th><th>Aliases</th><th></th></tr>
+            </thead>
+            <tbody id="manage-accounts-tbody">
+              <tr><td colspan="5" class="empty-state">Loading…</td></tr>
+            </tbody>
+          </table>
         </div>
-        <div class="form-row" id="nw-custom-range" style="display:none; margin-top:0.75rem;">
-          <div>
-            <label for="nw-range-start">Start month</label>
-            <input type="month" id="nw-range-start" onchange="loadNetWorthData()">
-          </div>
-          <div>
-            <label for="nw-range-end">End month</label>
-            <input type="month" id="nw-range-end" onchange="loadNetWorthData()">
-          </div>
-        </div>
-      </div>
-
-      <div class="stat-row">
-        <div class="stat-box assets"><div class="label">Total Assets</div><div class="value" id="nw-total-assets">—</div></div>
-        <div class="stat-box liabilities"><div class="label">Total Liabilities</div><div class="value" id="nw-total-liabilities">—</div></div>
-        <div class="stat-box"><div class="label">Net Worth</div><div class="value" id="nw-total-net">—</div>
-          <div id="nw-unvested-note" style="display:none; color:var(--muted); font-size:0.78rem; margin-top:0.25rem;"></div>
-        </div>
-      </div>
-
-      <div class="card" style="margin-top:1.5rem;">
-        <h2>🧮 Breakdown by Account Type</h2>
-        <table>
-          <thead><tr><th>Type</th><th>Total</th></tr></thead>
-          <tbody id="nw-by-type-tbody">
-            <tr><td colspan="2" class="empty-state">No data for this range.</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="card" id="insurance-card" style="display:none;">
-        <h2>🛡️ Insurance</h2>
-        <p class="file-hint" style="margin-top:0;">
-          <strong>Coverage amount</strong> is the death benefit — it is <strong>not</strong> money you have and is never counted in net worth.
-          Only the <strong>cash value</strong> of whole life policies is a net-worth asset (tracked as a normal account balance).
-        </p>
-        <table>
-          <thead>
-            <tr><th>Insured</th><th>Policy Type</th><th>Coverage (death benefit — not an asset)</th><th>Cash Value (asset)</th><th>Status</th></tr>
-          </thead>
-          <tbody id="insurance-policies-tbody"></tbody>
-        </table>
-        <div id="insurance-summary" style="margin-top:0.75rem; font-size:0.95rem;"></div>
-      </div>
-
-      <div class="card">
-        <h2>📈 Net Worth Over Time</h2>
-        <canvas id="networth-line-chart" height="280"></canvas>
       </div>
     </section>
 
@@ -1564,20 +1570,71 @@
     await loadNetWorthData();
   }
 
-  async function loadNetWorthData() {
+  async function loadNetWorthData(isRetry = false) {
     const range = netWorthRange();
     if (!range) return; // custom range with missing dates
     try {
       const params = new URLSearchParams({ start_month: range.start, end_month: range.end });
       const data = await apiFetch(`${API}/networth?${params.toString()}`);
+      // A malformed response (missing/invalid totals) is treated exactly like
+      // a fetch failure: error state, never an uncaught render exception.
+      if (!data || typeof data !== 'object' || !data.totals || typeof data.totals !== 'object') {
+        throw new Error('Malformed /api/networth response');
+      }
       renderNetWorthSummary(data);
       renderNetWorthByType(data);
       renderNetWorthChart(data);
-    } catch (e) { /* toast already shown */ }
+    } catch (e) {
+      // One automatic retry after 1.5s smooths over transient failures (e.g.
+      // the backend restarting while the page is open). After that, show an
+      // explicit tappable error state — never leave the boxes on the stale
+      // placeholder with no way to recover.
+      if (!isRetry) {
+        setTimeout(() => loadNetWorthData(true), 1500);
+      } else {
+        renderNetWorthSummaryError();
+      }
+    }
+  }
+
+  function renderNetWorthSummaryError() {
+    for (const id of ['nw-total-assets', 'nw-total-liabilities', 'nw-total-net']) {
+      const el = document.getElementById(id);
+      el.textContent = 'Error — tap to retry';
+      el.classList.add('stat-error');
+      el.style.color = ''; // clear inline color (net worth box) so .stat-error wins
+      el.onclick = retryNetWorthData;
+    }
+    document.getElementById('nw-unvested-note').style.display = 'none';
+  }
+
+  function clearNetWorthSummaryError() {
+    for (const id of ['nw-total-assets', 'nw-total-liabilities', 'nw-total-net']) {
+      const el = document.getElementById(id);
+      el.classList.remove('stat-error');
+      el.onclick = null;
+    }
+  }
+
+  function retryNetWorthData() {
+    for (const id of ['nw-total-assets', 'nw-total-liabilities', 'nw-total-net']) {
+      document.getElementById(id).textContent = '…';
+    }
+    loadNetWorthData();
   }
 
   function renderNetWorthSummary(data) {
-    const totals = data.totals || { assets: 0, liabilities: 0, net_worth: 0 };
+    // Defensive: a missing/malformed payload is an error state, never an
+    // uncaught exception and never a silently blank/zeroed summary.
+    const totals = data && data.totals;
+    if (!totals || typeof totals !== 'object'
+        || typeof totals.assets !== 'number'
+        || typeof totals.liabilities !== 'number'
+        || typeof totals.net_worth !== 'number') {
+      renderNetWorthSummaryError();
+      return;
+    }
+    clearNetWorthSummaryError();
     const fmt = v => `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     document.getElementById('nw-total-assets').textContent = fmt(totals.assets);
     document.getElementById('nw-total-liabilities').textContent = fmt(totals.liabilities);
