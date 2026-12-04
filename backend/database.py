@@ -124,6 +124,28 @@ CREATE TABLE IF NOT EXISTS retirement_assumptions (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS retirement_contribution_sources (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    month TEXT NOT NULL,
+    source_name TEXT NOT NULL,
+    tax_bucket TEXT NOT NULL CHECK (tax_bucket IN ('pretax', 'roth')),
+    balance REAL NOT NULL,
+    UNIQUE(account_id, month, source_name)
+);
+
+CREATE TABLE IF NOT EXISTS equity_grants (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    award_year INTEGER NOT NULL,
+    grant_price REAL NOT NULL,
+    vested_quantity REAL NOT NULL DEFAULT 0,
+    unvested_quantity REAL NOT NULL DEFAULT 0,
+    current_value REAL NOT NULL,
+    next_vest_date TEXT,
+    as_of_date TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
@@ -149,6 +171,8 @@ CREATE INDEX IF NOT EXISTS idx_budgets_month ON budgets (month);
 CREATE INDEX IF NOT EXISTS idx_net_worth_snapshots_month ON net_worth_snapshots (month);
 CREATE INDEX IF NOT EXISTS idx_holdings_account_id ON holdings (account_id);
 CREATE INDEX IF NOT EXISTS idx_holdings_as_of_date ON holdings (as_of_date);
+CREATE INDEX IF NOT EXISTS idx_retirement_contribution_sources_account_id ON retirement_contribution_sources (account_id);
+CREATE INDEX IF NOT EXISTS idx_equity_grants_account_id ON equity_grants (account_id);
 """
 
 

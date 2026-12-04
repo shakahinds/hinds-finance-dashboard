@@ -282,6 +282,12 @@ class RetirementAssumptionsOut(RetirementAssumptionsIn):
     projection: list[RetirementProjectionYear] = []
 
 
+class ContributionSourceEntry(BaseModel):
+    source_name: str
+    balance: float
+    tax_bucket: str  # 'pretax' | 'roth'
+
+
 class RetirementAccountEntry(BaseModel):
     id: int
     name: str
@@ -289,6 +295,13 @@ class RetirementAccountEntry(BaseModel):
     owner: Optional[str] = None
     balance: Optional[float] = None
     needs_snapshot: bool
+    # Tax-bucket split for this account. For plain accounts this is just the
+    # whole balance assigned by tax_treatment; for accounts with contribution
+    # source rows it is the sum of the latest month's pretax/roth source rows.
+    pretax_balance: float = 0.0
+    roth_balance: float = 0.0
+    has_source_breakdown: bool = False
+    sources: list[ContributionSourceEntry] = []
 
 
 class RetirementAccountsOut(BaseModel):
@@ -297,6 +310,36 @@ class RetirementAccountsOut(BaseModel):
     roth_total: float
     taxable_investable_total: float
     has_linked_accounts: bool
+
+
+class EquityGrantEntry(BaseModel):
+    id: int
+    award_year: int
+    grant_price: float
+    vested_quantity: float
+    unvested_quantity: float
+    current_value: float
+    vested_value: float
+    unvested_value: float
+    next_vest_date: Optional[str] = None
+    as_of_date: str
+
+
+class EquityGrantAccount(BaseModel):
+    account_id: int
+    account_name: str
+    grants: list[EquityGrantEntry]
+
+
+class EquityGrantsSummary(BaseModel):
+    total_vested_value: float
+    total_unvested_value: float
+    next_vest_date: Optional[str] = None
+
+
+class EquityGrantsOut(BaseModel):
+    accounts: list[EquityGrantAccount]
+    summary: EquityGrantsSummary
 
 
 # ---------------------------------------------------------------------------
@@ -1665,6 +1708,13 @@ def list_networth(
             }
         )
 
+    # Unvested equity comp (RSUs not yet vested) is real future wealth but NOT
+    # owned/sellable yet, so it is deliberately EXCLUDED from totals/by_type/
+    # net_worth and surfaced as its own figure. Vested shares count in net
+    # worth only via a normal net_worth_snapshot on the equity account, same
+    # as every other investment account.
+    unvested_equity_value = _total_unvested_equity_value(conn)
+
     return {
         "snapshots": snapshots,
         "accounts": accounts_view,
@@ -1675,7 +1725,88 @@ def list_networth(
             "net_worth": round(assets_total - liabilities_total, 2),
         },
         "by_type": by_type,
+        "unvested_equity_value": unvested_equity_value,
     }
+
+
+# ---------------------------------------------------------------------------
+# Equity compensation (RSU grants: vested vs unvested)
+# ---------------------------------------------------------------------------
+
+def _grant_split_values(row: sqlite3.Row) -> tuple[float, float]:
+    """Split a grant's current_value into (vested_value, unvested_value).
+
+    current_value covers the whole grant (vested + unvested quantity), so the
+    split is proportional to quantity. Guards the zero-quantity edge case
+    rather than assuming grants are always fully unvested."""
+    total_qty = row["vested_quantity"] + row["unvested_quantity"]
+    if total_qty <= 0:
+        return 0.0, 0.0
+    per_share = row["current_value"] / total_qty
+    return (
+        round(row["vested_quantity"] * per_share, 2),
+        round(row["unvested_quantity"] * per_share, 2),
+    )
+
+
+def _total_unvested_equity_value(conn: sqlite3.Connection) -> float:
+    rows = conn.execute(
+        "SELECT vested_quantity, unvested_quantity, current_value FROM equity_grants"
+    ).fetchall()
+    return round(sum(_grant_split_values(r)[1] for r in rows), 2)
+
+
+@app.get("/api/equity-grants", response_model=EquityGrantsOut)
+def list_equity_grants(conn: sqlite3.Connection = Depends(get_db)):
+    """All equity grants grouped by account, with per-grant vested/unvested
+    values and an overall summary (totals + earliest next_vest_date)."""
+    rows = conn.execute(
+        """
+        SELECT g.*, a.name AS account_name
+        FROM equity_grants g
+        JOIN accounts a ON a.id = g.account_id
+        ORDER BY a.name, g.award_year, g.id
+        """
+    ).fetchall()
+
+    accounts: dict[int, EquityGrantAccount] = {}
+    total_vested = total_unvested = 0.0
+    next_vest_dates: list[str] = []
+    for r in rows:
+        vested_value, unvested_value = _grant_split_values(r)
+        total_vested += vested_value
+        total_unvested += unvested_value
+        if r["next_vest_date"]:
+            next_vest_dates.append(r["next_vest_date"])
+        entry = EquityGrantEntry(
+            id=r["id"],
+            award_year=r["award_year"],
+            grant_price=r["grant_price"],
+            vested_quantity=r["vested_quantity"],
+            unvested_quantity=r["unvested_quantity"],
+            current_value=r["current_value"],
+            vested_value=vested_value,
+            unvested_value=unvested_value,
+            next_vest_date=r["next_vest_date"],
+            as_of_date=r["as_of_date"],
+        )
+        acct = accounts.get(r["account_id"])
+        if acct is None:
+            acct = EquityGrantAccount(
+                account_id=r["account_id"], account_name=r["account_name"], grants=[]
+            )
+            accounts[r["account_id"]] = acct
+        acct.grants.append(entry)
+
+    return EquityGrantsOut(
+        accounts=list(accounts.values()),
+        summary=EquityGrantsSummary(
+            total_vested_value=round(total_vested, 2),
+            total_unvested_value=round(total_unvested, 2),
+            # 'YYYY-MM-DD' strings sort lexicographically in date order.
+            next_vest_date=min(next_vest_dates) if next_vest_dates else None,
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1833,12 +1964,43 @@ def create_or_update_networth(snapshot: NetWorthSnapshotIn, conn: sqlite3.Connec
 # (DESIGN_retirement_and_tax_treatment.md §3)
 # ---------------------------------------------------------------------------
 
+def _contribution_source_breakdowns(
+    conn: sqlite3.Connection,
+) -> dict[int, list[sqlite3.Row]]:
+    """Latest-month contribution-source rows per account.
+
+    For each account with rows in retirement_contribution_sources, return only
+    the rows from that account's most recent month (each account's breakdown
+    is a point-in-time split, so mixing months would double-count)."""
+    rows = conn.execute(
+        """
+        SELECT s.account_id, s.source_name, s.tax_bucket, s.balance
+        FROM retirement_contribution_sources s
+        WHERE s.month = (
+            SELECT MAX(s2.month) FROM retirement_contribution_sources s2
+            WHERE s2.account_id = s.account_id
+        )
+        ORDER BY s.account_id, s.id
+        """
+    ).fetchall()
+    by_account: dict[int, list[sqlite3.Row]] = {}
+    for r in rows:
+        by_account.setdefault(r["account_id"], []).append(r)
+    return by_account
+
+
 def _retirement_buckets(conn: sqlite3.Connection) -> RetirementAccountsOut:
     """Build the retirement account list + tax-treatment bucket totals.
 
     Lists every type='retirement' account with its LATEST net worth snapshot
     balance — accounts with zero snapshots are included with balance=null and
     needs_snapshot=true (same never-silently-drop rule as /api/networth).
+
+    Accounts with retirement_contribution_sources rows (e.g. a 401(k) holding
+    Before-tax + Roth 401(k) + Company Match money in one account) get their
+    pretax/roth split from the latest month's source rows instead of lumping
+    the whole balance under their single tax_treatment. Accounts without
+    breakdown rows keep the original whole-balance behavior.
 
     taxable_investable_total sums type='investment' accounts (the Northstar
     brokerage): retirement-relevant money even though it isn't tax-advantaged.
@@ -1854,12 +2016,33 @@ def _retirement_buckets(conn: sqlite3.Connection) -> RetirementAccountsOut:
         ORDER BY a.name
         """
     ).fetchall()
+    breakdowns = _contribution_source_breakdowns(conn)
 
     accounts: list[RetirementAccountEntry] = []
     pretax_total = roth_total = taxable_total = 0.0
     for r in rows:
         balance = r["balance"]
         if r["type"] == "retirement":
+            source_rows = breakdowns.get(r["id"], [])
+            if source_rows:
+                pretax_balance = round(
+                    sum(s["balance"] for s in source_rows if s["tax_bucket"] == "pretax"), 2
+                )
+                roth_balance = round(
+                    sum(s["balance"] for s in source_rows if s["tax_bucket"] == "roth"), 2
+                )
+                # The source rows ARE the balance; a lump snapshot (if any)
+                # would double-count against them, so the account's effective
+                # balance is the sum of its sources.
+                balance = round(pretax_balance + roth_balance, 2)
+            elif balance is not None and r["tax_treatment"] == "roth":
+                pretax_balance, roth_balance = 0.0, balance
+            elif balance is not None:
+                # Default unclassified retirement money to pretax — that's
+                # what this household actually holds (401k + Trad IRAs).
+                pretax_balance, roth_balance = balance, 0.0
+            else:
+                pretax_balance = roth_balance = 0.0
             accounts.append(
                 RetirementAccountEntry(
                     id=r["id"],
@@ -1868,15 +2051,21 @@ def _retirement_buckets(conn: sqlite3.Connection) -> RetirementAccountsOut:
                     owner=r["owner"],
                     balance=balance,
                     needs_snapshot=balance is None,
+                    pretax_balance=pretax_balance,
+                    roth_balance=roth_balance,
+                    has_source_breakdown=bool(source_rows),
+                    sources=[
+                        ContributionSourceEntry(
+                            source_name=s["source_name"],
+                            balance=s["balance"],
+                            tax_bucket=s["tax_bucket"],
+                        )
+                        for s in source_rows
+                    ],
                 )
             )
-            if balance is not None:
-                if r["tax_treatment"] == "roth":
-                    roth_total += balance
-                else:
-                    # Default unclassified retirement money to pretax — that's
-                    # what this household actually holds (401k + Trad IRAs).
-                    pretax_total += balance
+            pretax_total += pretax_balance
+            roth_total += roth_balance
         elif balance is not None:  # type == 'investment'
             taxable_total += balance
 

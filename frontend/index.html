@@ -433,7 +433,9 @@
       <div class="stat-row">
         <div class="stat-box assets"><div class="label">Total Assets</div><div class="value" id="nw-total-assets">—</div></div>
         <div class="stat-box liabilities"><div class="label">Total Liabilities</div><div class="value" id="nw-total-liabilities">—</div></div>
-        <div class="stat-box"><div class="label">Net Worth</div><div class="value" id="nw-total-net">—</div></div>
+        <div class="stat-box"><div class="label">Net Worth</div><div class="value" id="nw-total-net">—</div>
+          <div id="nw-unvested-note" style="display:none; color:var(--muted); font-size:0.78rem; margin-top:0.25rem;"></div>
+        </div>
       </div>
 
       <div class="card" style="margin-top:1.5rem;">
@@ -465,6 +467,17 @@
             <tr><td colspan="5" class="empty-state">Loading…</td></tr>
           </tbody>
         </table>
+      </div>
+
+      <div class="card" id="equity-comp-card" style="display:none;">
+        <h2>📈 Equity Compensation (RSUs)</h2>
+        <table>
+          <thead>
+            <tr><th>Award</th><th>Grant Price</th><th>Vested Qty</th><th>Unvested Qty</th><th>Total Qty</th><th>Current Value</th><th>Next Vest</th></tr>
+          </thead>
+          <tbody id="equity-grants-tbody"></tbody>
+        </table>
+        <div id="equity-summary" style="margin-top:0.75rem; font-size:0.95rem;"></div>
       </div>
 
       <div class="card">
@@ -1535,6 +1548,16 @@
     const netEl = document.getElementById('nw-total-net');
     netEl.textContent = fmt(totals.net_worth);
     netEl.style.color = totals.net_worth >= 0 ? 'var(--good)' : 'var(--bad)';
+    // Unvested equity comp is reported separately by the API and deliberately
+    // NOT part of net_worth — show it as an explicit annotation, never folded in.
+    const noteEl = document.getElementById('nw-unvested-note');
+    const unvested = data.unvested_equity_value || 0;
+    if (unvested > 0) {
+      noteEl.textContent = `+ ${fmt(unvested)} in unvested equity comp (not included)`;
+      noteEl.style.display = 'block';
+    } else {
+      noteEl.style.display = 'none';
+    }
   }
 
   const TYPE_LABELS = {
@@ -1612,6 +1635,7 @@
 
   async function loadInvestmentsTab() {
     await loadAccounts(); // refresh account list + selects
+    loadEquityGrants(); // independent of the accounts table — fire and forget
     const tbody = document.getElementById('inv-accounts-tbody');
     const invAccounts = accounts.filter(a => INVESTMENT_TYPES.includes(a.type));
     if (invAccounts.length === 0) {
@@ -1641,6 +1665,40 @@
           balEl.textContent = 'No snapshot';
         }
       });
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function loadEquityGrants() {
+    // Equity Compensation card: unvested RSUs are shown here but deliberately
+    // NOT counted in net worth (not owned/sellable yet). The card stays hidden
+    // when there are no grants on file.
+    const card = document.getElementById('equity-comp-card');
+    try {
+      const data = await apiFetch(`${API}/equity-grants`);
+      const hasGrants = data.accounts.some(a => a.grants.length > 0);
+      card.style.display = hasGrants ? 'block' : 'none';
+      if (!hasGrants) return;
+
+      const fmt0 = v => `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+      const qty = v => v.toLocaleString(undefined, { maximumFractionDigits: 3 });
+      const tbody = document.getElementById('equity-grants-tbody');
+      tbody.innerHTML = data.accounts.map(acct => acct.grants.map(g => `
+        <tr>
+          <td>${g.award_year} Year End Award${data.accounts.length > 1 ? ` <span style="color:var(--muted); font-size:0.85em;">(${acct.account_name})</span>` : ''}</td>
+          <td>$${g.grant_price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+          <td>${qty(g.vested_quantity)}</td>
+          <td>${qty(g.unvested_quantity)}</td>
+          <td>${qty(g.vested_quantity + g.unvested_quantity)}</td>
+          <td>${fmt0(g.current_value)}</td>
+          <td>${g.next_vest_date || '—'}</td>
+        </tr>`).join('')).join('');
+
+      const s = data.summary;
+      document.getElementById('equity-summary').innerHTML = `
+        <strong>Total unvested: ${fmt0(s.total_unvested_value)}</strong>
+        <span style="color:var(--muted);">— not included in net worth (unvested shares aren't owned yet)</span>
+        ${s.total_vested_value > 0 ? `<br>Total vested: ${fmt0(s.total_vested_value)} (counted in net worth via the account balance)` : ''}
+        ${s.next_vest_date ? `<br>Next vest date: ${s.next_vest_date}` : ''}`;
     } catch (e) { /* toast already shown */ }
   }
 
@@ -1902,15 +1960,27 @@
     const fmt0 = v => `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
     const listEl = document.getElementById('ret-accounts-list');
     const noBalance = '<span style="color:var(--muted);">⚠️ no balance on file — add one in Net Worth</span>';
+    // Accounts with a contribution-source breakdown (e.g. a 401k holding
+    // Before-tax + Roth 401(k) + Company Match money) show an inline sub-list
+    // of sources under the account row instead of just one lump number.
+    const sourcesLine = a => !a.has_source_breakdown ? '' :
+      `<div style="color:var(--muted); font-size:0.85rem; padding:0 0 0.35rem 1rem;">
+         ${a.sources.map(s => `${s.source_name}: ${fmt0(s.balance)}`).join(' | ')}
+       </div>`;
     const row = a =>
       `<div style="display:flex; justify-content:space-between; gap:1rem; padding:0.35rem 0;">
          <span>${a.name}${a.owner ? ` <span style="color:var(--muted); font-size:0.85em;">(${a.owner})</span>` : ''}</span>
          <span>${a.balance == null ? noBalance : fmt0(a.balance)}</span>
-       </div>`;
+       </div>${sourcesLine(a)}`;
 
     // Unclassified retirement accounts bucket as pretax (matches backend).
-    const pretax = accountsData.accounts.filter(a => a.tax_treatment !== 'roth');
-    const roth = accountsData.accounts.filter(a => a.tax_treatment === 'roth');
+    // Breakdown accounts can hold BOTH pretax and roth money; they are listed
+    // in the section of their larger bucket (their sub-list shows the split).
+    const bucketOf = a => a.has_source_breakdown
+      ? (a.roth_balance > a.pretax_balance ? 'roth' : 'pretax')
+      : (a.tax_treatment === 'roth' ? 'roth' : 'pretax');
+    const pretax = accountsData.accounts.filter(a => bucketOf(a) === 'pretax');
+    const roth = accountsData.accounts.filter(a => bucketOf(a) === 'roth');
 
     // RMD notice: informational only, shown within 10 years of age 73 when
     // there is any pre-tax money.
