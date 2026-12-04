@@ -119,7 +119,7 @@ def get_db():
 class AccountIn(BaseModel):
     name: str
     type: str = Field(
-        description="checking | savings | credit | investment | retirement | loan | real_estate | insurance"
+        description="checking | savings | credit | investment | retirement | loan | real_estate | insurance | 529"
     )
     owner: Optional[str] = None
     aliases: Optional[str] = Field(
@@ -129,6 +129,12 @@ class AccountIn(BaseModel):
     )
     tax_treatment: Optional[str] = Field(
         None, description="pretax | roth | taxable | n/a (null = not yet classified)"
+    )
+    beneficiary: Optional[str] = Field(
+        None,
+        description="Named beneficiary the account is FOR (529 plans: the "
+        "child), distinct from owner (the adult who legally owns it) and from "
+        "insurance_policies.beneficiary (payout recipient on death)",
     )
 
 
@@ -144,6 +150,7 @@ class AccountPatch(BaseModel):
     owner: Optional[str] = None
     aliases: Optional[str] = None
     tax_treatment: Optional[str] = None
+    beneficiary: Optional[str] = None
 
 
 class CategoryIn(BaseModel):
@@ -526,7 +533,7 @@ def list_accounts(conn: sqlite3.Connection = Depends(get_db)):
 
 _VALID_ACCOUNT_TYPES = {
     "checking", "savings", "credit", "investment", "retirement", "loan", "real_estate",
-    "insurance",
+    "insurance", "529",
 }
 
 # Tax treatment buckets (see DESIGN_retirement_and_tax_treatment.md):
@@ -554,8 +561,16 @@ def create_account(account: AccountIn, conn: sqlite3.Connection = Depends(get_db
         )
     _validate_tax_treatment(account.tax_treatment)
     cur = conn.execute(
-        "INSERT INTO accounts (name, type, owner, aliases, tax_treatment) VALUES (?, ?, ?, ?, ?)",
-        (account.name, account.type, account.owner, account.aliases, account.tax_treatment),
+        "INSERT INTO accounts (name, type, owner, aliases, tax_treatment, beneficiary)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            account.name,
+            account.type,
+            account.owner,
+            account.aliases,
+            account.tax_treatment,
+            account.beneficiary,
+        ),
     )
     row = conn.execute("SELECT * FROM accounts WHERE id = ?", (cur.lastrowid,)).fetchone()
     return AccountOut(**row_to_dict(row))
@@ -588,7 +603,8 @@ def update_account(
     """Update name/type/owner/aliases on an existing account.
 
     Only fields present in the request body are changed; sending an explicit
-    null clears that field (owner/aliases only — name/type stay NOT NULL).
+    null clears that field (owner/aliases/tax_treatment/beneficiary only —
+    name/type stay NOT NULL).
     """
     existing = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
     if existing is None:

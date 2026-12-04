@@ -43,10 +43,11 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    type TEXT NOT NULL CHECK (type IN ('checking', 'savings', 'credit', 'investment', 'retirement', 'loan', 'real_estate', 'insurance')),
+    type TEXT NOT NULL CHECK (type IN ('checking', 'savings', 'credit', 'investment', 'retirement', 'loan', 'real_estate', 'insurance', '529')),
     owner TEXT,
     aliases TEXT DEFAULT NULL,
-    tax_treatment TEXT DEFAULT NULL
+    tax_treatment TEXT DEFAULT NULL,
+    beneficiary TEXT DEFAULT NULL
 );
 
 CREATE TABLE IF NOT EXISTS categories (
@@ -288,6 +289,46 @@ def _migrate_accounts_type_check_insurance(conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA foreign_keys = ON")
 
 
+def _migrate_accounts_type_check_529(conn: sqlite3.Connection) -> None:
+    """Rebuild the accounts table if its CHECK constraint predates '529'.
+
+    Same rebuild-and-rename dance as _migrate_accounts_type_check_insurance
+    (SQLite cannot ALTER a CHECK in place). Runs AFTER the aliases/
+    tax_treatment/beneficiary column migrations so every copied column is
+    guaranteed to exist. No-op for fresh databases (SCHEMA already includes
+    '529') and for databases already migrated. The probe checks for the quoted
+    '529' literal so an account merely named "529" can never defeat it.
+    """
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'accounts'"
+    ).fetchone()
+    if row is None or "'529'" in (row["sql"] or ""):
+        return
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.executescript(
+            """
+            BEGIN;
+            CREATE TABLE accounts_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                type TEXT NOT NULL CHECK (type IN ('checking', 'savings', 'credit', 'investment', 'retirement', 'loan', 'real_estate', 'insurance', '529')),
+                owner TEXT,
+                aliases TEXT DEFAULT NULL,
+                tax_treatment TEXT DEFAULT NULL,
+                beneficiary TEXT DEFAULT NULL
+            );
+            INSERT INTO accounts_new (id, name, type, owner, aliases, tax_treatment, beneficiary)
+                SELECT id, name, type, owner, aliases, tax_treatment, beneficiary FROM accounts;
+            DROP TABLE accounts;
+            ALTER TABLE accounts_new RENAME TO accounts;
+            COMMIT;
+            """
+        )
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
 def _migrate_accounts_aliases(conn: sqlite3.Connection) -> None:
     """Add the accounts.aliases column to databases created before it existed.
 
@@ -312,6 +353,22 @@ def _migrate_accounts_tax_treatment(conn: sqlite3.Connection) -> None:
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(accounts)")}
     if "tax_treatment" not in columns:
         conn.execute("ALTER TABLE accounts ADD COLUMN tax_treatment TEXT DEFAULT NULL")
+
+
+def _migrate_accounts_beneficiary(conn: sqlite3.Connection) -> None:
+    """Add the accounts.beneficiary column to databases created before it existed.
+
+    Nullable TEXT, used by 529 plans to name the child the account is FOR.
+    Distinct from accounts.owner (the adult who legally owns the account) and
+    from insurance_policies.beneficiary (the payout recipient on death). Any
+    account may carry it, but in practice only 529 accounts use it. Same
+    PRAGMA-check pattern as _migrate_accounts_aliases: no-op for fresh
+    databases (SCHEMA already includes the column) and for databases already
+    migrated.
+    """
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(accounts)")}
+    if "beneficiary" not in columns:
+        conn.execute("ALTER TABLE accounts ADD COLUMN beneficiary TEXT DEFAULT NULL")
 
 
 def _migrate_insurance_policies_disability(conn: sqlite3.Connection) -> None:
@@ -391,6 +448,11 @@ def init_db() -> None:
         _migrate_accounts_aliases(conn)
         _migrate_accounts_tax_treatment(conn)
         _migrate_accounts_type_check_insurance(conn)
+        # beneficiary must be added AFTER the insurance rebuild (whose
+        # accounts_new predates the column and would drop it) and BEFORE the
+        # 529 rebuild (whose accounts_new copies it).
+        _migrate_accounts_beneficiary(conn)
+        _migrate_accounts_type_check_529(conn)
         _migrate_insurance_policies_disability(conn)
         _migrate_retirement_effective_tax_rate(conn)
         existing = {row["name"] for row in conn.execute("SELECT name FROM categories")}

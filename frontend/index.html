@@ -233,6 +233,7 @@
                   <option value="loan">Loan</option>
                   <option value="real_estate">Real Estate</option>
                   <option value="insurance">Insurance</option>
+                  <option value="529">529 College Savings</option>
                 </select>
               </div>
             </div>
@@ -383,6 +384,7 @@
                   <option value="loan">Loan</option>
                   <option value="real_estate">Real Estate</option>
                   <option value="insurance">Insurance</option>
+                  <option value="529">529 College Savings</option>
                 </select>
               </div>
             </div>
@@ -855,6 +857,13 @@
   // ═══════════════════════════════════════════
   //  ACCOUNTS / CATEGORIES (shared state)
   // ═══════════════════════════════════════════
+  // 529 plans are owned by an adult but FOR a named child beneficiary; show
+  // the beneficiary alongside the account name wherever accounts are listed,
+  // e.g. "NY 529 College Savings - Caylee".
+  function accountDisplayName(a) {
+    return a.beneficiary ? `${a.name} - ${a.beneficiary}` : a.name;
+  }
+
   async function loadAccounts() {
     try {
       accounts = await apiFetch(`${API}/accounts`);
@@ -872,7 +881,13 @@
     }
     tbody.innerHTML = accounts.map(a => `
       <tr>
-        <td><input type="text" class="acct-edit-input" id="acct-name-${a.id}" value="${escapeHtml(a.name)}"></td>
+        <td>
+          <input type="text" class="acct-edit-input" id="acct-name-${a.id}" value="${escapeHtml(a.name)}">
+          ${a.type === '529' || a.beneficiary ? `
+          <input type="text" class="acct-edit-input" id="acct-beneficiary-${a.id}"
+                 value="${escapeHtml(a.beneficiary || '')}" placeholder="Beneficiary (e.g. Caylee)"
+                 style="margin-top:0.25rem; font-size:0.85em; color:var(--muted);">` : ''}
+        </td>
         <td>${TYPE_LABELS[a.type] || a.type}</td>
         <td><input type="text" class="acct-edit-input" id="acct-owner-${a.id}" value="${escapeHtml(a.owner || '')}" placeholder="—"></td>
         <td><input type="text" class="acct-edit-input" id="acct-aliases-${a.id}" value="${escapeHtml(a.aliases || '')}" placeholder="e.g. Metro, ...1111"></td>
@@ -889,10 +904,13 @@
     const owner = document.getElementById(`acct-owner-${accountId}`).value.trim();
     const aliases = document.getElementById(`acct-aliases-${accountId}`).value.trim();
     if (!name) { showToast('⚠️ Account name cannot be empty'); return; }
+    const body = { name, owner: owner || null, aliases: aliases || null };
+    const beneficiaryEl = document.getElementById(`acct-beneficiary-${accountId}`);
+    if (beneficiaryEl) body.beneficiary = beneficiaryEl.value.trim() || null;
     try {
       const updated = await apiFetch(`${API}/accounts/${accountId}`, {
         method: 'PATCH',
-        body: JSON.stringify({ name, owner: owner || null, aliases: aliases || null }),
+        body: JSON.stringify(body),
       });
       const idx = accounts.findIndex(a => a.id === accountId);
       if (idx !== -1) accounts[idx] = updated;
@@ -918,7 +936,7 @@
 
   function renderAccountSelects() {
     const optionsFor = (list, emptyMsg) => list.length
-      ? list.map(a => `<option value="${a.id}">${a.name} (${a.type})</option>`).join('')
+      ? list.map(a => `<option value="${a.id}">${accountDisplayName(a)} (${a.type})</option>`).join('')
       : `<option value="">${emptyMsg}</option>`;
 
     const fill = (id, list, emptyMsg) => {
@@ -1282,7 +1300,7 @@
     const optionsHtml = (selectedId) =>
       `<option value="">— choose account —</option>` +
       eligibleAccounts.map(a =>
-        `<option value="${a.id}" ${a.id === selectedId ? 'selected' : ''}>${escapeHtml(a.name)} (${escapeHtml(a.type)})</option>`
+        `<option value="${a.id}" ${a.id === selectedId ? 'selected' : ''}>${escapeHtml(accountDisplayName(a))} (${escapeHtml(a.type)})</option>`
       ).join('');
 
     tbody.innerHTML = state.rows.map((row, i) => {
@@ -1581,7 +1599,8 @@
   const TYPE_LABELS = {
     checking: 'Checking', savings: 'Savings', credit: 'Credit',
     investment: 'Investment', retirement: 'Retirement', loan: 'Loan',
-    real_estate: 'Real Estate', insurance: 'Insurance', liabilities: 'Liabilities',
+    real_estate: 'Real Estate', insurance: 'Insurance',
+    '529': '529 College Savings', liabilities: 'Liabilities',
   };
 
   const POLICY_TYPE_LABELS = { term: 'Term', whole_life: 'Whole Life', disability: 'Disability (LTD)' };
