@@ -232,6 +232,7 @@
                   <option value="retirement">Retirement</option>
                   <option value="loan">Loan</option>
                   <option value="real_estate">Real Estate</option>
+                  <option value="insurance">Insurance</option>
                 </select>
               </div>
             </div>
@@ -381,6 +382,7 @@
                   <option value="retirement">Retirement</option>
                   <option value="loan">Loan</option>
                   <option value="real_estate">Real Estate</option>
+                  <option value="insurance">Insurance</option>
                 </select>
               </div>
             </div>
@@ -446,6 +448,21 @@
             <tr><td colspan="2" class="empty-state">No data for this range.</td></tr>
           </tbody>
         </table>
+      </div>
+
+      <div class="card" id="insurance-card" style="display:none;">
+        <h2>🛡️ Insurance</h2>
+        <p class="file-hint" style="margin-top:0;">
+          <strong>Coverage amount</strong> is the death benefit — it is <strong>not</strong> money you have and is never counted in net worth.
+          Only the <strong>cash value</strong> of whole life policies is a net-worth asset (tracked as a normal account balance).
+        </p>
+        <table>
+          <thead>
+            <tr><th>Insured</th><th>Policy Type</th><th>Coverage (death benefit — not an asset)</th><th>Cash Value (asset)</th><th>Status</th></tr>
+          </thead>
+          <tbody id="insurance-policies-tbody"></tbody>
+        </table>
+        <div id="insurance-summary" style="margin-top:0.75rem; font-size:0.95rem;"></div>
       </div>
 
       <div class="card">
@@ -1525,6 +1542,7 @@
     if (!document.getElementById('nw-month').value) {
       document.getElementById('nw-month').value = currentMonthStr();
     }
+    loadInsurancePolicies(); // independent card — fire and forget
     await loadNetWorthData();
   }
 
@@ -1563,8 +1581,43 @@
   const TYPE_LABELS = {
     checking: 'Checking', savings: 'Savings', credit: 'Credit',
     investment: 'Investment', retirement: 'Retirement', loan: 'Loan',
-    real_estate: 'Real Estate', liabilities: 'Liabilities',
+    real_estate: 'Real Estate', insurance: 'Insurance', liabilities: 'Liabilities',
   };
+
+  const POLICY_TYPE_LABELS = { term: 'Term', whole_life: 'Whole Life' };
+
+  async function loadInsurancePolicies() {
+    // Insurance card: coverage (face amount) is informational ONLY and never
+    // part of net worth; whole-life cash value is the only asset figure, and
+    // it already flows into net worth via the account's normal snapshots.
+    // The card stays hidden when there are no policies on file.
+    const card = document.getElementById('insurance-card');
+    try {
+      const data = await apiFetch(`${API}/insurance-policies`);
+      const hasPolicies = data.accounts.some(a => a.policies.length > 0);
+      card.style.display = hasPolicies ? 'block' : 'none';
+      if (!hasPolicies) return;
+
+      const fmt0 = v => `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+      const tbody = document.getElementById('insurance-policies-tbody');
+      tbody.innerHTML = data.accounts.map(acct => acct.policies.map(p => `
+        <tr>
+          <td>${escapeHtml(p.insured_name)} <span style="color:var(--muted); font-size:0.85em;">(${escapeHtml(acct.account_name)})</span></td>
+          <td>${POLICY_TYPE_LABELS[p.policy_type] || p.policy_type}</td>
+          <td style="color:var(--muted);">${fmt0(p.face_amount)} <span style="font-size:0.8em;">coverage</span></td>
+          <td>${p.policy_type === 'whole_life'
+            ? `<strong class="amount-pos">${fmt0(acct.cash_value)}</strong>`
+            : '<span style="color:var(--muted);">N/A</span>'}</td>
+          <td>${p.status ? escapeHtml(p.status.replace(/_/g, ' ')) : '—'}</td>
+        </tr>`).join('')).join('');
+
+      const s = data.summary;
+      document.getElementById('insurance-summary').innerHTML = `
+        Total term coverage: <span style="color:var(--muted);">${fmt0(s.total_term_coverage)}</span>
+        &nbsp;·&nbsp; Total whole life coverage: <span style="color:var(--muted);">${fmt0(s.total_whole_life_coverage)}</span>
+        &nbsp;·&nbsp; <strong>Whole life cash value (in net worth): ${fmt0(s.total_whole_life_cash_value)}</strong>`;
+    } catch (e) { /* toast already shown */ }
+  }
 
   function renderNetWorthByType(data) {
     const tbody = document.getElementById('nw-by-type-tbody');

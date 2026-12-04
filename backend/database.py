@@ -43,7 +43,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    type TEXT NOT NULL CHECK (type IN ('checking', 'savings', 'credit', 'investment', 'retirement', 'loan', 'real_estate')),
+    type TEXT NOT NULL CHECK (type IN ('checking', 'savings', 'credit', 'investment', 'retirement', 'loan', 'real_estate', 'insurance')),
     owner TEXT,
     aliases TEXT DEFAULT NULL,
     tax_treatment TEXT DEFAULT NULL
@@ -134,6 +134,20 @@ CREATE TABLE IF NOT EXISTS retirement_contribution_sources (
     UNIQUE(account_id, month, source_name)
 );
 
+CREATE TABLE IF NOT EXISTS insurance_policies (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    policy_number TEXT NOT NULL,
+    insured_name TEXT NOT NULL,
+    policy_type TEXT NOT NULL CHECK (policy_type IN ('term', 'whole_life')),
+    face_amount REAL NOT NULL,
+    beneficiary TEXT,
+    annual_premium REAL,
+    effective_date TEXT,
+    status TEXT,
+    as_of_date TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS equity_grants (
     id INTEGER PRIMARY KEY,
     account_id INTEGER NOT NULL REFERENCES accounts(id),
@@ -173,6 +187,7 @@ CREATE INDEX IF NOT EXISTS idx_holdings_account_id ON holdings (account_id);
 CREATE INDEX IF NOT EXISTS idx_holdings_as_of_date ON holdings (as_of_date);
 CREATE INDEX IF NOT EXISTS idx_retirement_contribution_sources_account_id ON retirement_contribution_sources (account_id);
 CREATE INDEX IF NOT EXISTS idx_equity_grants_account_id ON equity_grants (account_id);
+CREATE INDEX IF NOT EXISTS idx_insurance_policies_account_id ON insurance_policies (account_id);
 """
 
 
@@ -220,6 +235,44 @@ def _migrate_accounts_type_check(conn: sqlite3.Connection) -> None:
             );
             INSERT INTO accounts_new (id, name, type, owner)
                 SELECT id, name, type, owner FROM accounts;
+            DROP TABLE accounts;
+            ALTER TABLE accounts_new RENAME TO accounts;
+            COMMIT;
+            """
+        )
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
+def _migrate_accounts_type_check_insurance(conn: sqlite3.Connection) -> None:
+    """Rebuild the accounts table if its CHECK constraint predates 'insurance'.
+
+    Same rebuild-and-rename dance as _migrate_accounts_type_check (SQLite
+    cannot ALTER a CHECK in place). Runs AFTER the aliases/tax_treatment
+    column migrations so every copied column is guaranteed to exist. No-op for
+    fresh databases (SCHEMA already includes insurance) and for databases
+    already migrated.
+    """
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'accounts'"
+    ).fetchone()
+    if row is None or "insurance" in (row["sql"] or ""):
+        return
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.executescript(
+            """
+            BEGIN;
+            CREATE TABLE accounts_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                type TEXT NOT NULL CHECK (type IN ('checking', 'savings', 'credit', 'investment', 'retirement', 'loan', 'real_estate', 'insurance')),
+                owner TEXT,
+                aliases TEXT DEFAULT NULL,
+                tax_treatment TEXT DEFAULT NULL
+            );
+            INSERT INTO accounts_new (id, name, type, owner, aliases, tax_treatment)
+                SELECT id, name, type, owner, aliases, tax_treatment FROM accounts;
             DROP TABLE accounts;
             ALTER TABLE accounts_new RENAME TO accounts;
             COMMIT;
@@ -278,6 +331,7 @@ def init_db() -> None:
         _migrate_accounts_type_check(conn)
         _migrate_accounts_aliases(conn)
         _migrate_accounts_tax_treatment(conn)
+        _migrate_accounts_type_check_insurance(conn)
         _migrate_retirement_effective_tax_rate(conn)
         existing = {row["name"] for row in conn.execute("SELECT name FROM categories")}
         for name, is_income in DEFAULT_CATEGORIES:

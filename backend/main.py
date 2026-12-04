@@ -119,7 +119,7 @@ def get_db():
 class AccountIn(BaseModel):
     name: str
     type: str = Field(
-        description="checking | savings | credit | investment | retirement | loan | real_estate"
+        description="checking | savings | credit | investment | retirement | loan | real_estate | insurance"
     )
     owner: Optional[str] = None
     aliases: Optional[str] = Field(
@@ -342,6 +342,40 @@ class EquityGrantsOut(BaseModel):
     summary: EquityGrantsSummary
 
 
+class InsurancePolicyEntry(BaseModel):
+    id: int
+    policy_number: str
+    insured_name: str
+    policy_type: str  # 'term' | 'whole_life'
+    face_amount: float  # death benefit / coverage — NEVER a net-worth asset
+    beneficiary: Optional[str] = None
+    annual_premium: Optional[float] = None
+    effective_date: Optional[str] = None
+    status: Optional[str] = None
+    as_of_date: str
+
+
+class InsurancePolicyAccount(BaseModel):
+    account_id: int
+    account_name: str
+    # Latest net_worth_snapshot balance on this insurance account. This is the
+    # ONLY insurance figure that is a real net-worth asset (whole-life cash
+    # value); 0.0 for term-only accounts that have no snapshots.
+    cash_value: float
+    policies: list[InsurancePolicyEntry]
+
+
+class InsurancePoliciesSummary(BaseModel):
+    total_term_coverage: float
+    total_whole_life_coverage: float
+    total_whole_life_cash_value: float
+
+
+class InsurancePoliciesOut(BaseModel):
+    accounts: list[InsurancePolicyAccount]
+    summary: InsurancePoliciesSummary
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -483,7 +517,8 @@ def list_accounts(conn: sqlite3.Connection = Depends(get_db)):
 
 
 _VALID_ACCOUNT_TYPES = {
-    "checking", "savings", "credit", "investment", "retirement", "loan", "real_estate"
+    "checking", "savings", "credit", "investment", "retirement", "loan", "real_estate",
+    "insurance",
 }
 
 # Tax treatment buckets (see DESIGN_retirement_and_tax_treatment.md):
@@ -1805,6 +1840,93 @@ def list_equity_grants(conn: sqlite3.Connection = Depends(get_db)):
             total_unvested_value=round(total_unvested, 2),
             # 'YYYY-MM-DD' strings sort lexicographically in date order.
             next_vest_date=min(next_vest_dates) if next_vest_dates else None,
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Life insurance policies (term = pure coverage; whole life = coverage + cash
+# value, where ONLY the cash value — via normal net_worth_snapshots on the
+# insurance account — is a net-worth asset. face_amount never counts.)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/insurance-policies", response_model=InsurancePoliciesOut)
+def list_insurance_policies(conn: sqlite3.Connection = Depends(get_db)):
+    """All insurance policies grouped by account.
+
+    Each account carries its current cash value (latest net_worth_snapshot
+    balance, 0.0 when none — i.e. term-only accounts) as a field clearly
+    separate from each policy's face_amount, so the UI never conflates
+    coverage with assets. Summary totals: term coverage, whole-life coverage,
+    and whole-life cash value.
+    """
+    rows = conn.execute(
+        """
+        SELECT p.*, a.name AS account_name
+        FROM insurance_policies p
+        JOIN accounts a ON a.id = p.account_id
+        ORDER BY a.name, p.insured_name, p.id
+        """
+    ).fetchall()
+
+    # Latest snapshot balance per account ('YYYY-MM' strings sort in date
+    # order, so MAX(month) picks each account's most recent snapshot).
+    cash_value_rows = conn.execute(
+        """
+        SELECT n.account_id, n.balance
+        FROM net_worth_snapshots n
+        JOIN (
+            SELECT account_id, MAX(month) AS month
+            FROM net_worth_snapshots
+            GROUP BY account_id
+        ) latest ON latest.account_id = n.account_id AND latest.month = n.month
+        """
+    ).fetchall()
+    cash_value_by_account = {r["account_id"]: r["balance"] for r in cash_value_rows}
+
+    accounts: dict[int, InsurancePolicyAccount] = {}
+    total_term_coverage = 0.0
+    total_whole_life_coverage = 0.0
+    whole_life_account_ids: set[int] = set()
+    for r in rows:
+        if r["policy_type"] == "term":
+            total_term_coverage += r["face_amount"]
+        else:
+            total_whole_life_coverage += r["face_amount"]
+            whole_life_account_ids.add(r["account_id"])
+        entry = InsurancePolicyEntry(
+            id=r["id"],
+            policy_number=r["policy_number"],
+            insured_name=r["insured_name"],
+            policy_type=r["policy_type"],
+            face_amount=r["face_amount"],
+            beneficiary=r["beneficiary"],
+            annual_premium=r["annual_premium"],
+            effective_date=r["effective_date"],
+            status=r["status"],
+            as_of_date=r["as_of_date"],
+        )
+        acct = accounts.get(r["account_id"])
+        if acct is None:
+            acct = InsurancePolicyAccount(
+                account_id=r["account_id"],
+                account_name=r["account_name"],
+                cash_value=round(cash_value_by_account.get(r["account_id"], 0.0), 2),
+                policies=[],
+            )
+            accounts[r["account_id"]] = acct
+        acct.policies.append(entry)
+
+    total_whole_life_cash_value = sum(
+        accounts[aid].cash_value for aid in whole_life_account_ids
+    )
+
+    return InsurancePoliciesOut(
+        accounts=list(accounts.values()),
+        summary=InsurancePoliciesSummary(
+            total_term_coverage=round(total_term_coverage, 2),
+            total_whole_life_coverage=round(total_whole_life_coverage, 2),
+            total_whole_life_cash_value=round(total_whole_life_cash_value, 2),
         ),
     )
 
