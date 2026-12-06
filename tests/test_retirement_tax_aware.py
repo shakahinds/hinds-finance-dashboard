@@ -10,6 +10,8 @@
   the per-year split and an after-tax pretax figure, and surfaces RMD timing.
 """
 
+from datetime import datetime
+
 
 def _create_account(client, name, type_, tax_treatment=None, owner=None):
     resp = client.post(
@@ -84,11 +86,18 @@ def test_retirement_accounts_uses_latest_snapshot(client):
 # Derived current_balance in /api/retirement
 # ---------------------------------------------------------------------------
 
+THIS_YEAR = datetime.utcnow().year
+
 ASSUMPTIONS = {
-    "monthly_contribution": 1000.0,
     "annual_return_pct": 6.0,
-    "current_age": 50,
-    "retirement_age": 65,
+    "people": [
+        {
+            "name": "Shaka",
+            "birth_year": THIS_YEAR - 50,
+            "retirement_age": 65,
+            "contrib_pretax_monthly": 1000.0,
+        }
+    ],
 }
 
 
@@ -167,8 +176,12 @@ def test_projection_reports_bucket_split_and_after_tax(client):
     assert data["effective_tax_rate_pct"] == 25.0
 
     for year in data["projection"]:
-        # Buckets always sum to the total (taxable bucket is zero here).
-        assert abs(year["pretax_balance"] + year["roth_balance"] - year["balance"]) < 0.02
+        # Buckets always sum to the total (taxable only fills from
+        # reinvested after-tax RMDs here).
+        assert abs(
+            year["pretax_balance"] + year["roth_balance"] + year["taxable_balance"]
+            - year["balance"]
+        ) < 0.02
         # After-tax figure is purely display math on the pretax bucket.
         assert abs(
             year["pretax_balance_after_tax"] - year["pretax_balance"] * 0.75
@@ -189,25 +202,23 @@ def test_effective_tax_rate_defaults_to_22(client):
     assert resp.json()["effective_tax_rate_pct"] == 22.0
 
 
-def test_years_until_rmd(client):
-    for age, expected in [(50, 23), (63, 10), (73, 0), (80, -7)]:
+def test_rmd_age_follows_birth_year(client):
+    """SECURE 2.0: born 1951–1959 → 73, born 1960+ → 75."""
+    for birth_year, rmd_age in [(1955, 73), (1959, 73), (1960, 75), (1980, 75)]:
+        person = {**ASSUMPTIONS["people"][0], "birth_year": birth_year, "retirement_age": 70}
         resp = client.post(
             "/api/retirement",
-            json={
-                **ASSUMPTIONS,
-                "current_age": age,
-                "retirement_age": max(age, ASSUMPTIONS["retirement_age"]),
-                "current_balance": 1000.0,
-            },
+            json={**ASSUMPTIONS, "people": [person], "current_balance": 1000.0},
         )
         assert resp.status_code == 200, resp.text
-        data = resp.json()
-        assert data["rmd_age"] == 73
-        assert data["years_until_rmd"] == expected, f"age {age}"
+        out = resp.json()["people"][0]
+        assert out["rmd_age"] == rmd_age, birth_year
+        assert out["years_until_rmd"] == rmd_age - (THIS_YEAR - birth_year), birth_year
 
 
-def test_nominal_projection_math_unchanged_by_tax_rate(client):
-    """effective_tax_rate_pct must NOT alter the nominal balance projection."""
+def test_nominal_accumulation_unchanged_by_tax_rate(client):
+    """effective_tax_rate_pct must NOT alter balances while still working
+    (it only applies to withdrawals and RMDs later)."""
     acct = _create_account(client, "401k", "retirement", "pretax")
     _snapshot(client, acct["id"], 100000.0)
 
@@ -217,6 +228,6 @@ def test_nominal_projection_math_unchanged_by_tax_rate(client):
     high = client.post(
         "/api/retirement", json={**ASSUMPTIONS, "effective_tax_rate_pct": 40.0}
     ).json()
-    assert [y["balance"] for y in low["projection"]] == [
-        y["balance"] for y in high["projection"]
-    ]
+    working = lambda data: [y["balance"] for y in data["projection"] if y["age"] <= 65]
+    assert len(working(low)) == 16
+    assert working(low) == working(high)

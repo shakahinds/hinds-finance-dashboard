@@ -3,6 +3,7 @@
 import os
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime
 
 # Database file lives in the top-level /data directory (kept out of backend/ so it's
 # easy to gitignore / back up independently of the code).
@@ -122,6 +123,27 @@ CREATE TABLE IF NOT EXISTS retirement_assumptions (
     current_age INTEGER NOT NULL,
     retirement_age INTEGER NOT NULL,
     effective_tax_rate_pct REAL NOT NULL DEFAULT 22,
+    updated_at TEXT NOT NULL,
+    inflation_pct REAL NOT NULL DEFAULT 2.5,
+    retirement_spending_monthly REAL,
+    other_income_monthly REAL NOT NULL DEFAULT 0,
+    return_volatility_pct REAL NOT NULL DEFAULT 12
+);
+
+-- One row per person in the household plan; name matches accounts.owner.
+-- (DESIGN_retirement_drawdown_and_household.md)
+CREATE TABLE IF NOT EXISTS retirement_people (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    birth_year INTEGER NOT NULL,
+    retirement_age INTEGER NOT NULL,
+    life_expectancy INTEGER NOT NULL DEFAULT 95,
+    contrib_pretax_monthly REAL NOT NULL DEFAULT 0,
+    contrib_roth_monthly REAL NOT NULL DEFAULT 0,
+    contrib_taxable_monthly REAL NOT NULL DEFAULT 0,
+    ss_claim_age INTEGER,
+    ss_monthly_benefit REAL,
+    reviewed INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL
 );
 
@@ -441,6 +463,48 @@ def _migrate_retirement_effective_tax_rate(conn: sqlite3.Connection) -> None:
         )
 
 
+def _migrate_retirement_drawdown_columns(conn: sqlite3.Connection) -> None:
+    """Add the household drawdown + Monte Carlo assumption columns to older
+    databases. Same PRAGMA-check pattern as the other column migrations."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(retirement_assumptions)")}
+    for name, ddl in [
+        ("inflation_pct", "REAL NOT NULL DEFAULT 2.5"),
+        ("retirement_spending_monthly", "REAL"),
+        ("other_income_monthly", "REAL NOT NULL DEFAULT 0"),
+        ("return_volatility_pct", "REAL NOT NULL DEFAULT 12"),
+    ]:
+        if name not in columns:
+            conn.execute(f"ALTER TABLE retirement_assumptions ADD COLUMN {name} {ddl}")
+
+
+def _migrate_retirement_people(conn: sqlite3.Connection) -> None:
+    """Seed retirement_people from the legacy single-person assumptions row.
+
+    The old row's current_age / retirement_age / monthly_contribution become
+    Shaka's (all contributions pretax, as the old model assumed). Candy gets
+    the same ages and no contributions, marked reviewed=0 so the UI asks for
+    her real numbers. No-op once any person exists or with no legacy row.
+    """
+    if conn.execute("SELECT 1 FROM retirement_people LIMIT 1").fetchone():
+        return
+    row = conn.execute(
+        "SELECT * FROM retirement_assumptions ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return
+    birth_year = datetime.now().year - row["current_age"]
+    now = datetime.utcnow().isoformat()
+    for name, contrib, reviewed in [
+        ("Shaka", row["monthly_contribution"], 1),
+        ("Candy", 0.0, 0),
+    ]:
+        conn.execute(
+            "INSERT INTO retirement_people (name, birth_year, retirement_age, "
+            "contrib_pretax_monthly, reviewed, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (name, birth_year, row["retirement_age"], contrib, reviewed, now),
+        )
+
+
 def _migrate_sessions_last_active_at(conn: sqlite3.Connection) -> None:
     """Add sessions.last_active_at (sliding idle-timeout clock) to older databases.
 
@@ -473,6 +537,8 @@ def init_db() -> None:
         _migrate_accounts_type_check_529(conn)
         _migrate_insurance_policies_disability(conn)
         _migrate_retirement_effective_tax_rate(conn)
+        _migrate_retirement_drawdown_columns(conn)
+        _migrate_retirement_people(conn)
         _migrate_sessions_last_active_at(conn)
         existing = {row["name"] for row in conn.execute("SELECT name FROM categories")}
         for name, is_income in DEFAULT_CATEGORIES:

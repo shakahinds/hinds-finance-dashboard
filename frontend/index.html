@@ -137,6 +137,18 @@
     text-decoration: underline;
   }
 
+  .ret-people { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; }
+  .ret-person { background: var(--bg); border-radius: 12px; padding: 1rem; }
+  .ret-person h4 { margin: 0 0 0.5rem; display: flex; justify-content: space-between; align-items: center; }
+  .ret-person .form-row { gap: 0 0.6rem; }
+  .ret-person label { font-size: 0.78rem; margin-top: 0.5rem; display: block; }
+  .ret-badge { font-size: 0.72rem; font-weight: 600; color: #f39c12; }
+  .ret-warning { background: rgba(243,156,18,0.12); border: 1px solid rgba(243,156,18,0.4); border-radius: 10px; padding: 0.6rem 0.8rem; margin-top: 0.75rem; font-size: 0.88rem; }
+  .ret-year-table td, .ret-year-table th { white-space: nowrap; text-align: right; font-size: 0.8rem; padding: 0.4rem 0.45rem; }
+  .ret-year-table td:first-child, .ret-year-table th:first-child,
+  .ret-year-table td:last-child, .ret-year-table th:last-child { text-align: left; }
+  .ret-year-table tr.flagged td { background: rgba(255,69,58,0.08); }
+  .ret-year-table tr.drawdown-start td { border-top: 2px solid var(--accent); }
   .summary-card {
     background: linear-gradient(135deg, var(--accent) 0%, var(--accent-dark) 100%);
     color: white; border-radius: var(--radius); padding: 1.5rem; margin-bottom: 1.5rem;
@@ -721,8 +733,16 @@
         <div class="stat-box"><div class="label">Total Taxable Investable</div><div class="value" id="ret-total-taxable">—</div></div>
       </div>
 
+      <div id="ret-warnings"></div>
+
+      <div class="stat-row" style="margin-top:1.5rem;">
+        <div class="stat-box"><div class="label">Money lasts</div><div class="value" id="ret-lasts">—</div><div class="label" id="ret-lasts-sub"></div></div>
+        <div class="stat-box"><div class="label">Chance of success</div><div class="value" id="ret-success">—</div><div class="label" id="ret-success-sub"></div></div>
+        <div class="stat-box"><div class="label">Balance at retirement (today's $)</div><div class="value" id="ret-at-retirement">—</div><div class="label" id="ret-at-retirement-sub"></div></div>
+      </div>
+
       <div class="card" style="margin-top:1.5rem;">
-        <h2>🏖️ Retirement Assumptions</h2>
+        <h2>🏖️ Retirement Plan</h2>
         <form id="retirement-form" onsubmit="submitRetirement(event)">
           <!-- Manual balance fallback: only shown when ZERO retirement/investment
                accounts exist; otherwise current balance is derived from accounts. -->
@@ -730,42 +750,72 @@
             <label for="ret-balance">Current balance ($) — no linked retirement accounts yet, enter manually</label>
             <input type="number" id="ret-balance" step="0.01">
           </div>
+          <h3 style="margin-bottom:0.25rem;">People</h3>
+          <p class="file-hint" style="margin-top:0;">Names must match the account owner. "Retire at" is the last year you work. Leave a birth year blank to leave that person out of the plan.</p>
+          <div id="ret-people" class="ret-people"></div>
+
+          <h3 style="margin:1rem 0 0.25rem;">Household</h3>
           <div class="form-row">
             <div>
-              <label for="ret-contribution">Monthly contribution ($)</label>
-              <input type="number" id="ret-contribution" step="0.01" required>
+              <label for="ret-spending">Retirement spending per month (today's $)</label>
+              <input type="number" id="ret-spending" step="1" placeholder="e.g. 12000">
             </div>
+            <div>
+              <label for="ret-other-income">Other income per month in retirement (today's $)</label>
+              <input type="number" id="ret-other-income" step="1" value="0">
+              <button type="button" class="btn-link" style="margin:0.25rem 0 0.75rem;" onclick="useRentalIncome()">Use net rental income</button>
+            </div>
+          </div>
+          <div class="form-row">
             <div>
               <label for="ret-return">Expected annual return (%)</label>
               <input type="number" id="ret-return" step="0.01" required>
             </div>
+            <div>
+              <label for="ret-volatility">Return volatility (% std. dev., for the odds)</label>
+              <input type="number" id="ret-volatility" step="0.1" value="12" required>
+            </div>
           </div>
           <div class="form-row">
             <div>
-              <label for="ret-current-age">Current age</label>
-              <input type="number" id="ret-current-age" step="1" required>
+              <label for="ret-inflation">Inflation (%)</label>
+              <input type="number" id="ret-inflation" step="0.1" value="2.5" required>
             </div>
             <div>
-              <label for="ret-retirement-age">Target retirement age</label>
-              <input type="number" id="ret-retirement-age" step="1" required>
+              <label for="ret-tax-rate">Effective tax rate on pre-tax withdrawals (%)</label>
+              <input type="number" id="ret-tax-rate" step="0.1" value="22" required>
             </div>
           </div>
-          <label for="ret-tax-rate">Effective tax rate on pre-tax withdrawals (%)</label>
-          <input type="number" id="ret-tax-rate" step="0.1" value="22" required style="max-width:200px;">
           <button type="submit" class="btn">Save & Project</button>
           <div class="status-msg" id="ret-status"></div>
         </form>
       </div>
 
-      <div class="summary-card" id="ret-summary-card" style="display:none;">
-        <div class="label">Projected balance at retirement</div>
-        <div class="value" id="ret-summary-value">—</div>
-        <div class="label" id="ret-summary-aftertax" style="margin-top:0.35rem;"></div>
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
+          <h2 style="margin:0;">📈 Projection</h2>
+          <label style="margin:0; display:flex; align-items:center; gap:0.4rem; font-size:0.85rem;">
+            <input type="checkbox" id="ret-nominal" style="width:auto;" onchange="renderRetirementProjection(retirementData)"> Show nominal dollars
+          </label>
+        </div>
+        <canvas id="retirement-line-chart" height="280"></canvas>
+        <p class="file-hint" id="ret-chart-note"></p>
       </div>
 
       <div class="card">
-        <h2>📈 Projection</h2>
-        <canvas id="retirement-line-chart" height="280"></canvas>
+        <details>
+          <summary style="cursor:pointer; font-weight:600;">Year-by-year detail</summary>
+          <div style="overflow-x:auto; margin-top:0.75rem;">
+            <table class="ret-year-table">
+              <thead><tr>
+                <th>Year</th><th>Ages</th><th>Spending</th><th>SS + other</th><th>RMD</th>
+                <th>From taxable</th><th>From pre-tax</th><th>From Roth</th><th>Tax + penalty</th>
+                <th>Balance (today's $)</th><th>Notes</th>
+              </tr></thead>
+              <tbody id="ret-year-tbody"></tbody>
+            </table>
+          </div>
+        </details>
       </div>
     </section>
 
@@ -2172,6 +2222,20 @@
   //  RETIREMENT TAB
   // ═══════════════════════════════════════════
   let retirementHasLinkedAccounts = false;
+  let retirementData = null;
+  const RET_DEFAULT_PEOPLE = [{ name: 'Shaka' }, { name: 'Candy' }];
+  const fmt0 = v => `$${Math.round(v).toLocaleString()}`;
+  // Ages in a projection row, '—' once a person is past their plan-to age.
+  const rowAges = (data, row) => data.people.map(p => {
+    const age = row.ages[p.name];
+    return age <= p.life_expectancy ? age : '—';
+  });
+  const fmtShort = v => {
+    const a = Math.abs(v);
+    if (a >= 1e6) return `$${(v / 1e6).toFixed(a >= 1e7 ? 1 : 2)}M`;
+    if (a >= 1e3) return `$${Math.round(v / 1e3)}K`;
+    return fmt0(v);
+  };
 
   async function loadRetirementTab() {
     try {
@@ -2183,22 +2247,83 @@
       renderRetirementAccounts(accountsData, data);
       document.getElementById('ret-balance-fallback').style.display =
         retirementHasLinkedAccounts ? 'none' : 'block';
+      renderPeopleForm(data ? data.people : RET_DEFAULT_PEOPLE);
       if (data) {
         if (!retirementHasLinkedAccounts) {
           document.getElementById('ret-balance').value = data.current_balance;
         }
-        document.getElementById('ret-contribution').value = data.monthly_contribution;
+        document.getElementById('ret-spending').value = data.retirement_spending_monthly ?? '';
+        document.getElementById('ret-other-income').value = data.other_income_monthly;
         document.getElementById('ret-return').value = data.annual_return_pct;
-        document.getElementById('ret-current-age').value = data.current_age;
-        document.getElementById('ret-retirement-age').value = data.retirement_age;
+        document.getElementById('ret-volatility').value = data.return_volatility_pct;
+        document.getElementById('ret-inflation').value = data.inflation_pct;
         document.getElementById('ret-tax-rate').value = data.effective_tax_rate_pct;
         renderRetirementProjection(data);
       }
     } catch (e) { /* toast already shown */ }
   }
 
-  function renderRetirementAccounts(accountsData, assumptions) {
-    const fmt0 = v => `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+  const PERSON_FIELDS = [
+    ['birth_year', 'Birth year', 1],
+    ['retirement_age', 'Retire at (age)', 1],
+    ['life_expectancy', 'Plan to age', 1],
+    ['contrib_pretax_monthly', 'Pre-tax $/mo (incl. match)', 0.01],
+    ['contrib_roth_monthly', 'Roth $/mo', 0.01],
+    ['contrib_taxable_monthly', 'Taxable $/mo', 0.01],
+    ['ss_claim_age', 'SS claim age (62–70)', 1],
+    ['ss_monthly_benefit', 'SS $/mo at that age (ssa.gov)', 1],
+  ];
+
+  function renderPeopleForm(people) {
+    const el = document.getElementById('ret-people');
+    const field = (i, p, [key, label, step]) => {
+      const v = p[key] ?? (key === 'life_expectancy' ? 95 : '');
+      return `<div><label for="ret-p${i}-${key}">${label}</label>
+        <input type="number" id="ret-p${i}-${key}" step="${step}" value="${v}"></div>`;
+    };
+    el.innerHTML = people.map((p, i) => {
+      const meta = p.current_age == null ? '' :
+        `<span style="color:var(--muted); font-weight:400; font-size:0.8rem;">age ${p.current_age} · RMDs at ${p.rmd_age}</span>`;
+      const review = p.needs_review ? ' <span class="ret-badge">needs review</span>' : '';
+      const pairs = [];
+      for (let k = 0; k < PERSON_FIELDS.length; k += 2) pairs.push(PERSON_FIELDS.slice(k, k + 2));
+      return `<div class="ret-person" data-name="${p.name}">
+        <h4><span>${p.name}${review}</span>${meta}</h4>
+        ${pairs.map(pair => `<div class="form-row">${pair.map(f => field(i, p, f)).join('')}</div>`).join('')}
+      </div>`;
+    }).join('');
+  }
+
+  function readPeopleForm() {
+    return [...document.querySelectorAll('#ret-people .ret-person')].map((card, i) => {
+      const person = { name: card.dataset.name };
+      for (const [key] of PERSON_FIELDS) {
+        const raw = document.getElementById(`ret-p${i}-${key}`).value;
+        person[key] = raw === '' ? null : Number(raw);
+      }
+      return person;
+    }).filter(p => p.birth_year != null).map(p => ({
+      ...p,
+      life_expectancy: p.life_expectancy ?? 95,
+      contrib_pretax_monthly: p.contrib_pretax_monthly ?? 0,
+      contrib_roth_monthly: p.contrib_roth_monthly ?? 0,
+      contrib_taxable_monthly: p.contrib_taxable_monthly ?? 0,
+    }));
+  }
+
+  async function useRentalIncome() {
+    const property = accounts.find(a => a.type === 'real_estate');
+    if (!property) { showToast('No real estate account yet'); return; }
+    try {
+      const summary = await apiFetch(`${API}/rental/summary?account_id=${property.id}`);
+      const months = (summary.monthly_cashflow || []).length;
+      if (!months) { showToast('No rental transactions this year yet'); return; }
+      document.getElementById('ret-other-income').value = Math.round(summary.net_profit / months);
+      showToast(`Average net rental income over ${months} month${months === 1 ? '' : 's'} — save to apply`);
+    } catch (e) { /* toast already shown */ }
+  }
+
+  function renderRetirementAccounts(accountsData, plan) {
     const listEl = document.getElementById('ret-accounts-list');
     const noBalance = '<span style="color:var(--muted);">⚠️ no balance on file — add one in Net Worth</span>';
     // Accounts with a contribution-source breakdown (e.g. a 401k holding
@@ -2208,9 +2333,12 @@
       `<div style="color:var(--muted); font-size:0.85rem; padding:0 0 0.35rem 1rem;">
          ${a.sources.map(s => `${s.source_name}: ${fmt0(s.balance)}`).join(' | ')}
        </div>`;
+    const ownerTag = a => a.needs_owner
+      ? ` <span class="ret-badge">⚠️ owner "${a.owner || 'none'}" isn't a person in the plan — counted under ${plan.people[0].name}</span>`
+      : (a.owner ? ` <span style="color:var(--muted); font-size:0.85em;">(${a.owner})</span>` : '');
     const row = a =>
       `<div style="display:flex; justify-content:space-between; gap:1rem; padding:0.35rem 0;">
-         <span>${a.name}${a.owner ? ` <span style="color:var(--muted); font-size:0.85em;">(${a.owner})</span>` : ''}</span>
+         <span>${a.name}${ownerTag(a)}</span>
          <span>${a.balance == null ? noBalance : fmt0(a.balance)}</span>
        </div>${sourcesLine(a)}`;
 
@@ -2223,16 +2351,15 @@
     const pretax = accountsData.accounts.filter(a => bucketOf(a) === 'pretax');
     const roth = accountsData.accounts.filter(a => bucketOf(a) === 'roth');
 
-    // RMD notice: informational only, shown within 10 years of age 73 when
-    // there is any pre-tax money.
-    let rmdNotice = '';
-    if (assumptions && accountsData.pretax_total > 0 &&
-        assumptions.years_until_rmd <= 10) {
-      const y = assumptions.years_until_rmd;
-      const when = y > 0 ? `${y} year${y === 1 ? '' : 's'} away` : 'already in effect';
-      rmdNotice = `<p style="color:var(--muted); font-size:0.85rem; margin:0.25rem 0 0.5rem;">
-        ℹ️ Required Minimum Distributions start at age ${assumptions.rmd_age} — ${when}</p>`;
-    }
+    // RMD notice per person, within 10 years of their RMD age.
+    const rmdNotice = (plan ? plan.people : [])
+      .filter(p => p.pretax_total > 0 && p.years_until_rmd <= 10)
+      .map(p => {
+        const y = p.years_until_rmd;
+        const when = y > 0 ? `${y} year${y === 1 ? '' : 's'} away` : 'already in effect';
+        return `<p style="color:var(--muted); font-size:0.85rem; margin:0.25rem 0 0.5rem;">
+          ℹ️ ${p.name}'s Required Minimum Distributions start at age ${p.rmd_age} — ${when}</p>`;
+      }).join('');
 
     document.getElementById('ret-total-pretax').textContent = fmt0(accountsData.pretax_total);
     document.getElementById('ret-total-roth').textContent = fmt0(accountsData.roth_total);
@@ -2255,47 +2382,171 @@
       </div>`;
   }
 
+  // Chart.js plugin: labeled vertical lines at chosen x indices.
+  const retMarkersPlugin = {
+    id: 'retMarkers',
+    afterDatasetsDraw(chart, _args, opts) {
+      const { ctx, chartArea, scales } = chart;
+      // Stagger labels that would overlap a nearby marker's label.
+      const placed = [];
+      (opts.markers || []).map(m => ({ ...m, x: scales.x.getPixelForValue(m.index) }))
+        .sort((a, b) => a.x - b.x)
+        .forEach(m => {
+          const level = placed.filter(p => Math.abs(p.x - m.x) < 110).length;
+          placed.push(m);
+          ctx.save();
+          ctx.strokeStyle = m.color; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(m.x, chartArea.top); ctx.lineTo(m.x, chartArea.bottom); ctx.stroke();
+          ctx.setLineDash([]); ctx.fillStyle = m.color; ctx.font = '11px -apple-system, sans-serif';
+          ctx.textAlign = m.x > chartArea.right - 120 ? 'right' : 'left';
+          ctx.fillText(m.label, m.x + (ctx.textAlign === 'left' ? 4 : -4), chartArea.top + 12 + level * 13);
+          ctx.restore();
+        });
+    },
+  };
+
   function renderRetirementProjection(data) {
+    retirementData = data;
+    if (!data) return;
     const projection = data.projection || [];
-    // After-tax estimate: after-tax pretax + roth + taxable. Roth/taxable
-    // aren't taxed on withdrawal the same way, so only pretax gets the
-    // effective-tax-rate haircut (balance - pretax = roth + taxable).
-    const afterTax = p => p.pretax_balance_after_tax + (p.balance - p.pretax_balance);
+    const summary = data.summary;
+    const nominal = document.getElementById('ret-nominal').checked;
+    const infl = 1 + data.inflation_pct / 100;
+    const scale = i => nominal ? 1 : 1 / Math.pow(infl, i);  // projection is nominal
+    const mcScale = i => nominal ? Math.pow(infl, i) : 1;    // MC bands are real
+
+    renderRetirementHeadline(data);
+    renderRetirementWarnings(data);
+
+    const markers = [];
+    const idxOfYear = y => projection.findIndex(p => p.year === y);
+    data.people.forEach(p => {
+      const lastWork = idxOfYear(p.birth_year + p.retirement_age);
+      if (lastWork > 0) markers.push({ index: lastWork, label: `${p.name} retires`, color: '#3498db' });
+      const rmd = idxOfYear(p.birth_year + p.rmd_age);
+      const beforeDepletion = !summary.depletion_year || p.birth_year + p.rmd_age < summary.depletion_year;
+      if (rmd > 0 && p.pretax_total > 0 && beforeDepletion) markers.push({ index: rmd, label: `${p.name} RMDs`, color: '#9b59b6' });
+    });
+    if (summary.depletion_year) {
+      markers.push({ index: idxOfYear(summary.depletion_year), label: 'Money runs out', color: '#ff453a' });
+    }
+
+    const stacked = (label, key, color) => ({
+      label, data: projection.map((p, i) => p[key] * scale(i)),
+      borderColor: color, backgroundColor: color + '55', fill: true, tension: 0.25,
+      pointRadius: 0, stack: 'buckets',
+    });
+    const datasets = [
+      stacked('Pre-tax', 'pretax_balance', '#f39c12'),
+      stacked('Roth', 'roth_balance', '#2ecc71'),
+      stacked('Taxable', 'taxable_balance', '#3498db'),
+    ];
+    const mc = data.monte_carlo;
+    if (mc) {
+      const band = (label, key, dash) => ({
+        label, data: mc.bands_real.map((b, i) => b[key] * mcScale(i)),
+        borderColor: '#e5e5ea', borderDash: dash, borderWidth: 1.5, fill: false,
+        pointRadius: 0, tension: 0.25, stack: label,
+      });
+      datasets.push(band('Typical markets (median)', 'p50', [2, 3]));
+      datasets.push(band('Bad markets (10th pct)', 'p10', [6, 4]));
+    }
+
     renderChart('retirement-line-chart', {
       type: 'line',
-      data: {
-        labels: projection.map(p => `${p.year} (age ${p.age})`),
-        datasets: [
-          {
-            label: 'Nominal Total',
-            data: projection.map(p => p.balance),
-            borderColor: '#2ecc71',
-            backgroundColor: 'rgba(46,204,113,0.15)',
-            fill: true,
-            tension: 0.3,
-          },
-          {
-            label: 'After-Tax Estimate',
-            data: projection.map(afterTax),
-            borderColor: '#f39c12',
-            borderDash: [6, 4],
-            fill: false,
-            tension: 0.3,
-          },
-        ],
+      data: { labels: projection.map(p => `${p.year} (${rowAges(data, p).join('/')})`), datasets },
+      options: {
+        responsive: true,
+        aspectRatio: 2.4,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          y: { stacked: true, ticks: { callback: v => fmtShort(v) } },
+          x: { ticks: { maxTicksLimit: 12 } },
+        },
+        plugins: {
+          legend: { display: true },
+          tooltip: { callbacks: { label: c => `${c.dataset.label}: ${fmt0(c.raw)}` } },
+          retMarkers: { markers },
+        },
       },
-      options: { responsive: true, plugins: { legend: { display: true } } },
+      plugins: [retMarkersPlugin],
     });
+    const names = data.people.map(p => p.name).join('/');
+    document.getElementById('ret-chart-note').textContent =
+      `Ages shown as ${names}. ${nominal ? 'Nominal dollars.' : `Today's dollars (${data.inflation_pct}% inflation).`}` +
+      (mc ? ` Dashed lines: median and 10th-percentile outcome of ${mc.runs.toLocaleString()} simulated markets.` : '');
 
-    if (projection.length > 0) {
-      const final = projection[projection.length - 1];
-      document.getElementById('ret-summary-card').style.display = 'block';
-      document.getElementById('ret-summary-value').textContent =
-        `$${final.balance.toLocaleString(undefined, { maximumFractionDigits: 0 })} at age ${final.age}`;
-      document.getElementById('ret-summary-aftertax').textContent =
-        `≈ $${afterTax(final).toLocaleString(undefined, { maximumFractionDigits: 0 })} after-tax estimate ` +
-        `(${data.effective_tax_rate_pct}% effective rate on pre-tax money)`;
+    renderRetirementYearTable(data);
+  }
+
+  function renderRetirementHeadline(data) {
+    const s = data.summary;
+    const set = (id, v) => { document.getElementById(id).textContent = v; };
+    const agesText = row => data.people.map((p, i) => [p.name, rowAges(data, row)[i]])
+      .filter(([, a]) => a !== '—').map(([n, a]) => `${n} ${a}`).join(', ');
+    const lastRow = data.projection[data.projection.length - 1];
+    if (!s.drawdown_configured) {
+      set('ret-lasts', 'Set a spending goal');
+      set('ret-lasts-sub', 'Enter retirement spending per month below');
+      set('ret-success', '—');
+      set('ret-success-sub', 'Needs a spending goal');
+    } else if (s.depletion_year) {
+      set('ret-lasts', `Until ${s.depletion_year}`);
+      set('ret-lasts-sub', agesText({ ages: s.depletion_ages }));
+    } else {
+      set('ret-lasts', 'Through the plan');
+      set('ret-lasts-sub', `${agesText(lastRow)} · ${fmtShort(s.balance_at_plan_end_real)} left (today's $)`);
     }
+    document.getElementById('ret-lasts').style.color =
+      s.drawdown_configured ? (s.depletion_year ? 'var(--bad)' : 'var(--good)') : '';
+    if (data.monte_carlo) {
+      const pct = data.monte_carlo.success_pct;
+      set('ret-success', `${Math.round(pct)}%`);
+      set('ret-success-sub', `of ${data.monte_carlo.runs.toLocaleString()} simulated markets last through the plan`);
+      document.getElementById('ret-success').style.color =
+        pct >= 85 ? 'var(--good)' : pct >= 70 ? '#f39c12' : 'var(--bad)';
+    } else {
+      document.getElementById('ret-success').style.color = '';
+    }
+    if (s.balance_at_first_retirement_real != null) {
+      set('ret-at-retirement', fmtShort(s.balance_at_first_retirement_real));
+      const coverage = s.income_coverage_pct != null
+        ? ` · SS + other income covers ${Math.round(s.income_coverage_pct)}% of spending` : '';
+      set('ret-at-retirement-sub', `end of ${s.first_retirement_year}${coverage}`);
+    } else {
+      set('ret-at-retirement', fmtShort(data.current_balance));
+      set('ret-at-retirement-sub', 'already retired');
+    }
+  }
+
+  function renderRetirementWarnings(data) {
+    const warnings = [];
+    data.people.filter(p => p.needs_review).forEach(p => warnings.push(
+      `${p.name}'s numbers were copied from the old single-person plan — check them and save.`));
+    if (data.summary.first_penalty_year) warnings.push(
+      `Pre-tax money is withdrawn before age 59½ starting ${data.summary.first_penalty_year}, so a 10% penalty is applied. ` +
+      `Adding taxable savings for those years avoids it (the 401(k) Rule of 55 isn't modeled).`);
+    if (!data.people.some(p => p.ss_claim_age && p.ss_monthly_benefit)) warnings.push(
+      'No Social Security entered — add each person\'s estimate from their ssa.gov statement.');
+    document.getElementById('ret-warnings').innerHTML =
+      warnings.map(w => `<div class="ret-warning">⚠️ ${w}</div>`).join('');
+  }
+
+  function renderRetirementYearTable(data) {
+    const cell = v => v ? fmt0(v) : '<span style="color:var(--muted);">—</span>';
+    let drawdownSeen = false;
+    document.getElementById('ret-year-tbody').innerHTML = data.projection.slice(1).map(p => {
+      const classes = [];
+      if (p.flags.length) classes.push('flagged');
+      if (p.phase === 'drawdown' && !drawdownSeen) { classes.push('drawdown-start'); drawdownSeen = true; }
+      const notes = p.flags.map(f => f === 'shortfall' ? `⚠️ short ${fmt0(p.shortfall)}` : f).join('; ');
+      return `<tr class="${classes.join(' ')}">
+        <td>${p.year}</td><td>${rowAges(data, p).join('/')}</td>
+        <td>${cell(p.need)}</td><td>${cell(p.ss_income + p.other_income)}</td><td>${cell(p.rmd)}</td>
+        <td>${cell(p.withdrawal_taxable)}</td><td>${cell(p.withdrawal_pretax)}</td><td>${cell(p.withdrawal_roth)}</td>
+        <td>${cell(p.taxes + p.penalties)}</td><td>${fmt0(p.balance_real)}</td>
+        <td style="color:var(--bad);">${notes}</td></tr>`;
+    }).join('');
   }
 
   async function submitRetirement(event) {
@@ -2303,20 +2554,26 @@
     const statusEl = document.getElementById('ret-status');
     statusEl.textContent = '';
     statusEl.className = 'status-msg';
+    const num = id => parseFloat(document.getElementById(id).value);
+    const spendingRaw = document.getElementById('ret-spending').value;
 
     const payload = {
-      monthly_contribution: parseFloat(document.getElementById('ret-contribution').value),
-      annual_return_pct: parseFloat(document.getElementById('ret-return').value),
-      current_age: parseInt(document.getElementById('ret-current-age').value),
-      retirement_age: parseInt(document.getElementById('ret-retirement-age').value),
-      effective_tax_rate_pct: parseFloat(document.getElementById('ret-tax-rate').value),
+      annual_return_pct: num('ret-return'),
+      return_volatility_pct: num('ret-volatility'),
+      inflation_pct: num('ret-inflation'),
+      effective_tax_rate_pct: num('ret-tax-rate'),
+      retirement_spending_monthly: spendingRaw === '' ? null : parseFloat(spendingRaw),
+      other_income_monthly: num('ret-other-income') || 0,
+      people: readPeopleForm(),
     };
-    if (!retirementHasLinkedAccounts) {
-      payload.current_balance = parseFloat(document.getElementById('ret-balance').value);
-    }
+    if (!retirementHasLinkedAccounts) payload.current_balance = num('ret-balance');
 
-    if (Object.values(payload).some(v => isNaN(v))) {
-      statusEl.textContent = 'Fill in all fields with valid numbers.';
+    const scalars = Object.entries(payload).filter(([k]) => k !== 'people' && k !== 'retirement_spending_monthly');
+    const badPerson = payload.people.find(p => p.retirement_age == null);
+    if (scalars.some(([, v]) => isNaN(v)) || !payload.people.length || badPerson) {
+      statusEl.textContent = badPerson
+        ? `Enter ${badPerson.name}'s retirement age.`
+        : 'Fill in the assumptions and at least one person\'s birth year.';
       statusEl.className = 'status-msg error';
       return;
     }
@@ -2328,7 +2585,10 @@
       });
       statusEl.textContent = '✅ Projection updated.';
       statusEl.className = 'status-msg success';
+      renderPeopleForm(data.people);
       renderRetirementProjection(data);
+      const accountsData = await apiFetch(`${API}/retirement/accounts`);
+      renderRetirementAccounts(accountsData, data);
     } catch (e) {
       statusEl.textContent = `⚠️ ${e.message}`;
       statusEl.className = 'status-msg error';

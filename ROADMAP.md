@@ -19,7 +19,8 @@ net worth ranges, investments tab) ships.
   - Simple IRMAA / tax-bracket awareness for the retirement projection (Boldin does
     this — ours is currently a single deterministic growth line with no tax model)
 
-- [ ] **Monte Carlo retirement projection**
+- [x] **Monte Carlo retirement projection** (shipped with the drawdown work —
+  see DESIGN_retirement_drawdown_and_household.md)
   - Replace (or offer alongside) the current single deterministic compound-growth
     line with thousands of randomized market-return simulations
   - Show "probability of success" (e.g. "87% chance your balance lasts to age 95")
