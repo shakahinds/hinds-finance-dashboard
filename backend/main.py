@@ -7,7 +7,7 @@ import re
 import sqlite3
 import uuid
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -1949,6 +1949,117 @@ def spending_summary(
         "month": month,
         "by_category": [row_to_dict(r) for r in by_category_rows],
         "by_account": [row_to_dict(r) for r in by_account_rows],
+    }
+
+
+# Household spending baseline (feeds the Retirement tab's spending goal).
+# Card payments and moves between the household's own accounts are not
+# spending; person-to-person payments (Zelle "Payment To …", Apple Cash,
+# Cash App, Venmo) are, even when categorized Transfer.
+_CARD_PAYMENT_RE = re.compile(
+    r"payment to metro card|card ending|payment thank you|autopay|automatic payment", re.I
+)
+_PERSON_PAYMENT_RE = re.compile(r"payment to |zelle|apple cash sent|cash app|venmo", re.I)
+MORTGAGE_CATEGORY = "Rent/Mortgage"
+
+
+@app.get("/api/spending/baseline")
+def spending_baseline(conn: sqlite3.Connection = Depends(get_db)):
+    """Monthly household spending over the last 12 complete calendar months.
+
+    Counts checking outflows and credit card charges (net of card refunds),
+    excluding income categories, card payments, and Transfer-category moves
+    that aren't payments to people. Savings, brokerage, and loan accounts are
+    left out: their flows are transfers, interest, and principal. Checking
+    deposits never reduce spending.
+
+    Also reports the emergency fund (savings accounts with "emergency" in the
+    name, latest snapshot) as months of the median spending it covers.
+    """
+    today = date.today()
+    end = date(today.year, today.month, 1)  # current month is excluded
+    start = date(end.year - 1, end.month, 1)
+    income_categories = {
+        r["name"] for r in conn.execute("SELECT name FROM categories WHERE is_income = 1")
+    }
+    rows = conn.execute(
+        """
+        SELECT t.date, t.description, t.amount, t.category, a.type
+        FROM transactions t JOIN accounts a ON a.id = t.account_id
+        WHERE a.type IN ('checking', 'credit') AND t.date >= ? AND t.date < ?
+        """,
+        (start.isoformat(), end.isoformat()),
+    ).fetchall()
+
+    by_month: dict[str, dict[str, float]] = {}
+    excluded_transfers = 0.0
+    for r in rows:
+        category = r["category"] or "Uncategorized"
+        if category in income_categories:
+            continue
+        if r["type"] == "checking" and r["amount"] > 0:
+            continue
+        spent = -r["amount"] if r["type"] == "checking" else r["amount"]
+        description = r["description"] or ""
+        if _CARD_PAYMENT_RE.search(description) or (
+            category == "Transfer" and not _PERSON_PAYMENT_RE.search(description)
+        ):
+            excluded_transfers += abs(spent)
+            continue
+        month = by_month.setdefault(r["date"][:7], {})
+        month[category] = month.get(category, 0.0) + spent
+
+    months = [
+        {
+            "month": m,
+            "total": round(sum(cats.values()), 2),
+            "mortgage": round(cats.get(MORTGAGE_CATEGORY, 0.0), 2),
+        }
+        for m, cats in sorted(by_month.items())
+    ]
+    n = len(months)
+    def median_of(values: list[float]) -> Optional[float]:
+        v = sorted(values)
+        return (v[(len(v) - 1) // 2] + v[len(v) // 2]) / 2 if v else None
+
+    median = median_of([m["total"] for m in months])
+    median_ex_mortgage = median_of([m["total"] - m["mortgage"] for m in months])
+    average = sum(m["total"] for m in months) / n if n else None
+    by_category: dict[str, float] = {}
+    for cats in by_month.values():
+        for category, amount in cats.items():
+            by_category[category] = by_category.get(category, 0.0) + amount / n
+
+    emergency = conn.execute(
+        """
+        SELECT a.name,
+               (SELECT n.balance FROM net_worth_snapshots n
+                WHERE n.account_id = a.id ORDER BY n.month DESC LIMIT 1) AS balance
+        FROM accounts a
+        WHERE a.type = 'savings' AND LOWER(a.name) LIKE '%emergency%'
+        ORDER BY a.name
+        """
+    ).fetchall()
+    emergency_balance = sum(r["balance"] or 0.0 for r in emergency)
+
+    return {
+        "window_start": start.strftime("%Y-%m"),
+        "window_end": (end - timedelta(days=1)).strftime("%Y-%m"),
+        "months_used": n,
+        "months": months,
+        "average_monthly": round(average, 2) if n else None,
+        "median_monthly": round(median, 2) if n else None,
+        "median_monthly_ex_mortgage": round(median_ex_mortgage, 2) if n else None,
+        "excluded_transfers_monthly": round(excluded_transfers / n, 2) if n else None,
+        "by_category": [
+            {"category": k, "average_monthly": round(v, 2)}
+            for k, v in sorted(by_category.items(), key=lambda kv: -kv[1])
+        ],
+        "emergency_fund": {
+            "accounts": [r["name"] for r in emergency],
+            "balance": round(emergency_balance, 2),
+            "months_covered": round(emergency_balance / median, 1) if median else None,
+        } if emergency else None,
     }
 
 
