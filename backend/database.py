@@ -181,6 +181,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     username TEXT NOT NULL,
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
+    last_active_at TEXT,
     FOREIGN KEY (username) REFERENCES users (username) ON DELETE CASCADE
 );
 
@@ -440,6 +441,23 @@ def _migrate_retirement_effective_tax_rate(conn: sqlite3.Connection) -> None:
         )
 
 
+def _migrate_sessions_last_active_at(conn: sqlite3.Connection) -> None:
+    """Add sessions.last_active_at (sliding idle-timeout clock) to older databases.
+
+    Backfills existing rows with created_at so pre-migration sessions get a
+    sane idle baseline instead of being instantly idle-expired as NULL/epoch.
+    Same PRAGMA-check pattern as _migrate_accounts_aliases: no-op for fresh
+    databases (SCHEMA already includes the column) and for databases already
+    migrated.
+    """
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(sessions)")}
+    if "last_active_at" not in columns:
+        conn.execute("ALTER TABLE sessions ADD COLUMN last_active_at TEXT")
+        conn.execute(
+            "UPDATE sessions SET last_active_at = created_at WHERE last_active_at IS NULL"
+        )
+
+
 def init_db() -> None:
     """Create all tables (if they do not already exist), run migrations, and seed default categories."""
     with get_db() as conn:
@@ -455,6 +473,7 @@ def init_db() -> None:
         _migrate_accounts_type_check_529(conn)
         _migrate_insurance_policies_disability(conn)
         _migrate_retirement_effective_tax_rate(conn)
+        _migrate_sessions_last_active_at(conn)
         existing = {row["name"] for row in conn.execute("SELECT name FROM categories")}
         for name, is_income in DEFAULT_CATEGORIES:
             if name not in existing:

@@ -12,7 +12,8 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 PBKDF2_ITERATIONS = 260_000
-SESSION_TTL_HOURS = 24 * 14  # 2 weeks — this is a local family tool, not a bank
+SESSION_TTL_HOURS = 24 * 14  # 2 weeks — absolute outer bound on any session
+IDLE_TIMEOUT_MINUTES = 5  # sliding inactivity window — real financial data lives here
 
 
 def hash_password(password: str, salt: Optional[str] = None) -> tuple[str, str]:
@@ -44,27 +45,46 @@ def authenticate(conn: sqlite3.Connection, username: str, password: str) -> bool
 def create_session(conn: sqlite3.Connection, username: str) -> str:
     """Create a new session token for an authenticated user. Returns the token."""
     token = secrets.token_urlsafe(32)
-    expires_at = (datetime.utcnow() + timedelta(hours=SESSION_TTL_HOURS)).isoformat()
+    now = datetime.utcnow()
+    expires_at = (now + timedelta(hours=SESSION_TTL_HOURS)).isoformat()
     conn.execute(
-        "INSERT INTO sessions (token, username, created_at, expires_at) "
-        "VALUES (?, ?, datetime('now'), ?)",
-        (token, username, expires_at),
+        "INSERT INTO sessions (token, username, created_at, expires_at, last_active_at) "
+        "VALUES (?, ?, datetime('now'), ?, ?)",
+        (token, username, expires_at, now.isoformat()),
     )
     return token
 
 
 def get_session_user(conn: sqlite3.Connection, token: Optional[str]) -> Optional[str]:
-    """Return the username for a valid, non-expired session token, else None."""
+    """Return the username for a valid session token, else None.
+
+    A session is valid only if BOTH hold:
+      (a) now <= expires_at           — absolute bound (SESSION_TTL_HOURS), and
+      (b) now - last_active_at <= IDLE_TIMEOUT_MINUTES — sliding idle window.
+    Either failure deletes the session and returns None (caller 401s), so an
+    idle-expired session behaves identically to an absolutely-expired one.
+    On success, last_active_at is bumped to now, resetting the idle clock.
+    """
     if not token:
         return None
     row = conn.execute(
-        "SELECT username, expires_at FROM sessions WHERE token = ?", (token,)
+        "SELECT username, expires_at, last_active_at FROM sessions WHERE token = ?",
+        (token,),
     ).fetchone()
     if row is None:
         return None
-    if datetime.fromisoformat(row["expires_at"]) < datetime.utcnow():
+    now = datetime.utcnow()
+    expired_absolute = datetime.fromisoformat(row["expires_at"]) < now
+    expired_idle = now - datetime.fromisoformat(row["last_active_at"]) > timedelta(
+        minutes=IDLE_TIMEOUT_MINUTES
+    )
+    if expired_absolute or expired_idle:
         conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
         return None
+    conn.execute(
+        "UPDATE sessions SET last_active_at = ? WHERE token = ?",
+        (now.isoformat(), token),
+    )
     return row["username"]
 
 
