@@ -1,8 +1,11 @@
 """Household drawdown projection (DESIGN_retirement_drawdown_and_household.md).
 
-Most cases use 0% return and 0% inflation so expected values can be worked
-out by hand. Ages are calendar-year ages: projection row i is year
-THIS_YEAR + i, and a person is (year - birth_year) in it.
+Most cases use 0% return, 0% inflation, no state tax, and no capital gains
+tax so expected values can be worked out by hand from the 2026 federal
+brackets (single: $16,100 deduction, then 10% to $12,400 of taxable income,
+12% to $50,400; joint: $32,200 deduction, 10% to $24,800, 12% to $100,800).
+Ages are calendar-year ages: projection row i is year THIS_YEAR + i, and a
+person is (year - birth_year) in it.
 """
 
 from datetime import datetime
@@ -35,7 +38,9 @@ def _plan(client, people, spending=None, **extra):
     body = {
         "annual_return_pct": 0.0,
         "inflation_pct": 0.0,
-        "effective_tax_rate_pct": 22.0,
+        "state_tax_rate_pct": 0.0,
+        "capital_gains_tax_rate_pct": 0.0,
+        "heir_tax_rate_pct": 22.0,
         "retirement_spending_monthly": spending,
         "return_volatility_pct": 0.0,
         "people": people,
@@ -69,24 +74,36 @@ def test_money_runs_out_after_100_months_of_spending(client):
     assert summary["balance_at_first_retirement"] == 100000.0
 
 
-def test_withdrawal_order_and_pretax_gross_up(client):
-    # Need $12,000: $4,200 from taxable, then $7,800 net from pretax at a 22%
-    # rate = $10,000 gross. Roth untouched.
+def test_withdrawal_order_and_pretax_gross_up_through_brackets(client):
+    # Need $36,000: $4,200 from taxable, then $31,800 net from pretax. Single:
+    # $16,100 tax-free, $12,400 at 10% (nets $11,160), rest at 12%:
+    # $4,540 / 0.88 = $5,159.09 → $33,659.09 gross, $1,859.09 tax. Roth untouched.
     _account(client, "Brokerage", "investment", "taxable", "Shaka", 4200.0)
     _account(client, "401k", "retirement", "pretax", "Shaka", 100000.0)
     _account(client, "Roth IRA", "retirement", "roth", "Shaka", 50000.0)
-    data = _plan(client, [_person("Shaka", 64, 60)], spending=1000.0)
+    data = _plan(client, [_person("Shaka", 64, 60)], spending=3000.0)
 
     row = _row(data, 1)
     assert row["withdrawal_taxable"] == 4200.0
-    assert row["withdrawal_pretax"] == 10000.0
-    assert row["taxes"] == 2200.0
+    assert row["withdrawal_pretax"] == 33659.09
+    assert row["taxes"] == 1859.09
+    assert row["federal_marginal_rate"] == 12.0
     assert row["withdrawal_roth"] == 0.0
-    assert row["pretax_balance"] == 90000.0
+    assert row["pretax_balance"] == 66340.91
     assert row["roth_balance"] == 50000.0
     assert row["flags"] == []
-    # Year 2 has no taxable left: the full $12k comes from pretax.
-    assert _row(data, 2)["withdrawal_pretax"] == round(12000 / 0.78, 2)
+    # Year 2 has no taxable left: $16,100 + $12,400 + $8,740 / 0.88.
+    assert _row(data, 2)["withdrawal_pretax"] == round(16100 + 12400 + 8740 / 0.88, 2)
+
+
+def test_state_tax_applies_to_pretax_withdrawals(client):
+    # Within the federal deduction, so only the 5% state tax: $12,000 / 0.95.
+    _account(client, "401k", "retirement", "pretax", "Shaka", 100000.0)
+    data = _plan(client, [_person("Shaka", 64, 60)], spending=1000.0, state_tax_rate_pct=5.0)
+
+    row = _row(data, 1)
+    assert row["withdrawal_pretax"] == round(12000 / 0.95, 2)
+    assert row["taxes"] == round(12000 / 0.95 * 0.05, 2)
 
 
 def test_roth_used_only_after_pretax_is_empty(client):
@@ -95,45 +112,45 @@ def test_roth_used_only_after_pretax_is_empty(client):
     data = _plan(client, [_person("Shaka", 64, 60)], spending=1000.0)
 
     row = _row(data, 1)
-    # $7,800 pretax nets $6,084; the remaining $5,916 comes from Roth tax-free.
+    # $7,800 pretax is all within the deduction; the other $4,200 is Roth.
     assert row["withdrawal_pretax"] == 7800.0
-    assert row["withdrawal_roth"] == 5916.0
+    assert row["withdrawal_roth"] == 4200.0
     assert row["shortfall"] == 0.0
 
 
 def test_early_withdrawal_penalty_before_the_year_you_turn_60(client):
     _account(client, "401k", "retirement", "pretax", "Shaka", 100000.0)
 
-    # Turns 59 in year 1: 22% tax + 10% penalty → $12,000 / 0.68.
+    # Turns 59 in year 1: within the deduction, but 10% penalty → $12,000 / 0.9.
     early = _plan(client, [_person("Shaka", 58, 55)], spending=1000.0)
     row = _row(early, 1)
-    assert row["withdrawal_pretax"] == round(12000 / 0.68, 2)
-    assert row["penalties"] == round(12000 / 0.68 * 0.10, 2)
+    assert row["withdrawal_pretax"] == round(12000 / 0.9, 2)
+    assert row["penalties"] == round(12000 / 0.9 * 0.10, 2)
     assert row["flags"] == ["Shaka: 10% early-withdrawal penalty"]
     assert early["summary"]["first_penalty_year"] == THIS_YEAR + 1
 
     # Turns 60 in year 1: no penalty.
     on_time = _plan(client, [_person("Shaka", 59, 55)], spending=1000.0)
     row = _row(on_time, 1)
-    assert row["withdrawal_pretax"] == round(12000 / 0.78, 2)
+    assert row["withdrawal_pretax"] == 12000.0
     assert row["penalties"] == 0.0
     assert row["flags"] == []
     assert on_time["summary"]["first_penalty_year"] is None
 
 
-def test_rmd_amount_and_excess_reinvested_after_tax(client):
-    # Age 75: $246,000 / 24.6 = $10,000 RMD. Spending $500/mo = $6,000, so the
-    # $7,800 after-tax RMD leaves $1,800 reinvested in taxable.
+def test_rmd_amount_and_excess_reinvested(client):
+    # Age 75: $246,000 / 24.6 = $10,000 RMD, under the deduction so untaxed.
+    # Spending $500/mo = $6,000 leaves $4,000 reinvested in taxable.
     _account(client, "Trad IRA", "retirement", "pretax", "Shaka", 246000.0)
     data = _plan(client, [_person("Shaka", 74, 65)], spending=500.0)
 
     row = _row(data, 1)
     assert row["ages"] == {"Shaka": 75}
     assert row["rmd"] == 10000.0
-    assert row["taxes"] == 2200.0
+    assert row["taxes"] == 0.0
     assert row["withdrawal_pretax"] == 0.0
     assert row["pretax_balance"] == 236000.0
-    assert row["taxable_balance"] == 1800.0
+    assert row["taxable_balance"] == 4000.0
 
 
 def test_rmds_start_at_75_for_people_born_1960_or_later(client):
@@ -147,17 +164,16 @@ def test_rmds_start_at_75_for_people_born_1960_or_later(client):
 
 
 def test_rmd_and_penalty_use_the_account_owners_age(client):
-    # Shaka turns 58 and Candy 60 in year 1. Candy's IRA pays the $12k net
-    # need with no penalty even though Shaka is under 59½.
+    # Shaka turns 58 and Candy 60 in year 1. Candy's IRA pays the $12k need
+    # (inside the joint deduction) with no penalty though Shaka is under 59½.
     _account(client, "Candy IRA", "retirement", "pretax", "Candy", 100000.0)
     people = [_person("Shaka", 57, 55), _person("Candy", 59, 55)]
     data = _plan(client, people, spending=1000.0)
 
     row = _row(data, 1)
-    assert row["withdrawal_pretax"] == round(12000 / 0.78, 2)
+    assert row["withdrawal_pretax"] == 12000.0
     assert row["penalties"] == 0.0
-    assert row["pretax_by_person"]["Candy"] == round(100000 - 12000 / 0.78, 2)
-    assert row["pretax_by_person"]["Shaka"] == 0.0
+    assert row["pretax_by_person"] == {"Shaka": 0.0, "Candy": 88000.0}
 
     by_name = {p["name"]: p for p in data["people"]}
     assert by_name["Candy"]["pretax_total"] == 100000.0
@@ -324,3 +340,116 @@ def test_volatility_produces_partial_success_reproducibly(client):
     end = mc["bands_real"][-1]
     assert end["p10"] <= end["p50"] <= end["p90"]
     assert end["p10"] < end["p90"]
+
+
+# ---------------------------------------------------------------------------
+# Pre-Medicare health insurance, capital gains, Roth conversions
+# ---------------------------------------------------------------------------
+
+def test_pre_medicare_health_insurance_until_65_for_retired_people_only(client):
+    _account(client, "Brokerage", "investment", "taxable", "Shaka", 1000000.0)
+    people = [
+        _person("Shaka", 60, 60, pre_medicare_health_monthly=1000),
+        _person("Candy", 60, 62, pre_medicare_health_monthly=800),
+    ]
+    data = _plan(client, people, spending=0.0, healthcare_inflation_pct=10.0)
+
+    by_age = {r["ages"]["Shaka"]: r for r in data["projection"]}
+    # Age 61-62: only Shaka is retired; Candy works through the year she turns 62.
+    assert by_age[61]["healthcare"] == 12000.0
+    assert by_age[62]["healthcare"] == round(12000 * 1.1, 2)
+    # Age 63-64: both retired.
+    assert by_age[63]["healthcare"] == round((12000 + 9600) * 1.1 ** 2, 2)
+    assert by_age[64]["need"] == round((12000 + 9600) * 1.1 ** 3, 2)
+    # Medicare from the year they turn 65.
+    assert by_age[65]["healthcare"] == 0.0
+
+
+def test_capital_gains_tax_on_the_gain_share_of_brokerage_withdrawals(client):
+    # Half of the $100k is gain: each $1 withdrawn nets 1 − 0.5 × 20% = $0.90.
+    _account(client, "Brokerage", "investment", "taxable", "Shaka", 100000.0)
+    data = _plan(
+        client, [_person("Shaka", 64, 60)], spending=750.0,
+        capital_gains_tax_rate_pct=20.0, taxable_cost_basis_pct=50.0,
+    )
+
+    row = _row(data, 1)
+    assert row["withdrawal_taxable"] == 10000.0
+    assert row["capital_gains_tax"] == 1000.0
+    assert row["taxes"] == 1000.0
+    assert row["taxable_balance"] == 90000.0
+    assert row["taxable_basis"] == 45000.0  # basis leaves in proportion
+
+
+def test_fill_bracket_conversion_single_vs_joint(client):
+    _account(client, "Shaka 401k", "retirement", "pretax", "Shaka", 1000000.0)
+    _account(client, "Brokerage", "investment", "taxable", "Shaka", 100000.0)
+    plan = dict(spending=0.0, roth_conversion_strategy="fill_bracket",
+                roth_conversion_bracket_pct=12, taxable_cost_basis_pct=100.0)
+
+    single = _plan(client, [_person("Shaka", 60, 55)], **plan)
+    row = _row(single, 1)
+    # $16,100 deduction + $50,400 top of the 12% bracket = $66,500, taxed
+    # $1,240 + $38,000 × 12% = $5,800, paid from the brokerage.
+    assert row["roth_conversion"] == 66500.0
+    assert row["taxes"] == 5800.0
+    assert row["withdrawal_taxable"] == 5800.0
+    assert row["federal_marginal_rate"] == 12.0
+    assert row["roth_by_person"]["Shaka"] == 66500.0
+    assert row["pretax_by_person"]["Shaka"] == 933500.0
+
+    joint = _plan(client, [_person("Shaka", 60, 55), _person("Candy", 60, 55)], **plan)
+    row = _row(joint, 1)
+    # $32,200 + $100,800 = $133,000; tax $2,480 + $76,000 × 12% = $11,600.
+    assert row["roth_conversion"] == 133000.0
+    assert row["taxes"] == 11600.0
+
+
+def test_conversions_leave_room_for_social_security_and_stop_at_stop_age(client):
+    _account(client, "401k", "retirement", "pretax", "Shaka", 1000000.0)
+    _account(client, "Brokerage", "investment", "taxable", "Shaka", 100000.0)
+    person = _person("Shaka", 60, 55, ss_claim_age=62, ss_monthly_benefit=1000)
+    data = _plan(client, [person], spending=0.0, roth_conversion_strategy="fill_bracket",
+                 roth_conversion_bracket_pct=12, roth_conversion_stop_age=63)
+
+    by_age = {r["ages"]["Shaka"]: r for r in data["projection"]}
+    assert by_age[61]["roth_conversion"] == 66500.0
+    # SS from 62 uses 85% × $12,000 = $10,200 of the room.
+    assert by_age[62]["roth_conversion"] == 66500.0 - 10200.0
+    assert by_age[63]["roth_conversion"] == 0.0
+
+
+def test_fixed_conversion_splits_by_pretax_balance(client):
+    _account(client, "Shaka 401k", "retirement", "pretax", "Shaka", 300000.0)
+    _account(client, "Candy IRA", "retirement", "pretax", "Candy", 100000.0)
+    _account(client, "Brokerage", "investment", "taxable", "Shaka", 100000.0)
+    people = [_person("Shaka", 60, 55), _person("Candy", 60, 55)]
+    data = _plan(client, people, spending=0.0, roth_conversion_strategy="fixed",
+                 roth_conversion_annual=40000)
+
+    row = _row(data, 1)
+    assert row["roth_conversion"] == 40000.0
+    assert row["roth_by_person"] == {"Shaka": 30000.0, "Candy": 10000.0}
+
+
+def test_conversion_comparison_depends_on_the_heirs_tax_rate(client):
+    # One year: convert all $66,500 at an average 8.7% (tax $5,800 from the
+    # brokerage), or leave it pretax and value it at the heirs' rate.
+    _account(client, "401k", "retirement", "pretax", "Shaka", 66500.0)
+    _account(client, "Brokerage", "investment", "taxable", "Shaka", 100000.0)
+    person = [_person("Shaka", 60, 55, life_expectancy=61)]
+    plan = dict(spending=0.0, roth_conversion_strategy="fill_bracket",
+                roth_conversion_bracket_pct=12, taxable_cost_basis_pct=100.0)
+
+    heirs_22 = _plan(client, person, heir_tax_rate_pct=22.0, **plan)
+    assert heirs_22["summary"]["after_tax_wealth_at_plan_end_real"] == 160700.0  # 66,500 + 94,200
+    assert heirs_22["without_conversions"]["after_tax_wealth_at_plan_end_real"] == 151870.0
+    assert heirs_22["summary"]["lifetime_taxes_real"] == 5800.0
+    assert heirs_22["without_conversions"]["total_roth_conversions_real"] == 0.0
+
+    heirs_0 = _plan(client, person, heir_tax_rate_pct=0.0, **plan)
+    assert heirs_0["without_conversions"]["after_tax_wealth_at_plan_end_real"] == 166500.0
+    assert heirs_0["summary"]["after_tax_wealth_at_plan_end_real"] == 160700.0
+
+    none = _plan(client, person)
+    assert none["without_conversions"] is None

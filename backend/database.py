@@ -127,7 +127,16 @@ CREATE TABLE IF NOT EXISTS retirement_assumptions (
     inflation_pct REAL NOT NULL DEFAULT 2.5,
     retirement_spending_monthly REAL,
     other_income_monthly REAL NOT NULL DEFAULT 0,
-    return_volatility_pct REAL NOT NULL DEFAULT 12
+    return_volatility_pct REAL NOT NULL DEFAULT 12,
+    healthcare_inflation_pct REAL NOT NULL DEFAULT 5,
+    capital_gains_tax_rate_pct REAL NOT NULL DEFAULT 20,
+    taxable_cost_basis_pct REAL NOT NULL DEFAULT 50,
+    state_tax_rate_pct REAL NOT NULL DEFAULT 5.5,
+    heir_tax_rate_pct REAL NOT NULL DEFAULT 24,
+    roth_conversion_strategy TEXT NOT NULL DEFAULT 'none',
+    roth_conversion_bracket_pct REAL NOT NULL DEFAULT 22,
+    roth_conversion_annual REAL NOT NULL DEFAULT 0,
+    roth_conversion_stop_age INTEGER
 );
 
 -- One row per person in the household plan; name matches accounts.owner.
@@ -143,6 +152,7 @@ CREATE TABLE IF NOT EXISTS retirement_people (
     contrib_taxable_monthly REAL NOT NULL DEFAULT 0,
     ss_claim_age INTEGER,
     ss_monthly_benefit REAL,
+    pre_medicare_health_monthly REAL NOT NULL DEFAULT 0,
     reviewed INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL
 );
@@ -464,7 +474,8 @@ def _migrate_retirement_effective_tax_rate(conn: sqlite3.Connection) -> None:
 
 
 def _migrate_retirement_drawdown_columns(conn: sqlite3.Connection) -> None:
-    """Add the household drawdown + Monte Carlo assumption columns to older
+    """Add the household drawdown, Monte Carlo, healthcare, and capital gains
+    assumption columns (and the per-person pre-Medicare cost) to older
     databases. Same PRAGMA-check pattern as the other column migrations."""
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(retirement_assumptions)")}
     for name, ddl in [
@@ -472,9 +483,24 @@ def _migrate_retirement_drawdown_columns(conn: sqlite3.Connection) -> None:
         ("retirement_spending_monthly", "REAL"),
         ("other_income_monthly", "REAL NOT NULL DEFAULT 0"),
         ("return_volatility_pct", "REAL NOT NULL DEFAULT 12"),
+        ("healthcare_inflation_pct", "REAL NOT NULL DEFAULT 5"),
+        ("capital_gains_tax_rate_pct", "REAL NOT NULL DEFAULT 20"),
+        ("taxable_cost_basis_pct", "REAL NOT NULL DEFAULT 50"),
+        ("state_tax_rate_pct", "REAL NOT NULL DEFAULT 5.5"),
+        ("heir_tax_rate_pct", "REAL NOT NULL DEFAULT 24"),
+        ("roth_conversion_strategy", "TEXT NOT NULL DEFAULT 'none'"),
+        ("roth_conversion_bracket_pct", "REAL NOT NULL DEFAULT 22"),
+        ("roth_conversion_annual", "REAL NOT NULL DEFAULT 0"),
+        ("roth_conversion_stop_age", "INTEGER"),
     ]:
         if name not in columns:
             conn.execute(f"ALTER TABLE retirement_assumptions ADD COLUMN {name} {ddl}")
+    people_columns = {row["name"] for row in conn.execute("PRAGMA table_info(retirement_people)")}
+    if "pre_medicare_health_monthly" not in people_columns:
+        conn.execute(
+            "ALTER TABLE retirement_people "
+            "ADD COLUMN pre_medicare_health_monthly REAL NOT NULL DEFAULT 0"
+        )
 
 
 def _migrate_retirement_people(conn: sqlite3.Connection) -> None:

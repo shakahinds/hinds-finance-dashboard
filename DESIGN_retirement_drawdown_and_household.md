@@ -220,6 +220,37 @@ year in today's dollars.
     `bands_real[]`; null with no spending goal.
 - `GET /api/retirement/accounts` adds `needs_owner` per account.
 
+## Added after the first pass
+
+- **Taxes are bracket-based.** The single effective rate was replaced by the
+  2026 federal brackets and standard deduction (joint while both are alive,
+  single after), indexed to inflation. 85% of SS counts as federal ordinary
+  income. A flat `state_tax_rate_pct` applies to everything except SS. Pretax
+  withdrawals are grossed up through the brackets (`_gross_for_net`).
+  `heir_tax_rate_pct` values any pretax money left at the end. Not modeled:
+  the 65+ deductions, NIIT, AMT, IRMAA, and the SS provisional-income formula.
+- **Pre-Medicare health insurance.** Per person, `pre_medicare_health_monthly`
+  (today's $) is added to the need in retired years before the year they
+  turn 65, inflated at `healthcare_inflation_pct` (default 5%).
+- **Capital gains on the brokerage.** The taxable bucket tracks cost basis
+  (average cost). It starts at `taxable_cost_basis_pct` of today's balance;
+  contributions and reinvested surpluses add basis. Withdrawals are grossed
+  up for `capital_gains_tax_rate_pct` on their gain share.
+- **Roth conversions.** Conversions run in retired years before each
+  person's RMD age (or `roth_conversion_stop_age`). `fill_bracket` converts up
+  to the top of a federal bracket on top of RMDs, SS and other income.
+  `fixed` converts an amount in today's dollars, split by pretax balance.
+  The conversion tax is part of that year's need, so it is paid from the
+  brokerage first. With conversions on, the response adds
+  `without_conversions` (the same plan with no conversions) and its Monte
+  Carlo success, and the UI compares after-tax wealth at the end, lifetime
+  taxes, RMDs and odds. After-tax wealth is the deciding number: lifetime
+  taxes aren't time-adjusted, so early tax paid from the brokerage also
+  costs its lost growth.
+- **Spending baseline.** `GET /api/spending/baseline` estimates today's
+  spending from 12 months of checking and credit card transactions, with
+  medical claim reimbursements netted against Healthcare.
+
 ## Frontend (Retirement tab)
 
 - **People card**: two side-by-side columns (Shaka, Candy) with birth year,

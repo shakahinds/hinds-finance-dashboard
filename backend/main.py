@@ -266,6 +266,9 @@ class RetirementPersonIn(BaseModel):
     ss_monthly_benefit: Optional[float] = Field(
         None, description="Today's dollars, at ss_claim_age, from the ssa.gov statement"
     )
+    pre_medicare_health_monthly: float = Field(
+        0.0, description="Today's dollars: health insurance from retirement until Medicare at 65"
+    )
 
 
 class RetirementPersonOut(RetirementPersonIn):
@@ -284,8 +287,11 @@ class RetirementAssumptionsIn(BaseModel):
         "buckets) whenever any retirement/investment account exists.",
     )
     annual_return_pct: float
-    effective_tax_rate_pct: float = Field(
-        22.0, description="Applied to pretax withdrawals and RMDs in drawdown."
+    state_tax_rate_pct: float = Field(
+        5.5, description="Flat state rate on pretax withdrawals, RMDs, conversions, other income."
+    )
+    heir_tax_rate_pct: float = Field(
+        24.0, description="Tax rate on pretax money left at the end (after-tax values)."
     )
     inflation_pct: float = 2.5
     retirement_spending_monthly: Optional[float] = Field(
@@ -296,6 +302,25 @@ class RetirementAssumptionsIn(BaseModel):
     )
     return_volatility_pct: float = Field(
         12.0, description="Std. dev. of annual returns for the Monte Carlo run."
+    )
+    healthcare_inflation_pct: float = 5.0
+    capital_gains_tax_rate_pct: float = Field(
+        20.0, description="Tax on the gain share of brokerage withdrawals."
+    )
+    taxable_cost_basis_pct: float = Field(
+        50.0, description="Share of today's brokerage balance that is cost basis."
+    )
+    roth_conversion_strategy: str = Field(
+        "none", description="'none', 'fill_bracket', or 'fixed'"
+    )
+    roth_conversion_bracket_pct: float = Field(
+        22.0, description="fill_bracket: federal bracket to fill each year"
+    )
+    roth_conversion_annual: float = Field(
+        0.0, description="fixed: household amount per year, today's dollars"
+    )
+    roth_conversion_stop_age: Optional[int] = Field(
+        None, description="Last conversions the year before this age; default: RMD age"
     )
     people: list[RetirementPersonIn] = Field(..., min_length=1)
 
@@ -310,18 +335,24 @@ class RetirementProjectionYear(BaseModel):
     pretax_balance: float
     roth_balance: float
     taxable_balance: float
+    taxable_basis: float
     pretax_by_person: dict[str, float]
     roth_by_person: dict[str, float]
     pretax_balance_after_tax: float
     contributions: float = 0.0
     need: float = 0.0
+    healthcare: float = 0.0
     ss_income: float = 0.0
     other_income: float = 0.0
     rmd: float = 0.0
+    roth_conversion: float = 0.0
+    ordinary_income: float = 0.0
+    federal_marginal_rate: float = 0.0
     withdrawal_taxable: float = 0.0
     withdrawal_pretax: float = 0.0
     withdrawal_roth: float = 0.0
     taxes: float = 0.0
+    capital_gains_tax: float = 0.0
     penalties: float = 0.0
     shortfall: float = 0.0
     flags: list[str] = []
@@ -339,6 +370,11 @@ class RetirementSummary(BaseModel):
     balance_at_plan_end_real: float
     first_penalty_year: Optional[int] = None
     income_coverage_pct: Optional[float] = None
+    lifetime_taxes_real: float
+    total_rmds_real: float
+    peak_rmd_real: float
+    total_roth_conversions_real: float
+    after_tax_wealth_at_plan_end_real: float
 
 
 class MonteCarloYear(BaseModel):
@@ -367,6 +403,9 @@ class RetirementAssumptionsOut(RetirementAssumptionsIn):
     summary: RetirementSummary
     projection: list[RetirementProjectionYear] = []
     monte_carlo: Optional[MonteCarloResult] = None
+    # The same plan with roth_conversion_strategy='none', when conversions are on.
+    without_conversions: Optional[RetirementSummary] = None
+    without_conversions_success_pct: Optional[float] = None
 
 
 class ContributionSourceEntry(BaseModel):
@@ -524,6 +563,9 @@ EARLY_WITHDRAWAL_PENALTY = 0.10
 # withdrawals in any earlier calendar year are treated as penalized
 # (conservative; no Rule of 55 / 72(t) exceptions).
 PENALTY_FREE_AGE = 60
+# Pre-Medicare health insurance is paid in retired years before the calendar
+# year a person turns 65.
+MEDICARE_AGE = 65
 
 
 def rmd_age_for(birth_year: int) -> int:
@@ -557,9 +599,79 @@ def _draw(balances: list[float], net_factors: list[float], needed_net: float) ->
     return gross, got
 
 
+# Federal income tax, 2026 (IRS Rev. Proc. 2025-32, after the OBBBA). Brackets
+# are (top of bracket in taxable income, rate); thresholds and the standard
+# deduction are indexed to the plan's inflation rate after 2026. Not modeled:
+# the 65+ extra standard deduction and senior deduction, NIIT, AMT, IRMAA.
+TAX_BASE_YEAR = 2026
+FEDERAL_BRACKETS = {
+    "mfj": [(24800, 0.10), (100800, 0.12), (211400, 0.22), (403550, 0.24),
+            (512450, 0.32), (768700, 0.35), (float("inf"), 0.37)],
+    "single": [(12400, 0.10), (50400, 0.12), (105700, 0.22), (201775, 0.24),
+               (256225, 0.32), (640600, 0.35), (float("inf"), 0.37)],
+}
+STANDARD_DEDUCTION = {"mfj": 32200, "single": 16100}
+# Social Security counted as federal ordinary income (the maximum share; this
+# household's other retirement income puts it there). States like NJ don't tax it.
+SS_TAXABLE_SHARE = 0.85
+ROTH_CONVERSION_STRATEGIES = {"none", "fill_bracket", "fixed"}
+
+
+def _ordinary_segments(status: str, scale: float) -> list[tuple[float, float]]:
+    """(top of segment in ordinary income, federal marginal rate): 0% up to
+    the standard deduction, then each bracket, all scaled for inflation."""
+    deduction = STANDARD_DEDUCTION[status] * scale
+    return [(deduction, 0.0)] + [(deduction + top * scale, rate) for top, rate in FEDERAL_BRACKETS[status]]
+
+
+def federal_tax(ordinary_income: float, status: str, scale: float) -> float:
+    tax, floor = 0.0, 0.0
+    for top, rate in _ordinary_segments(status, scale):
+        if ordinary_income <= floor:
+            break
+        tax += (min(ordinary_income, top) - floor) * rate
+        floor = top
+    return tax
+
+
+def federal_marginal_rate(ordinary_income: float, status: str, scale: float) -> float:
+    """Rate on the last dollar of ordinary_income (0 within the deduction)."""
+    return next(rate for top, rate in _ordinary_segments(status, scale) if ordinary_income <= top)
+
+
+def bracket_room(ordinary_income: float, bracket_rate: float, status: str, scale: float) -> float:
+    """Ordinary income that can be added before leaving the bracket_rate bracket."""
+    top = next(t for t, rate in _ordinary_segments(status, scale) if abs(rate - bracket_rate) < 1e-9)
+    return max(0.0, top - ordinary_income)
+
+
+def _gross_for_net(
+    needed_net: float, base_income: float, status: str, scale: float,
+    other_rate: float, cap: float,
+) -> float:
+    """Smallest pretax withdrawal W (≤ cap) whose after-tax amount
+    W − (federal tax increase) − other_rate·W covers needed_net, walking the
+    federal brackets up from base_income. other_rate = state tax + penalty."""
+    withdrawn, income, left = 0.0, base_income, needed_net
+    for top, rate in _ordinary_segments(status, scale):
+        if left <= 1e-9 or withdrawn >= cap:
+            break
+        if income >= top:
+            continue
+        per_dollar = 1 - rate - other_rate
+        if per_dollar <= 0:
+            break
+        take = min(top - income, left / per_dollar, cap - withdrawn)
+        withdrawn += take
+        income += take
+        left -= take * per_dollar
+    return withdrawn
+
+
 _FLOW_KEYS = (
-    "contributions", "need", "ss_income", "other_income", "rmd", "withdrawal_taxable",
-    "withdrawal_pretax", "withdrawal_roth", "taxes", "penalties", "shortfall",
+    "contributions", "need", "healthcare", "ss_income", "other_income", "rmd",
+    "roth_conversion", "ordinary_income", "withdrawal_taxable", "withdrawal_pretax",
+    "withdrawal_roth", "taxes", "capital_gains_tax", "penalties", "shortfall",
 )
 
 
@@ -569,10 +681,18 @@ def compute_projection(
     roth_by_person: dict[str, float],
     taxable_total: float,
     annual_return_pct: float,
-    effective_tax_rate_pct: float = 22.0,
+    state_tax_rate_pct: float = 0.0,
     inflation_pct: float = 2.5,
     retirement_spending_monthly: Optional[float] = None,
     other_income_monthly: float = 0.0,
+    healthcare_inflation_pct: float = 5.0,
+    capital_gains_tax_rate_pct: float = 0.0,
+    taxable_cost_basis_pct: float = 100.0,
+    roth_conversion_strategy: str = "none",
+    roth_conversion_bracket_pct: float = 22.0,
+    roth_conversion_annual: float = 0.0,
+    roth_conversion_stop_age: Optional[int] = None,
+    heir_tax_rate_pct: float = 22.0,
     annual_returns: Optional[list[float]] = None,
     this_year: Optional[int] = None,
 ) -> list[dict]:
@@ -581,21 +701,40 @@ def compute_projection(
 
     Row 0 is today's balances. Each later row is one calendar year:
       1. A person past their life expectancy rolls their pretax/Roth money
-         into the first surviving person's (spousal rollover).
-      2. Start of year: RMDs (pretax ÷ Uniform Lifetime divisor, from the RMD
-         age) and, in drawdown years, the spending need
-         (retirement_spending_monthly × 12, inflated) less SS and other
-         income. The gap is withdrawn taxable → pretax (grossed up for the
-         effective tax rate, plus the 10% penalty before PENALTY_FREE_AGE) →
-         Roth. Any surplus income or excess after-tax RMD is reinvested in the
-         taxable bucket; any uncovered gap is a shortfall.
+         into the first surviving person's (spousal rollover). Two people
+         alive file jointly, one files single.
+      2. Start of year:
+         - RMDs (pretax ÷ Uniform Lifetime divisor, from the RMD age).
+         - Roth conversions in retired years before each person's RMD age
+           (or roth_conversion_stop_age): "fill_bracket" converts enough to
+           fill the household's roth_conversion_bracket_pct federal bracket
+           on top of RMDs, SS, and other income; "fixed" converts
+           roth_conversion_annual (today's dollars) split by pretax balance.
+         - Taxes on that base income: federal brackets on RMDs, conversions,
+           other income, and 85% of SS, plus state_tax_rate_pct on all but SS.
+         - In drawdown years the need is retirement_spending_monthly × 12
+           (inflated) plus each retired person's pre_medicare_health_monthly
+           before MEDICARE_AGE (inflated at healthcare_inflation_pct). The
+           need plus base taxes, less SS, other income, and RMDs, is
+           withdrawn taxable (grossed up for capital gains tax on the gain
+           share) → pretax (grossed up through the federal brackets, state
+           tax, and the 10% penalty before PENALTY_FREE_AGE) → Roth. A
+           surplus is reinvested in taxable; an uncovered gap is a shortfall.
       3. Growth compounds monthly at return/12, and each working person's
          monthly contributions go into their pretax/Roth buckets and the
          household taxable bucket.
 
     Drawdown starts in the first year anyone is retired. Without a
-    retirement_spending_monthly, nothing is withdrawn except RMDs.
+    retirement_spending_monthly, only RMDs, conversions, and their taxes move
+    money. Salaries aren't modeled, so working-year taxes are not either.
 
+    The taxable bucket tracks cost basis with the average-cost method: it
+    starts at taxable_cost_basis_pct of today's balance, contributions and
+    reinvested money add basis dollar for dollar, growth adds none, and each
+    withdrawal removes basis in proportion. Dividends taxed along the way and
+    the step-up in basis at death are not modeled.
+
+    pretax_balance_after_tax values leftover pretax money at heir_tax_rate_pct.
     annual_returns (one % per projected year) lets Monte Carlo reuse this
     function; by default every year earns annual_return_pct.
     """
@@ -604,11 +743,19 @@ def compute_projection(
     n = len(people)
     cur_age = [this_year - p["birth_year"] for p in people]
     rmd_ages = [rmd_age_for(p["birth_year"]) for p in people]
+    stop_ages = [
+        min(rmd_ages[k], roth_conversion_stop_age) if roth_conversion_stop_age else rmd_ages[k]
+        for k in range(n)
+    ]
     pretax = [float(pretax_by_person.get(nm, 0.0)) for nm in names]
     roth = [float(roth_by_person.get(nm, 0.0)) for nm in names]
     taxable = float(taxable_total)
-    tax = effective_tax_rate_pct / 100.0
+    basis = taxable * taxable_cost_basis_pct / 100.0
+    state = state_tax_rate_pct / 100.0
+    cg_tax_rate = capital_gains_tax_rate_pct / 100.0
+    heir_rate = heir_tax_rate_pct / 100.0
     infl = 1 + inflation_pct / 100.0
+    health_infl = 1 + healthcare_inflation_pct / 100.0
     years = max(max(p["life_expectancy"] - a for p, a in zip(people, cur_age)), 0)
     returns = annual_returns if annual_returns is not None else [annual_return_pct] * years
 
@@ -624,9 +771,11 @@ def compute_projection(
             "pretax_balance": round(sum(pretax), 2),
             "roth_balance": round(sum(roth), 2),
             "taxable_balance": round(taxable, 2),
+            "taxable_basis": round(basis, 2),
             "pretax_by_person": {nm: round(v, 2) for nm, v in zip(names, pretax)},
             "roth_by_person": {nm: round(v, 2) for nm, v in zip(names, roth)},
-            "pretax_balance_after_tax": round(sum(pretax) * (1 - tax), 2),
+            "pretax_balance_after_tax": round(sum(pretax) * (1 - heir_rate), 2),
+            "federal_marginal_rate": flows.pop("federal_marginal_rate", 0.0),
             "flags": flows.pop("flags", []),
         }
         out.update({k: round(flows.get(k, 0.0), 2) for k in _FLOW_KEYS})
@@ -643,13 +792,21 @@ def compute_projection(
                 pretax[s] += pretax[k]
                 roth[s] += roth[k]
                 pretax[k] = roth[k] = 0.0
+        status = "mfj" if len(survivors) >= 2 else "single"
+        scale = infl ** max(this_year + i - TAX_BASE_YEAR, 0)
         working = [alive[k] and ages[k] <= people[k]["retirement_age"] for k in range(n)]
-        retired_year = any(alive[k] and not working[k] for k in range(n))
+        retired = [alive[k] and not working[k] for k in range(n)]
+        retired_year = any(retired)
         in_drawdown = retired_year and retirement_spending_monthly is not None
         t = infl ** (i - 1)  # flows happen at the start of the year
         flags: list[str] = []
 
-        need = retirement_spending_monthly * 12 * t if in_drawdown else 0.0
+        healthcare = sum(
+            people[k].get("pre_medicare_health_monthly", 0.0) * 12 * health_infl ** (i - 1)
+            for k in range(n)
+            if in_drawdown and retired[k] and ages[k] < MEDICARE_AGE
+        )
+        need = retirement_spending_monthly * 12 * t + healthcare if in_drawdown else 0.0
         other = other_income_monthly * 12 * t if in_drawdown else 0.0
         ss = sum(
             people[k]["ss_monthly_benefit"] * 12 * t
@@ -666,29 +823,56 @@ def compute_projection(
                 amount = pretax[k] / RMD_UNIFORM_LIFETIME[min(ages[k], 120)]
                 pretax[k] -= amount
                 rmd_total += amount
-        taxes = rmd_total * tax
+
+        base_income = rmd_total + other + SS_TAXABLE_SHARE * ss
+        eligible = [k for k in range(n) if retired[k] and ages[k] < stop_ages[k] and pretax[k] > 0]
+        eligible_pretax = sum(pretax[k] for k in eligible)
+        conversion = 0.0
+        if eligible and roth_conversion_strategy == "fill_bracket":
+            conversion = bracket_room(base_income, roth_conversion_bracket_pct / 100.0, status, scale)
+        elif eligible and roth_conversion_strategy == "fixed":
+            conversion = roth_conversion_annual * t
+        conversion = min(conversion, eligible_pretax)
+        for k in eligible:
+            moved = conversion * pretax[k] / eligible_pretax
+            pretax[k] -= moved
+            roth[k] += moved
+        base_income += conversion
+        base_federal = federal_tax(base_income, status, scale)
+        taxes = base_federal + state * (rmd_total + other + conversion)
         penalties = 0.0
-        gap = need - ss - other - rmd_total * (1 - tax)
+        gap = need + taxes - ss - other - rmd_total
         if gap < 0:
             taxable += -gap
+            basis += -gap
             gap = 0.0
 
-        wd_taxable = min(taxable, gap)
+        gain_share = max(0.0, 1 - basis / taxable) if taxable > 0 else 0.0
+        net_factor = 1 - gain_share * cg_tax_rate
+        wd_taxable = min(taxable, gap / net_factor) if gap > 0 else 0.0
+        cg_tax = wd_taxable * gain_share * cg_tax_rate
+        if taxable > 0:
+            basis -= wd_taxable * basis / taxable
         taxable -= wd_taxable
-        gap -= wd_taxable
+        gap -= wd_taxable * net_factor
+        taxes += cg_tax
 
-        pen = [
-            EARLY_WITHDRAWAL_PENALTY if ages[k] < PENALTY_FREE_AGE else 0.0 for k in range(n)
-        ]
-        gross, got = _draw(pretax, [1 - tax - pen[k] for k in range(n)], gap)
-        for k in range(n):
-            pretax[k] -= gross[k]
-            if gross[k] > 0 and pen[k]:
-                penalties += gross[k] * pen[k]
-                flags.append(f"{names[k]}: 10% early-withdrawal penalty")
-        wd_pretax = sum(gross)
-        taxes += wd_pretax * tax
-        gap -= got
+        total_pretax = sum(pretax)
+        wd_pretax = 0.0
+        if gap > 0 and total_pretax > 0:
+            shares = [pretax[k] / total_pretax for k in range(n)]
+            pen = [EARLY_WITHDRAWAL_PENALTY if ages[k] < PENALTY_FREE_AGE else 0.0 for k in range(n)]
+            pen_rate = sum(s * p for s, p in zip(shares, pen))
+            wd_pretax = _gross_for_net(gap, base_income, status, scale, state + pen_rate, total_pretax)
+            extra_tax = federal_tax(base_income + wd_pretax, status, scale) - base_federal + state * wd_pretax
+            penalties = wd_pretax * pen_rate
+            for k in range(n):
+                pretax[k] -= wd_pretax * shares[k]
+                if pen[k] and shares[k] > 0:
+                    flags.append(f"{names[k]}: 10% early-withdrawal penalty")
+            taxes += extra_tax
+            gap -= wd_pretax - extra_tax - penalties
+        ordinary_income = base_income + wd_pretax
 
         gross, got = _draw(roth, [1.0] * n, gap)
         for k in range(n):
@@ -715,25 +899,53 @@ def compute_projection(
             taxable_contrib += c_tax
             contributions += 12 * (c_pre + c_roth + c_tax)
         taxable = taxable * growth + taxable_contrib * annuity
+        basis += taxable_contrib * 12
 
         rows.append(row(i, ages, "drawdown" if retired_year else "accumulation", {
             "contributions": contributions,
             "need": need,
+            "healthcare": healthcare,
             "ss_income": ss,
             "other_income": other,
             "rmd": rmd_total,
+            "roth_conversion": conversion,
+            "ordinary_income": ordinary_income,
             "withdrawal_taxable": wd_taxable,
             "withdrawal_pretax": wd_pretax,
             "withdrawal_roth": wd_roth,
             "taxes": taxes,
+            "capital_gains_tax": cg_tax,
             "penalties": penalties,
             "shortfall": shortfall,
+            "federal_marginal_rate": round(
+                100 * federal_marginal_rate(ordinary_income, status, scale), 1
+            ) if retired_year else 0.0,
             "flags": flags,
         }))
     return rows
 
 
-def summarize_projection(rows: list[dict], drawdown_configured: bool) -> dict:
+def after_tax_wealth(row: dict, capital_gains_tax_rate_pct: float, heir_tax_rate_pct: float) -> float:
+    """What a row's balances are worth after tax: pretax at the heirs' rate,
+    taxable less capital gains tax on its unrealized gain, Roth in full."""
+    gain = max(row["taxable_balance"] - row["taxable_basis"], 0.0)
+    return (
+        row["pretax_balance"] * (1 - heir_tax_rate_pct / 100.0)
+        + row["taxable_balance"] - gain * capital_gains_tax_rate_pct / 100.0
+        + row["roth_balance"]
+    )
+
+
+def summarize_projection(
+    rows: list[dict],
+    drawdown_configured: bool,
+    inflation_pct: float,
+    capital_gains_tax_rate_pct: float,
+    heir_tax_rate_pct: float,
+) -> dict:
+    """Headline results; totals are in today's dollars (row i ÷ inflation^i)."""
+    infl = 1 + inflation_pct / 100.0
+    real = lambda key: [r[key] / infl ** i for i, r in enumerate(rows)]
     first_dd = next((i for i, r in enumerate(rows) if r["phase"] == "drawdown"), None)
     at_retirement = rows[first_dd - 1] if first_dd else None
     depleted = next((r for r in rows if r["shortfall"] > 0), None)
@@ -756,6 +968,14 @@ def summarize_projection(rows: list[dict], drawdown_configured: bool) -> dict:
         "balance_at_plan_end_real": end["balance_real"],
         "first_penalty_year": penalty["year"] if penalty else None,
         "income_coverage_pct": round(min(max(coverage), 1.0) * 100, 1) if coverage else None,
+        "lifetime_taxes_real": round(sum(real("taxes")) + sum(real("penalties")), 2),
+        "total_rmds_real": round(sum(real("rmd")), 2),
+        "peak_rmd_real": round(max(real("rmd")), 2),
+        "total_roth_conversions_real": round(sum(real("roth_conversion")), 2),
+        "after_tax_wealth_at_plan_end_real": round(
+            after_tax_wealth(end, capital_gains_tax_rate_pct, heir_tax_rate_pct)
+            / infl ** (len(rows) - 1), 2
+        ),
     }
 
 
@@ -2724,6 +2944,11 @@ def get_retirement_accounts(conn: sqlite3.Connection = Depends(get_db)):
 
 
 _PERSON_FIELDS = list(RetirementPersonIn.model_fields)
+# Household assumptions stored on retirement_assumptions; all but
+# return_volatility_pct are compute_projection keyword arguments.
+_HOUSEHOLD_FIELDS = [
+    f for f in RetirementAssumptionsIn.model_fields if f not in ("current_balance", "people")
+]
 
 
 def _build_retirement_out(
@@ -2732,7 +2957,8 @@ def _build_retirement_out(
     """Map account balances onto people, run the household projection (and
     Monte Carlo when a spending goal is set), and assemble the response.
     With zero retirement/investment accounts, the manual current_balance is
-    used as the first person's pretax money (conservative)."""
+    used as the first person's pretax money (conservative). With Roth
+    conversions on, the same plan is also run without them for comparison."""
     this_year = datetime.utcnow().year
     names = [p["name"] for p in people]
     buckets = _retirement_buckets(conn)
@@ -2747,28 +2973,34 @@ def _build_retirement_out(
         taxable = 0.0
         balance_derived = False
 
-    spending = data.get("retirement_spending_monthly")
+    household = {f: data[f] for f in _HOUSEHOLD_FIELDS}
+    spending = household["retirement_spending_monthly"]
     projection_kwargs = dict(
         people=[{f: p[f] for f in _PERSON_FIELDS} for p in people],
         pretax_by_person=pretax_by,
         roth_by_person=roth_by,
         taxable_total=taxable,
-        annual_return_pct=data["annual_return_pct"],
-        effective_tax_rate_pct=data["effective_tax_rate_pct"],
-        inflation_pct=data["inflation_pct"],
-        retirement_spending_monthly=spending,
-        other_income_monthly=data["other_income_monthly"],
         this_year=this_year,
+        **{f: v for f, v in household.items() if f != "return_volatility_pct"},
     )
-    projection = compute_projection(**projection_kwargs)
-    monte_carlo = None
-    if spending is not None:
-        monte_carlo = run_monte_carlo(
-            projection_kwargs,
-            years=len(projection) - 1,
-            mean_return_pct=data["annual_return_pct"],
-            volatility_pct=data["return_volatility_pct"],
+
+    def run(kwargs: dict) -> tuple[list[dict], dict, Optional[dict]]:
+        rows = compute_projection(**kwargs)
+        summary = summarize_projection(
+            rows, spending is not None, household["inflation_pct"],
+            household["capital_gains_tax_rate_pct"], household["heir_tax_rate_pct"],
         )
+        mc = run_monte_carlo(
+            kwargs, years=len(rows) - 1, mean_return_pct=household["annual_return_pct"],
+            volatility_pct=household["return_volatility_pct"],
+        ) if spending is not None else None
+        return rows, summary, mc
+
+    projection, summary, monte_carlo = run(projection_kwargs)
+    without, without_success = None, None
+    if household["roth_conversion_strategy"] != "none":
+        _, without, without_mc = run({**projection_kwargs, "roth_conversion_strategy": "none"})
+        without_success = without_mc["success_pct"] if without_mc else None
 
     people_out = []
     for p in people:
@@ -2789,19 +3021,16 @@ def _build_retirement_out(
         updated_at=data["updated_at"],
         current_balance=current_balance,
         balance_derived=balance_derived,
-        annual_return_pct=data["annual_return_pct"],
-        effective_tax_rate_pct=data["effective_tax_rate_pct"],
-        inflation_pct=data["inflation_pct"],
-        retirement_spending_monthly=spending,
-        other_income_monthly=data["other_income_monthly"],
-        return_volatility_pct=data["return_volatility_pct"],
+        **household,
         pretax_total=buckets.pretax_total,
         roth_total=buckets.roth_total,
         taxable_investable_total=buckets.taxable_investable_total,
         people=people_out,
-        summary=summarize_projection(projection, spending is not None),
+        summary=summary,
         projection=projection,
         monte_carlo=monte_carlo,
+        without_conversions=without,
+        without_conversions_success_pct=without_success,
     )
 
 
@@ -2818,29 +3047,39 @@ def get_retirement(conn: sqlite3.Connection = Depends(get_db)):
 
 def _validate_retirement(assumptions: RetirementAssumptionsIn) -> None:
     this_year = datetime.utcnow().year
+
+    def bad(detail: str):
+        raise HTTPException(status_code=400, detail=detail)
+
     names = [p.name.strip() for p in assumptions.people]
     if any(not nm for nm in names) or len({nm.lower() for nm in names}) != len(names):
-        raise HTTPException(status_code=400, detail="people need unique, non-empty names")
+        bad("people need unique, non-empty names")
     for p in assumptions.people:
         if not 1900 <= p.birth_year <= this_year:
-            raise HTTPException(status_code=400, detail=f"{p.name}: birth_year is out of range")
+            bad(f"{p.name}: birth_year is out of range")
         if not this_year - p.birth_year <= p.life_expectancy <= 120:
-            raise HTTPException(
-                status_code=400,
-                detail=f"{p.name}: life_expectancy must be between current age and 120",
-            )
+            bad(f"{p.name}: life_expectancy must be between current age and 120")
         if not 0 <= p.retirement_age <= p.life_expectancy:
-            raise HTTPException(
-                status_code=400, detail=f"{p.name}: retirement_age must be <= life_expectancy"
-            )
+            bad(f"{p.name}: retirement_age must be <= life_expectancy")
         if p.ss_claim_age is not None and not 62 <= p.ss_claim_age <= 70:
-            raise HTTPException(status_code=400, detail=f"{p.name}: ss_claim_age must be 62–70")
-    if not 0 <= assumptions.effective_tax_rate_pct < 80:
-        raise HTTPException(status_code=400, detail="effective_tax_rate_pct must be 0–80")
+            bad(f"{p.name}: ss_claim_age must be 62–70")
+        if p.pre_medicare_health_monthly < 0:
+            bad(f"{p.name}: pre_medicare_health_monthly must be >= 0")
+    for field in ("state_tax_rate_pct", "heir_tax_rate_pct", "capital_gains_tax_rate_pct"):
+        if not 0 <= getattr(assumptions, field) < 60:
+            bad(f"{field} must be 0–60")
+    if not 0 <= assumptions.taxable_cost_basis_pct <= 100:
+        bad("taxable_cost_basis_pct must be 0–100")
     if assumptions.retirement_spending_monthly is not None and assumptions.retirement_spending_monthly < 0:
-        raise HTTPException(status_code=400, detail="retirement_spending_monthly must be >= 0")
+        bad("retirement_spending_monthly must be >= 0")
     if assumptions.return_volatility_pct < 0:
-        raise HTTPException(status_code=400, detail="return_volatility_pct must be >= 0")
+        bad("return_volatility_pct must be >= 0")
+    if assumptions.roth_conversion_strategy not in ROTH_CONVERSION_STRATEGIES:
+        bad(f"roth_conversion_strategy must be one of {sorted(ROTH_CONVERSION_STRATEGIES)}")
+    if assumptions.roth_conversion_bracket_pct not in {10, 12, 22, 24, 32, 35}:
+        bad("roth_conversion_bracket_pct must be a federal bracket: 10, 12, 22, 24, 32, or 35")
+    if assumptions.roth_conversion_annual < 0:
+        bad("roth_conversion_annual must be >= 0")
 
 
 @app.post("/api/retirement", response_model=RetirementAssumptionsOut)
@@ -2871,28 +3110,19 @@ def create_retirement(assumptions: RetirementAssumptionsIn, conn: sqlite3.Connec
     # current_age / retirement_age / monthly_contribution are legacy NOT NULL
     # columns; fill them from the first person so older code paths stay sane.
     first = assumptions.people[0]
+    columns = {
+        "current_balance": assumptions.current_balance or 0.0,
+        "monthly_contribution": first.contrib_pretax_monthly + first.contrib_roth_monthly
+        + first.contrib_taxable_monthly,
+        "current_age": datetime.utcnow().year - first.birth_year,
+        "retirement_age": first.retirement_age,
+        **{f: getattr(assumptions, f) for f in _HOUSEHOLD_FIELDS},
+        "updated_at": updated_at,
+    }
     cur = conn.execute(
-        """
-        INSERT INTO retirement_assumptions
-            (current_balance, monthly_contribution, annual_return_pct, current_age,
-             retirement_age, effective_tax_rate_pct, inflation_pct,
-             retirement_spending_monthly, other_income_monthly, return_volatility_pct,
-             updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            assumptions.current_balance or 0.0,
-            first.contrib_pretax_monthly + first.contrib_roth_monthly + first.contrib_taxable_monthly,
-            assumptions.annual_return_pct,
-            datetime.utcnow().year - first.birth_year,
-            first.retirement_age,
-            assumptions.effective_tax_rate_pct,
-            assumptions.inflation_pct,
-            assumptions.retirement_spending_monthly,
-            assumptions.other_income_monthly,
-            assumptions.return_volatility_pct,
-            updated_at,
-        ),
+        f"INSERT INTO retirement_assumptions ({', '.join(columns)}) "
+        f"VALUES ({', '.join('?' * len(columns))})",
+        list(columns.values()),
     )
     row = conn.execute(
         "SELECT * FROM retirement_assumptions WHERE id = ?", (cur.lastrowid,)

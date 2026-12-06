@@ -169,11 +169,11 @@ def test_projection_reports_bucket_split_and_after_tax(client):
     _snapshot(client, roth["id"], 50000.0)
 
     resp = client.post(
-        "/api/retirement", json={**ASSUMPTIONS, "effective_tax_rate_pct": 25.0}
+        "/api/retirement", json={**ASSUMPTIONS, "heir_tax_rate_pct": 25.0}
     )
     assert resp.status_code == 200, resp.text
     data = resp.json()
-    assert data["effective_tax_rate_pct"] == 25.0
+    assert data["heir_tax_rate_pct"] == 25.0
 
     for year in data["projection"]:
         # Buckets always sum to the total (taxable only fills from
@@ -194,12 +194,15 @@ def test_projection_reports_bucket_split_and_after_tax(client):
     assert first["roth_balance"] == 50000.0
 
 
-def test_effective_tax_rate_defaults_to_22(client):
+def test_tax_assumption_defaults(client):
     resp = client.post(
         "/api/retirement", json={**ASSUMPTIONS, "current_balance": 1000.0}
     )
     assert resp.status_code == 200, resp.text
-    assert resp.json()["effective_tax_rate_pct"] == 22.0
+    data = resp.json()
+    assert (data["state_tax_rate_pct"], data["heir_tax_rate_pct"]) == (5.5, 24.0)
+    assert (data["capital_gains_tax_rate_pct"], data["taxable_cost_basis_pct"]) == (20.0, 50.0)
+    assert data["roth_conversion_strategy"] == "none"
 
 
 def test_rmd_age_follows_birth_year(client):
@@ -217,16 +220,16 @@ def test_rmd_age_follows_birth_year(client):
 
 
 def test_nominal_accumulation_unchanged_by_tax_rate(client):
-    """effective_tax_rate_pct must NOT alter balances while still working
+    """State and heir tax rates must NOT alter balances while still working
     (it only applies to withdrawals and RMDs later)."""
     acct = _create_account(client, "401k", "retirement", "pretax")
     _snapshot(client, acct["id"], 100000.0)
 
     low = client.post(
-        "/api/retirement", json={**ASSUMPTIONS, "effective_tax_rate_pct": 10.0}
+        "/api/retirement", json={**ASSUMPTIONS, "state_tax_rate_pct": 1.0, "heir_tax_rate_pct": 10.0}
     ).json()
     high = client.post(
-        "/api/retirement", json={**ASSUMPTIONS, "effective_tax_rate_pct": 40.0}
+        "/api/retirement", json={**ASSUMPTIONS, "state_tax_rate_pct": 9.0, "heir_tax_rate_pct": 40.0}
     ).json()
     working = lambda data: [y["balance"] for y in data["projection"] if y["age"] <= 65]
     assert len(working(low)) == 16

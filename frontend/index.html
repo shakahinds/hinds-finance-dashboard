@@ -151,6 +151,8 @@
   .ret-year-table td, .ret-year-table th { white-space: nowrap; text-align: right; font-size: 0.8rem; padding: 0.4rem 0.45rem; }
   .ret-year-table td:first-child, .ret-year-table th:first-child,
   .ret-year-table td:last-child, .ret-year-table th:last-child { text-align: left; }
+  .ret-compare-table td, .ret-compare-table th { text-align: right; }
+  .ret-compare-table th:first-child { text-align: left; }
   .ret-year-table tr.flagged td { background: rgba(255,69,58,0.08); }
   .ret-year-table tr.drawdown-start td { border-top: 2px solid var(--accent); }
   .summary-card {
@@ -787,13 +789,78 @@
               <input type="number" id="ret-inflation" step="0.1" value="2.5" required>
             </div>
             <div>
-              <label for="ret-tax-rate">Effective tax rate on pre-tax withdrawals (%)</label>
-              <input type="number" id="ret-tax-rate" step="0.1" value="22" required>
+              <label for="ret-health-inflation">Health insurance cost growth (%/yr)</label>
+              <input type="number" id="ret-health-inflation" step="0.1" value="5" required>
+            </div>
+          </div>
+
+          <h3 style="margin:1rem 0 0.25rem;">Taxes</h3>
+          <p class="file-hint" style="margin-top:0;">Federal tax uses the 2026 brackets and standard deduction (joint while both are alive), indexed to inflation. Social Security counts 85% federally and isn't taxed by the state.</p>
+          <div class="form-row">
+            <div>
+              <label for="ret-state-tax">State income tax rate (%)</label>
+              <input type="number" id="ret-state-tax" step="0.1" value="5.5" required>
+            </div>
+            <div>
+              <label for="ret-heir-tax">Heirs' tax rate on pre-tax money left over (%)</label>
+              <input type="number" id="ret-heir-tax" step="0.1" value="24" required>
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
+              <label for="ret-cg-tax">Capital gains tax on brokerage gains (%)</label>
+              <input type="number" id="ret-cg-tax" step="0.1" value="20" required>
+            </div>
+            <div>
+              <label for="ret-cost-basis">Brokerage cost basis (% of today's balance you paid in)</label>
+              <input type="number" id="ret-cost-basis" step="1" value="50" required>
+            </div>
+          </div>
+
+          <h3 style="margin:1rem 0 0.25rem;">Roth conversions</h3>
+          <p class="file-hint" style="margin-top:0;">Move pre-tax money to Roth in retired years before RMDs start, paying the tax now (from the brokerage first) to shrink later RMDs. The plan is also run without conversions so you can compare.</p>
+          <div class="form-row">
+            <div>
+              <label for="ret-conv-strategy">Strategy</label>
+              <select id="ret-conv-strategy" onchange="updateConversionInputs()">
+                <option value="none">No conversions</option>
+                <option value="fill_bracket">Fill up a tax bracket each year</option>
+                <option value="fixed">Fixed amount each year</option>
+              </select>
+            </div>
+            <div id="ret-conv-bracket-wrap">
+              <label for="ret-conv-bracket">Fill up to the top of the</label>
+              <select id="ret-conv-bracket">
+                <option value="12">12% bracket</option><option value="22">22% bracket</option>
+                <option value="24">24% bracket</option><option value="32">32% bracket</option>
+              </select>
+            </div>
+            <div id="ret-conv-amount-wrap">
+              <label for="ret-conv-amount">Amount per year (today's $)</label>
+              <input type="number" id="ret-conv-amount" step="1000" value="0">
+            </div>
+          </div>
+          <div class="form-row" id="ret-conv-stop-wrap">
+            <div>
+              <label for="ret-conv-stop">Stop converting at age (blank = when RMDs start)</label>
+              <input type="number" id="ret-conv-stop" step="1" placeholder="RMD age">
             </div>
           </div>
           <button type="submit" class="btn">Save & Project</button>
           <div class="status-msg" id="ret-status"></div>
         </form>
+      </div>
+
+      <div class="card" id="ret-compare-card" style="display:none;">
+        <h2>🔁 Roth conversions: with vs. without</h2>
+        <p id="ret-compare-verdict" style="margin-top:0;"></p>
+        <div style="overflow-x:auto;">
+          <table class="ret-compare-table">
+            <thead><tr><th></th><th>With conversions</th><th>Without</th><th>Difference</th></tr></thead>
+            <tbody id="ret-compare-tbody"></tbody>
+          </table>
+        </div>
+        <p class="file-hint">All amounts in today's dollars. After-tax wealth counts leftover pre-tax money at the heirs' rate and unrealized brokerage gains at the capital gains rate.</p>
       </div>
 
       <div class="card">
@@ -813,8 +880,8 @@
           <div style="overflow-x:auto; margin-top:0.75rem;">
             <table class="ret-year-table">
               <thead><tr>
-                <th>Year</th><th>Ages</th><th>Spending</th><th>SS + other</th><th>RMD</th>
-                <th>From taxable</th><th>From pre-tax</th><th>From Roth</th><th>Tax + penalty</th>
+                <th>Year</th><th>Ages</th><th>Spending</th><th>of which health ins.</th><th>SS + other</th><th>RMD</th>
+                <th>Roth conversion</th><th>From taxable</th><th>From pre-tax</th><th>From Roth</th><th>Tax + penalty</th><th>Fed. bracket</th>
                 <th>Balance (today's $)</th><th>Notes</th>
               </tr></thead>
               <tbody id="ret-year-tbody"></tbody>
@@ -2255,19 +2322,40 @@
       document.getElementById('ret-balance-fallback').style.display =
         retirementHasLinkedAccounts ? 'none' : 'block';
       renderPeopleForm(data ? data.people : RET_DEFAULT_PEOPLE);
+      updateConversionInputs();
       if (data) {
         if (!retirementHasLinkedAccounts) {
           document.getElementById('ret-balance').value = data.current_balance;
         }
         document.getElementById('ret-spending').value = data.retirement_spending_monthly ?? '';
         document.getElementById('ret-other-income').value = data.other_income_monthly;
-        document.getElementById('ret-return').value = data.annual_return_pct;
-        document.getElementById('ret-volatility').value = data.return_volatility_pct;
-        document.getElementById('ret-inflation').value = data.inflation_pct;
-        document.getElementById('ret-tax-rate').value = data.effective_tax_rate_pct;
+        for (const [id, key] of HOUSEHOLD_INPUTS) document.getElementById(id).value = data[key];
+        document.getElementById('ret-conv-strategy').value = data.roth_conversion_strategy;
+        document.getElementById('ret-conv-bracket').value = String(data.roth_conversion_bracket_pct);
+        document.getElementById('ret-conv-stop').value = data.roth_conversion_stop_age ?? '';
         renderRetirementProjection(data);
       }
     } catch (e) { /* toast already shown */ }
+  }
+
+  // [input id, field] for the household's numeric assumptions.
+  const HOUSEHOLD_INPUTS = [
+    ['ret-return', 'annual_return_pct'],
+    ['ret-volatility', 'return_volatility_pct'],
+    ['ret-inflation', 'inflation_pct'],
+    ['ret-health-inflation', 'healthcare_inflation_pct'],
+    ['ret-state-tax', 'state_tax_rate_pct'],
+    ['ret-heir-tax', 'heir_tax_rate_pct'],
+    ['ret-cg-tax', 'capital_gains_tax_rate_pct'],
+    ['ret-cost-basis', 'taxable_cost_basis_pct'],
+    ['ret-conv-amount', 'roth_conversion_annual'],
+  ];
+
+  function updateConversionInputs() {
+    const strategy = document.getElementById('ret-conv-strategy').value;
+    document.getElementById('ret-conv-bracket-wrap').style.display = strategy === 'fill_bracket' ? '' : 'none';
+    document.getElementById('ret-conv-amount-wrap').style.display = strategy === 'fixed' ? '' : 'none';
+    document.getElementById('ret-conv-stop-wrap').style.display = strategy === 'none' ? 'none' : '';
   }
 
   const PERSON_FIELDS = [
@@ -2279,6 +2367,7 @@
     ['contrib_taxable_monthly', 'Taxable $/mo', 0.01],
     ['ss_claim_age', 'SS claim age (62–70)', 1],
     ['ss_monthly_benefit', 'SS $/mo at that age (ssa.gov)', 1],
+    ['pre_medicare_health_monthly', 'Health insurance $/mo until 65', 1],
   ];
 
   function renderPeopleForm(people) {
@@ -2315,6 +2404,7 @@
       contrib_pretax_monthly: p.contrib_pretax_monthly ?? 0,
       contrib_roth_monthly: p.contrib_roth_monthly ?? 0,
       contrib_taxable_monthly: p.contrib_taxable_monthly ?? 0,
+      pre_medicare_health_monthly: p.pre_medicare_health_monthly ?? 0,
     }));
   }
 
@@ -2519,6 +2609,43 @@
       (mc ? ` Dashed lines: median and 10th-percentile outcome of ${mc.runs.toLocaleString()} simulated markets.` : '');
 
     renderRetirementYearTable(data);
+    renderConversionComparison(data);
+  }
+
+  function renderConversionComparison(data) {
+    const card = document.getElementById('ret-compare-card');
+    const w = data.without_conversions;
+    if (!w) { card.style.display = 'none'; return; }
+    const s = data.summary;
+    const money = v => fmt0(v);
+    const diff = (a, b, goodWhenHigher) => {
+      const d = a - b;
+      if (Math.abs(d) < 0.5) return '<span style="color:var(--muted);">—</span>';
+      const good = goodWhenHigher ? d > 0 : d < 0;
+      return `<span style="color:${good ? 'var(--good)' : 'var(--bad)'};">${d > 0 ? '+' : '−'}${fmt0(Math.abs(d))}</span>`;
+    };
+    const pct = v => v == null ? '—' : `${Math.round(v)}%`;
+    const lasts = x => x.depletion_year ? `until ${x.depletion_year}` : 'through the plan';
+    const rows = [
+      ['After-tax wealth at the end', money(s.after_tax_wealth_at_plan_end_real), money(w.after_tax_wealth_at_plan_end_real),
+        diff(s.after_tax_wealth_at_plan_end_real, w.after_tax_wealth_at_plan_end_real, true)],
+      ['Lifetime taxes and penalties', money(s.lifetime_taxes_real), money(w.lifetime_taxes_real),
+        diff(s.lifetime_taxes_real, w.lifetime_taxes_real, false)],
+      ['Largest yearly RMD', money(s.peak_rmd_real), money(w.peak_rmd_real), diff(s.peak_rmd_real, w.peak_rmd_real, false)],
+      ['Total RMDs', money(s.total_rmds_real), money(w.total_rmds_real), diff(s.total_rmds_real, w.total_rmds_real, false)],
+      ['Total converted to Roth', money(s.total_roth_conversions_real), money(0), ''],
+      ['Chance of success', pct(data.monte_carlo && data.monte_carlo.success_pct), pct(data.without_conversions_success_pct), ''],
+      ['Money lasts', lasts(s), lasts(w), ''],
+    ];
+    document.getElementById('ret-compare-tbody').innerHTML =
+      rows.map(r => `<tr>${r.map((c, i) => `<td${i ? '' : ' style="text-align:left;"'}>${c}</td>`).join('')}</tr>`).join('');
+    const gain = s.after_tax_wealth_at_plan_end_real - w.after_tax_wealth_at_plan_end_real;
+    document.getElementById('ret-compare-verdict').innerHTML = Math.abs(gain) < 1000
+      ? 'Converting makes little difference to what you end up with.'
+      : gain > 0
+        ? `<strong style="color:var(--good);">Converting comes out ahead by ${fmtShort(gain)}</strong> in after-tax wealth (today's dollars), mostly by paying tax at lower rates now instead of on large RMDs later.`
+        : `<strong style="color:var(--bad);">Converting leaves you ${fmtShort(-gain)} worse off</strong> in after-tax wealth (today's dollars) — the tax paid now costs more than the later RMD tax it saves. Try a lower bracket.`;
+    card.style.display = 'block';
   }
 
   function renderRetirementHeadline(data) {
@@ -2568,6 +2695,9 @@
     if (data.summary.first_penalty_year) warnings.push(
       `Pre-tax money is withdrawn before age 59½ starting ${data.summary.first_penalty_year}, so a 10% penalty is applied. ` +
       `Adding taxable savings for those years avoids it (the 401(k) Rule of 55 isn't modeled).`);
+    data.people.filter(p => p.retirement_age < 64 && !p.pre_medicare_health_monthly).forEach(p => warnings.push(
+      `${p.name} retires before Medicare at 65 but has no health insurance cost entered — ` +
+      `unsubsidized coverage for someone in their late 50s or early 60s is often $1,000–1,500 a month.`));
     if (!data.people.some(p => p.ss_claim_age && p.ss_monthly_benefit)) warnings.push(
       'No Social Security entered — add each person\'s estimate from their ssa.gov statement.');
     document.getElementById('ret-warnings').innerHTML =
@@ -2584,9 +2714,9 @@
       const notes = p.flags.map(f => f === 'shortfall' ? `⚠️ short ${fmt0(p.shortfall)}` : f).join('; ');
       return `<tr class="${classes.join(' ')}">
         <td>${p.year}</td><td>${rowAges(data, p).join('/')}</td>
-        <td>${cell(p.need)}</td><td>${cell(p.ss_income + p.other_income)}</td><td>${cell(p.rmd)}</td>
-        <td>${cell(p.withdrawal_taxable)}</td><td>${cell(p.withdrawal_pretax)}</td><td>${cell(p.withdrawal_roth)}</td>
-        <td>${cell(p.taxes + p.penalties)}</td><td>${fmt0(p.balance_real)}</td>
+        <td>${cell(p.need)}</td><td>${cell(p.healthcare)}</td><td>${cell(p.ss_income + p.other_income)}</td><td>${cell(p.rmd)}</td>
+        <td>${cell(p.roth_conversion)}</td><td>${cell(p.withdrawal_taxable)}</td><td>${cell(p.withdrawal_pretax)}</td><td>${cell(p.withdrawal_roth)}</td>
+        <td>${cell(p.taxes + p.penalties)}</td><td>${p.phase === 'drawdown' ? `${p.federal_marginal_rate}%` : '—'}</td><td>${fmt0(p.balance_real)}</td>
         <td style="color:var(--bad);">${notes}</td></tr>`;
     }).join('');
   }
@@ -2599,18 +2729,20 @@
     const num = id => parseFloat(document.getElementById(id).value);
     const spendingRaw = document.getElementById('ret-spending').value;
 
+    const stopRaw = document.getElementById('ret-conv-stop').value;
     const payload = {
-      annual_return_pct: num('ret-return'),
-      return_volatility_pct: num('ret-volatility'),
-      inflation_pct: num('ret-inflation'),
-      effective_tax_rate_pct: num('ret-tax-rate'),
+      ...Object.fromEntries(HOUSEHOLD_INPUTS.map(([id, key]) => [key, num(id)])),
+      roth_conversion_strategy: document.getElementById('ret-conv-strategy').value,
+      roth_conversion_bracket_pct: num('ret-conv-bracket'),
+      roth_conversion_stop_age: stopRaw === '' ? null : parseInt(stopRaw),
       retirement_spending_monthly: spendingRaw === '' ? null : parseFloat(spendingRaw),
       other_income_monthly: num('ret-other-income') || 0,
       people: readPeopleForm(),
     };
     if (!retirementHasLinkedAccounts) payload.current_balance = num('ret-balance');
 
-    const scalars = Object.entries(payload).filter(([k]) => k !== 'people' && k !== 'retirement_spending_monthly');
+    const optional = ['people', 'retirement_spending_monthly', 'roth_conversion_stop_age', 'roth_conversion_strategy'];
+    const scalars = Object.entries(payload).filter(([k]) => !optional.includes(k));
     const badPerson = payload.people.find(p => p.retirement_age == null);
     if (scalars.some(([, v]) => isNaN(v)) || !payload.people.length || badPerson) {
       statusEl.textContent = badPerson
