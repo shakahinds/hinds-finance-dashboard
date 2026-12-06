@@ -599,3 +599,21 @@ def test_unvested_rsus_grow_with_returns_until_they_vest(client, db_conn):
     # One year of growth at 1%/month before the year-2 vest.
     assert _row(data, 2)["rsu_vest"] == round(10000 * 1.01 ** 12, 2)
     assert _row(data, 2)["taxes"] == round(10000 * 1.01 ** 12 * 0.3, 2)
+
+
+def test_guardrail_cuts_spending_while_portfolio_is_below_trigger(client):
+    # $100k start, $12k/yr spending + $1,200 health, 0% return: year 2 starts
+    # at $86.8k (above the $80k line), year 3 at $73.6k (below) → the $12k
+    # spending goal is cut 10% to $10,800; health insurance isn't cut.
+    _account(client, "Brokerage", "investment", "taxable", "Shaka", 100000.0)
+    person = [_person("Shaka", 60, 60, pre_medicare_health_monthly=100)]
+    data = _plan(client, person, spending=1000.0, guardrail_trigger_pct=20, guardrail_cut_pct=10,
+                 healthcare_inflation_pct=0.0)
+
+    assert [_row(data, i)["need"] for i in (1, 2, 3)] == [13200.0, 13200.0, 12000.0]
+    assert _row(data, 3)["flags"] == ["Guardrail: spending cut 10%"]
+    assert data["summary"]["guardrail_years"] > 0
+
+    off = _plan(client, person, spending=1000.0, healthcare_inflation_pct=0.0)
+    assert _row(off, 3)["need"] == 13200.0
+    assert off["summary"]["guardrail_years"] == 0

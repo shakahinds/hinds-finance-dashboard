@@ -263,6 +263,11 @@ year in today's dollars.
   A person's retirement age still controls when their own contributions
   stop, so a spousal IRA funded by the working spouse continues until that
   spouse retires.
+- **Spending guardrail.** With `guardrail_cut_pct` > 0, any drawdown year
+  that starts with the portfolio (after inflation) more than
+  `guardrail_trigger_pct` below its value at the first drawdown year cuts the
+  spending goal by that much; health insurance isn't cut. It's
+  path-dependent, so the Monte Carlo odds reflect it.
 - **Unvested RSUs.** Unvested `equity_grants` feed the projection, each
   assumed to vest in full on its `next_vest_date`. The value grows at the
   year's return until the vest, then at the start of that year

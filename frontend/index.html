@@ -808,6 +808,16 @@
           </div>
           <div class="form-row">
             <div>
+              <label for="ret-guardrail-cut">Guardrail: cut spending by (%, 0 = off)</label>
+              <input type="number" id="ret-guardrail-cut" step="1" min="0" max="50" value="0" required>
+            </div>
+            <div>
+              <label for="ret-guardrail-trigger">…while the portfolio is this % below its value at retirement</label>
+              <input type="number" id="ret-guardrail-trigger" step="1" value="20" required>
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
               <label for="ret-return">Expected annual return (%)</label>
               <input type="number" id="ret-return" step="0.01" required>
             </div>
@@ -2391,6 +2401,8 @@
     ['ret-cost-basis', 'taxable_cost_basis_pct'],
     ['ret-conv-amount', 'roth_conversion_annual'],
     ['ret-rsu-tax', 'rsu_vest_tax_rate_pct'],
+    ['ret-guardrail-cut', 'guardrail_cut_pct'],
+    ['ret-guardrail-trigger', 'guardrail_trigger_pct'],
   ];
 
   function updateConversionInputs() {
@@ -2799,6 +2811,7 @@
       if (p.phase === 'drawdown' && !drawdownSeen) { classes.push('drawdown-start'); drawdownSeen = true; }
       const note = f => f === 'shortfall' ? `<span style="color:var(--bad);">⚠️ short ${compact(p.shortfall)}</span>`
         : f.startsWith('RSUs vest') ? `<span style="color:var(--muted);">RSUs vest ${compact(p.rsu_vest)}</span>`
+        : f.startsWith('Guardrail') ? `<span style="color:#f39c12;">${f.replace('Guardrail: spending cut', 'Guardrail −')}</span>`
         : `<span style="color:var(--bad);">${f.replace(': 10% early-withdrawal penalty', ': 10% penalty')}</span>`;
       const notes = p.flags.map(note).join('; ');
       return `<tr class="${classes.join(' ')}">

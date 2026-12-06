@@ -329,6 +329,10 @@ class RetirementAssumptionsIn(BaseModel):
     spending_pattern: str = Field(
         "constant", description="'constant' (rises with inflation) or 'smile' (Blanchett 2014)"
     )
+    guardrail_trigger_pct: float = Field(
+        20.0, description="Cut spending while the portfolio is this % below its value at retirement"
+    )
+    guardrail_cut_pct: float = Field(0.0, description="How much to cut spending then; 0 = off")
     rsu_vest_tax_rate_pct: float = Field(
         40.0, description="Tax withheld when unvested stock units vest (sell-to-cover)."
     )
@@ -385,6 +389,7 @@ class RetirementSummary(BaseModel):
     total_rmds_real: float
     peak_rmd_real: float
     total_roth_conversions_real: float
+    guardrail_years: int = 0
     after_tax_wealth_at_plan_end_real: float
 
 
@@ -734,6 +739,8 @@ def compute_projection(
     roth_conversion_stop_age: Optional[int] = None,
     withdrawal_order: str = "pretax_first",
     spending_pattern: str = "constant",
+    guardrail_trigger_pct: float = 20.0,
+    guardrail_cut_pct: float = 0.0,
     heir_tax_rate_pct: float = 22.0,
     rsu_vests: Optional[list[tuple[int, float]]] = None,
     rsu_vest_tax_rate_pct: float = 40.0,
@@ -754,8 +761,12 @@ def compute_projection(
          - In drawdown years the need is retirement_spending_monthly × 12
            (inflated; with spending_pattern="smile" also scaled each year by
            spending_smile_change at the living people's average age) plus
-           each retired person's pre_medicare_health_monthly
-           before MEDICARE_AGE (inflated at healthcare_inflation_pct). The
+           each retired person's pre_medicare_health_monthly before
+           MEDICARE_AGE (inflated at healthcare_inflation_pct). With a
+           guardrail_cut_pct, the spending goal (not health insurance) is cut
+           by that much in any drawdown year that starts with the portfolio,
+           after inflation, more than guardrail_trigger_pct below its value at
+           the start of the first drawdown year. The
            need plus base taxes, less SS, other income, and RMDs, is
            withdrawn taxable (grossed up for capital gains tax on the gain
            share) → pretax (grossed up through the federal brackets, state
@@ -842,6 +853,7 @@ def compute_projection(
     pending_rsus = [[max(year, this_year + 1), float(value)] for year, value in (rsu_vests or [])]
     rows = [row(0, cur_age, "accumulation", {})]
     smile = 1.0  # real spending multiplier, starting at the first drawdown year
+    guardrail_start: Optional[float] = None  # real portfolio at household retirement
     for i in range(1, years + 1):
         ages = [a + i for a in cur_age]
         alive = [ages[k] <= people[k]["life_expectancy"] for k in range(n)]
@@ -866,7 +878,16 @@ def compute_projection(
             for k in range(n)
             if in_drawdown and retired[k] and ages[k] < MEDICARE_AGE
         )
-        need = retirement_spending_monthly * 12 * t * smile + healthcare if in_drawdown else 0.0
+        guardrail = False
+        if in_drawdown and guardrail_cut_pct > 0:
+            start_real = (sum(pretax) + sum(roth) + taxable) / infl ** (i - 1)
+            if guardrail_start is None:
+                guardrail_start = start_real
+            guardrail = start_real < guardrail_start * (1 - guardrail_trigger_pct / 100.0)
+            if guardrail:
+                flags.append(f"Guardrail: spending cut {guardrail_cut_pct:g}%")
+        cut = 1 - guardrail_cut_pct / 100.0 if guardrail else 1.0
+        need = retirement_spending_monthly * 12 * t * smile * cut + healthcare if in_drawdown else 0.0
         if in_drawdown and spending_pattern == "smile":
             household_age = sum(ages[k] for k in survivors) / len(survivors)
             smile *= 1 + spending_smile_change(household_age, retirement_spending_monthly * 12)
@@ -1086,6 +1107,7 @@ def summarize_projection(
         "total_rmds_real": round(sum(real("rmd")), 2),
         "peak_rmd_real": round(max(real("rmd")), 2),
         "total_roth_conversions_real": round(sum(real("roth_conversion")), 2),
+        "guardrail_years": sum(any(f.startswith("Guardrail") for f in r["flags"]) for r in rows),
         "after_tax_wealth_at_plan_end_real": round(
             after_tax_wealth(end, capital_gains_tax_rate_pct, heir_tax_rate_pct)
             / infl ** (len(rows) - 1), 2
@@ -3216,6 +3238,10 @@ def _validate_retirement(assumptions: RetirementAssumptionsIn) -> None:
         bad("roth_conversion_annual must be >= 0")
     if assumptions.withdrawal_order not in WITHDRAWAL_ORDERS:
         bad(f"withdrawal_order must be one of {sorted(WITHDRAWAL_ORDERS)}")
+    if not 0 <= assumptions.guardrail_cut_pct <= 50:
+        bad("guardrail_cut_pct must be 0–50")
+    if not 0 < assumptions.guardrail_trigger_pct < 100:
+        bad("guardrail_trigger_pct must be between 0 and 100")
     if assumptions.spending_pattern not in SPENDING_PATTERNS:
         bad(f"spending_pattern must be one of {sorted(SPENDING_PATTERNS)}")
 

@@ -139,7 +139,9 @@ CREATE TABLE IF NOT EXISTS retirement_assumptions (
     roth_conversion_stop_age INTEGER,
     withdrawal_order TEXT NOT NULL DEFAULT 'pretax_first',
     spending_pattern TEXT NOT NULL DEFAULT 'constant',
-    rsu_vest_tax_rate_pct REAL NOT NULL DEFAULT 40
+    rsu_vest_tax_rate_pct REAL NOT NULL DEFAULT 40,
+    guardrail_trigger_pct REAL NOT NULL DEFAULT 20,
+    guardrail_cut_pct REAL NOT NULL DEFAULT 0
 );
 
 -- One row per person in the household plan; name matches accounts.owner.
@@ -498,6 +500,8 @@ def _migrate_retirement_drawdown_columns(conn: sqlite3.Connection) -> None:
         ("withdrawal_order", "TEXT NOT NULL DEFAULT 'pretax_first'"),
         ("spending_pattern", "TEXT NOT NULL DEFAULT 'constant'"),
         ("rsu_vest_tax_rate_pct", "REAL NOT NULL DEFAULT 40"),
+        ("guardrail_trigger_pct", "REAL NOT NULL DEFAULT 20"),
+        ("guardrail_cut_pct", "REAL NOT NULL DEFAULT 0"),
     ]:
         if name not in columns:
             conn.execute(f"ALTER TABLE retirement_assumptions ADD COLUMN {name} {ddl}")
