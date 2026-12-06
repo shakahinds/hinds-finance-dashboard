@@ -774,7 +774,10 @@ def compute_projection(
          monthly contributions go into their pretax/Roth buckets and the
          household taxable bucket.
 
-    Drawdown starts in the first year anyone is retired. Without a
+    Drawdown starts in the first year everyone still alive is retired: while
+    one person works, their salary is assumed to cover living costs and their
+    employer plan the family's health insurance, and conversions would stack
+    on top of that salary. Without a
     retirement_spending_monthly, only RMDs, conversions, and their taxes move
     money. Salaries aren't modeled, so working-year taxes are not either.
 
@@ -853,7 +856,7 @@ def compute_projection(
         scale = infl ** max(this_year + i - TAX_BASE_YEAR, 0)
         working = [alive[k] and ages[k] <= people[k]["retirement_age"] for k in range(n)]
         retired = [alive[k] and not working[k] for k in range(n)]
-        retired_year = any(retired)
+        retired_year = all(retired[k] for k in survivors) if survivors else False
         in_drawdown = retired_year and retirement_spending_monthly is not None
         t = infl ** (i - 1)  # flows happen at the start of the year
         flags: list[str] = []
@@ -958,7 +961,10 @@ def compute_projection(
 
         # 2. Roth conversion sized on top of the spending withdrawals, so
         #    "fill the bracket" means total ordinary income tops out there.
-        eligible = [k for k in range(n) if retired[k] and ages[k] < stop_ages[k] and pretax[k] > 0]
+        eligible = [
+            k for k in range(n)
+            if retired_year and retired[k] and ages[k] < stop_ages[k] and pretax[k] > 0
+        ]
         eligible_pretax = sum(pretax[k] for k in eligible)
         conversion = 0.0
         if eligible and roth_conversion_strategy == "fill_bracket":

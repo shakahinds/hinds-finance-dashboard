@@ -346,7 +346,7 @@ def test_volatility_produces_partial_success_reproducibly(client):
 # Pre-Medicare health insurance, capital gains, Roth conversions
 # ---------------------------------------------------------------------------
 
-def test_pre_medicare_health_insurance_until_65_for_retired_people_only(client):
+def test_pre_medicare_health_insurance_from_household_retirement_until_65(client):
     _account(client, "Brokerage", "investment", "taxable", "Shaka", 1000000.0)
     people = [
         _person("Shaka", 60, 60, pre_medicare_health_monthly=1000),
@@ -355,14 +355,33 @@ def test_pre_medicare_health_insurance_until_65_for_retired_people_only(client):
     data = _plan(client, people, spending=0.0, healthcare_inflation_pct=10.0)
 
     by_age = {r["ages"]["Shaka"]: r for r in data["projection"]}
-    # Age 61-62: only Shaka is retired; Candy works through the year she turns 62.
-    assert by_age[61]["healthcare"] == 12000.0
-    assert by_age[62]["healthcare"] == round(12000 * 1.1, 2)
-    # Age 63-64: both retired.
+    # Ages 61-62: Candy still works, so the family is on her employer plan
+    # and the household isn't drawing down yet.
+    assert by_age[61]["phase"] == "accumulation"
+    assert by_age[62]["healthcare"] == 0.0
+    # Age 63-64: both retired; premiums inflate from today (10%/yr).
+    assert by_age[63]["phase"] == "drawdown"
     assert by_age[63]["healthcare"] == round((12000 + 9600) * 1.1 ** 2, 2)
     assert by_age[64]["need"] == round((12000 + 9600) * 1.1 ** 3, 2)
     # Medicare from the year they turn 65.
     assert by_age[65]["healthcare"] == 0.0
+
+
+def test_household_retirement_waits_for_the_working_spouse(client):
+    # Candy already retired; Shaka works through the year he turns 47. No
+    # spending withdrawals or conversions until year 2.
+    _account(client, "Candy IRA", "retirement", "pretax", "Candy", 500000.0)
+    _account(client, "Brokerage", "investment", "taxable", "Shaka", 500000.0)
+    people = [_person("Shaka", 46, 47), _person("Candy", 45, 40)]
+    data = _plan(client, people, spending=1000.0, roth_conversion_strategy="fill_bracket",
+                 roth_conversion_bracket_pct=12)
+
+    year1, year2 = _row(data, 1), _row(data, 2)
+    assert (year1["phase"], year1["need"], year1["roth_conversion"]) == ("accumulation", 0.0, 0.0)
+    assert year2["phase"] == "drawdown"
+    assert year2["need"] == 12000.0
+    assert year2["roth_conversion"] > 0
+    assert data["summary"]["first_retirement_year"] == THIS_YEAR + 1
 
 
 def test_capital_gains_tax_on_the_gain_share_of_brokerage_withdrawals(client):

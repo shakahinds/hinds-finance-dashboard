@@ -256,6 +256,13 @@ year in today's dollars.
   0.00008·age² − 0.0125·age − 0.0066·ln(annual spending) + 0.546, capped at
   ±1% a year, using the living people's average age. Held flat before 60,
   outside the research's 60–90 range. Health insurance keeps its own growth.
+- **Household retirement starts when everyone has retired** (answers open
+  question 2). Spending, pre-Medicare health insurance, and Roth conversions
+  wait for the last working person; until then their salary is assumed to
+  cover living costs and their employer plan the family's health coverage.
+  A person's retirement age still controls when their own contributions
+  stop, so a spousal IRA funded by the working spouse continues until that
+  spouse retires.
 - **Unvested RSUs.** Unvested `equity_grants` feed the projection, each
   assumed to vest in full on its `next_vest_date`. The value grows at the
   year's return until the vest, then at the start of that year
