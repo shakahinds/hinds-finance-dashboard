@@ -453,3 +453,130 @@ def test_conversion_comparison_depends_on_the_heirs_tax_rate(client):
 
     none = _plan(client, person)
     assert none["without_conversions"] is None
+
+
+def test_bracket_fill_leaves_room_for_pretax_spending_withdrawals(client):
+    # No brokerage: the $24,000 need comes from pretax first — $16,100
+    # tax-free plus $7,900 net at 10% = $24,877.78 gross. The 12% fill then
+    # converts only what's left below $66,500 ($41,622.22), and its $4,922.22
+    # tax is withheld from the converted money, so income tops out at the
+    # 12% bracket instead of stacking into 22%.
+    _account(client, "401k", "retirement", "pretax", "Shaka", 1000000.0)
+    data = _plan(client, [_person("Shaka", 64, 60)], spending=2000.0,
+                 roth_conversion_strategy="fill_bracket", roth_conversion_bracket_pct=12)
+
+    row = _row(data, 1)
+    assert row["withdrawal_pretax"] == 24877.78
+    assert row["roth_conversion"] == 41622.22
+    assert row["ordinary_income"] == 66500.0
+    assert row["federal_marginal_rate"] == 12.0
+    assert row["taxes"] == 5800.0  # federal tax on $66,500 of income
+    assert row["withdrawal_roth"] == 4922.22
+    assert row["roth_balance"] == 36700.0
+    assert row["pretax_balance"] == 933500.0
+
+
+def test_roth_first_withdrawal_order(client):
+    _account(client, "401k", "retirement", "pretax", "Shaka", 100000.0)
+    _account(client, "Roth IRA", "retirement", "roth", "Shaka", 5000.0)
+    data = _plan(client, [_person("Shaka", 64, 60)], spending=1000.0, withdrawal_order="roth_first")
+
+    row = _row(data, 1)
+    # $5,000 of the $12,000 from Roth, the other $7,000 from pretax (untaxed,
+    # inside the deduction).
+    assert row["withdrawal_roth"] == 5000.0
+    assert row["withdrawal_pretax"] == 7000.0
+    assert data["withdrawal_order"] == "roth_first"
+
+    resp = client.post("/api/retirement", json={
+        "annual_return_pct": 0.0, "withdrawal_order": "pretax_last",
+        "people": [_person("Shaka", 64, 60)],
+    })
+    assert resp.status_code == 400
+
+
+def test_spending_smile_follows_blanchett_and_caps_at_one_percent(client):
+    # $100,000/yr at age 65: 0.00008·65² − 0.0125·65 − 0.0066·ln(100,000)
+    # + 0.546 = −0.44853%, so the next year's need is $99,551.47. By 75 the
+    # formula is below −1% and is capped there.
+    _account(client, "Brokerage", "investment", "taxable", "Shaka", 5000000.0)
+    spend = 100000 / 12
+    data = _plan(client, [_person("Shaka", 64, 60)], spending=spend, spending_pattern="smile")
+    by_age = {r["ages"]["Shaka"]: r["need"] for r in data["projection"]}
+    assert by_age[65] == 100000.0
+    assert by_age[66] == 99551.47
+    assert round(by_age[77] / by_age[76], 6) == 0.99
+
+    flat = _plan(client, [_person("Shaka", 64, 60)], spending=spend)
+    assert {r["need"] for r in flat["projection"][1:]} == {100000.0}
+    assert data["summary"]["balance_at_plan_end"] > flat["summary"]["balance_at_plan_end"]
+
+
+def test_spending_smile_holds_flat_before_60_and_uses_average_age(client):
+    _account(client, "Brokerage", "investment", "taxable", "Shaka", 5000000.0)
+    spend = 100000 / 12
+    # Years 1–2 average 58.5 and 59.5: no change. Year 3 averages 60.5:
+    # 0.00008·60.5² − 0.0125·60.5 − 0.0066·ln(100,000) + 0.546 = +0.658%,
+    # applied to year 4.
+    people = [_person("Shaka", 56, 50), _person("Candy", 59, 50)]
+    data = _plan(client, people, spending=spend, spending_pattern="smile")
+    needs = [r["need"] for r in data["projection"][1:5]]
+    assert needs == [100000.0, 100000.0, 100000.0, 100658.47]
+
+
+def test_response_includes_the_other_spending_pattern(client):
+    _account(client, "Brokerage", "investment", "taxable", "Shaka", 1000000.0)
+    person = [_person("Shaka", 64, 60, life_expectancy=90)]
+
+    smile = _plan(client, person, spending=6000.0, spending_pattern="smile")
+    constant = _plan(client, person, spending=6000.0)
+
+    assert smile["other_spending_pattern"]["spending_pattern"] == "constant"
+    assert constant["other_spending_pattern"]["spending_pattern"] == "smile"
+    # Each side matches running that pattern directly.
+    assert smile["other_spending_pattern"]["summary"] == constant["summary"]
+    assert smile["other_spending_pattern"]["success_pct"] == constant["monte_carlo"]["success_pct"]
+    assert constant["other_spending_pattern"]["summary"] == smile["summary"]
+    assert _plan(client, person)["other_spending_pattern"] is None
+
+
+def _grant(db_conn, account_id, unvested_value, vest_year, vested_qty=0.0, unvested_qty=100.0):
+    db_conn.execute(
+        "INSERT INTO equity_grants (account_id, award_year, grant_price, vested_quantity, "
+        "unvested_quantity, current_value, next_vest_date, as_of_date) VALUES (?, 2025, 1, ?, ?, ?, ?, '2026-12-03')",
+        (account_id, vested_qty, unvested_qty,
+         unvested_value * (vested_qty + unvested_qty) / unvested_qty, f"{vest_year}-01-27"),
+    )
+    db_conn.commit()
+
+
+def test_rsus_vest_into_the_brokerage_after_tax(client, db_conn):
+    units = client.post("/api/accounts", json={"name": "Stock Units", "type": "investment", "owner": "Shaka"}).json()
+    _grant(db_conn, units["id"], 10000.0, THIS_YEAR + 1)
+    # Half vested already: only the unvested $5,000 counts (vested value
+    # belongs in a normal balance snapshot).
+    _grant(db_conn, units["id"], 5000.0, THIS_YEAR + 2, vested_qty=100.0, unvested_qty=100.0)
+    data = _plan(client, [_person("Shaka", 50, 60)], current_balance=0.0)
+
+    assert data["rsu_vests"] == [
+        {"year": THIS_YEAR + 1, "value": 10000.0},
+        {"year": THIS_YEAR + 2, "value": 5000.0},
+    ]
+    year1, year2 = _row(data, 1), _row(data, 2)
+    assert year1["rsu_vest"] == 10000.0
+    assert year1["taxes"] == 4000.0  # 40% withheld
+    assert year1["taxable_balance"] == 6000.0
+    assert year1["taxable_basis"] == 6000.0
+    assert year1["flags"] == ["RSUs vest: 10,000 before tax"]
+    assert year2["taxable_balance"] == 9000.0
+    assert year2["withdrawal_taxable"] == 0.0  # the vest tax isn't paid twice
+
+
+def test_unvested_rsus_grow_with_returns_until_they_vest(client, db_conn):
+    units = client.post("/api/accounts", json={"name": "Stock Units", "type": "investment", "owner": "Shaka"}).json()
+    _grant(db_conn, units["id"], 10000.0, THIS_YEAR + 2)
+    data = _plan(client, [_person("Shaka", 50, 60)], current_balance=0.0,
+                 annual_return_pct=12.0, rsu_vest_tax_rate_pct=30.0)
+    # One year of growth at 1%/month before the year-2 vest.
+    assert _row(data, 2)["rsu_vest"] == round(10000 * 1.01 ** 12, 2)
+    assert _row(data, 2)["taxes"] == round(10000 * 1.01 ** 12 * 0.3, 2)

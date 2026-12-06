@@ -247,6 +247,22 @@ year in today's dollars.
   taxes, RMDs and odds. After-tax wealth is the deciding number: lifetime
   taxes aren't time-adjusted, so early tax paid from the brokerage also
   costs its lost growth.
+- **Withdrawal order.** `withdrawal_order` chooses pretax → Roth (default)
+  or Roth → pretax for spending once the brokerage is empty. The bracket
+  fill is sized after that year's spending withdrawals, and conversion tax
+  is paid from taxable, then withheld from the converted money, then pretax.
+- **Spending smile.** `spending_pattern="smile"` scales real spending each
+  drawdown year by Blanchett (2014):
+  0.00008·age² − 0.0125·age − 0.0066·ln(annual spending) + 0.546, capped at
+  ±1% a year, using the living people's average age. Held flat before 60,
+  outside the research's 60–90 range. Health insurance keeps its own growth.
+- **Unvested RSUs.** Unvested `equity_grants` feed the projection, each
+  assumed to vest in full on its `next_vest_date`. The value grows at the
+  year's return until the vest, then at the start of that year
+  `rsu_vest_tax_rate_pct` (default 40%, sell-to-cover on top of salary) is
+  withheld and the rest goes into the brokerage with that amount as basis.
+  Monte Carlo moves it with the portfolio's returns, which understates the
+  risk of holding a single stock.
 - **Spending baseline.** `GET /api/spending/baseline` estimates today's
   spending from 12 months of checking and credit card transactions, with
   medical claim reimbursements netted against Healthcare.

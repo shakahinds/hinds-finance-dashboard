@@ -148,7 +148,13 @@
   .ret-baseline .btn { padding: 0.35rem 0.8rem; font-size: 0.8rem; margin: 0.5rem 0.5rem 0 0; }
   .ret-baseline details { margin-top: 0.5rem; color: var(--muted); }
   .ret-baseline summary { cursor: pointer; }
-  .ret-year-table td, .ret-year-table th { white-space: nowrap; text-align: right; font-size: 0.8rem; padding: 0.4rem 0.45rem; }
+  .ret-year-table td, .ret-year-table th { white-space: nowrap; text-align: right; font-size: 0.8rem; padding: 0.4rem 0.4rem; }
+  .ret-year-table th { white-space: normal; vertical-align: bottom; line-height: 1.2; font-size: 0.68rem; letter-spacing: 0; }
+  .ret-year-table td:last-child { white-space: normal; min-width: 5.5rem; }
+  .ret-table-wrap { overflow-x: auto; margin-top: 0.75rem; }
+  /* macOS hides overlay scrollbars; keep one visible when the table is wider than the card. */
+  .ret-table-wrap::-webkit-scrollbar { height: 10px; }
+  .ret-table-wrap::-webkit-scrollbar-thumb { background: var(--border); border-radius: 5px; }
   .ret-year-table td:first-child, .ret-year-table th:first-child,
   .ret-year-table td:last-child, .ret-year-table th:last-child { text-align: left; }
   .ret-compare-table td, .ret-compare-table th { text-align: right; }
@@ -747,6 +753,17 @@
         <div class="stat-box"><div class="label">Balance at retirement (today's $)</div><div class="value" id="ret-at-retirement">—</div><div class="label" id="ret-at-retirement-sub"></div></div>
       </div>
 
+      <div class="card" id="ret-pattern-card" style="display:none; margin-top:1.5rem;">
+        <h2>📉 Constant spending vs. spending smile</h2>
+        <div style="overflow-x:auto;">
+          <table class="ret-compare-table">
+            <thead><tr><th></th><th id="ret-pattern-h-constant">Keeps pace with inflation</th><th id="ret-pattern-h-smile">Spending smile</th></tr></thead>
+            <tbody id="ret-pattern-tbody"></tbody>
+          </table>
+        </div>
+        <p class="file-hint">Same plan, two spending assumptions. Switch the one used everywhere else with "How spending changes through retirement" below. Amounts in today's dollars.</p>
+      </div>
+
       <div class="card" style="margin-top:1.5rem;">
         <h2>🏖️ Retirement Plan</h2>
         <form id="retirement-form" onsubmit="submitRetirement(event)">
@@ -773,6 +790,22 @@
             </div>
           </div>
           <div id="ret-baseline" class="ret-baseline" style="display:none;"></div>
+          <div class="form-row">
+            <div>
+              <label for="ret-spending-pattern">How spending changes through retirement</label>
+              <select id="ret-spending-pattern">
+                <option value="constant">Keeps pace with inflation every year</option>
+                <option value="smile">Spending smile: eases with age, as retirees actually spend</option>
+              </select>
+            </div>
+            <div>
+              <label for="ret-withdrawal-order">Once the brokerage runs out, spend from</label>
+              <select id="ret-withdrawal-order">
+                <option value="pretax_first">Pre-tax first, then Roth (usual)</option>
+                <option value="roth_first">Roth first, then pre-tax</option>
+              </select>
+            </div>
+          </div>
           <div class="form-row">
             <div>
               <label for="ret-return">Expected annual return (%)</label>
@@ -814,6 +847,12 @@
             <div>
               <label for="ret-cost-basis">Brokerage cost basis (% of today's balance you paid in)</label>
               <input type="number" id="ret-cost-basis" step="1" value="50" required>
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
+              <label for="ret-rsu-tax">Tax withheld when stock units vest (%)</label>
+              <input type="number" id="ret-rsu-tax" step="0.1" value="40" required>
             </div>
           </div>
 
@@ -877,11 +916,11 @@
       <div class="card">
         <details>
           <summary style="cursor:pointer; font-weight:600;">Year-by-year detail</summary>
-          <div style="overflow-x:auto; margin-top:0.75rem;">
+          <div class="ret-table-wrap">
             <table class="ret-year-table">
               <thead><tr>
-                <th>Year</th><th>Ages</th><th>Spending</th><th>of which health ins.</th><th>SS + other</th><th>RMD</th>
-                <th>Roth conversion</th><th>From taxable</th><th>From pre-tax</th><th>From Roth</th><th>Tax + penalty</th><th>Fed. bracket</th>
+                <th>Year</th><th>Ages</th><th>Spending</th><th>Health ins. (in spending)</th><th>SS + other income</th><th>RMD</th>
+                <th>Roth conversion</th><th>From taxable</th><th>From pre-tax</th><th>From Roth</th><th>Taxes &amp; penalties</th><th>Federal bracket</th>
                 <th>Balance (today's $)</th><th>Notes</th>
               </tr></thead>
               <tbody id="ret-year-tbody"></tbody>
@@ -2331,6 +2370,8 @@
         document.getElementById('ret-other-income').value = data.other_income_monthly;
         for (const [id, key] of HOUSEHOLD_INPUTS) document.getElementById(id).value = data[key];
         document.getElementById('ret-conv-strategy').value = data.roth_conversion_strategy;
+        document.getElementById('ret-withdrawal-order').value = data.withdrawal_order;
+        document.getElementById('ret-spending-pattern').value = data.spending_pattern;
         document.getElementById('ret-conv-bracket').value = String(data.roth_conversion_bracket_pct);
         document.getElementById('ret-conv-stop').value = data.roth_conversion_stop_age ?? '';
         renderRetirementProjection(data);
@@ -2349,6 +2390,7 @@
     ['ret-cg-tax', 'capital_gains_tax_rate_pct'],
     ['ret-cost-basis', 'taxable_cost_basis_pct'],
     ['ret-conv-amount', 'roth_conversion_annual'],
+    ['ret-rsu-tax', 'rsu_vest_tax_rate_pct'],
   ];
 
   function updateConversionInputs() {
@@ -2502,6 +2544,16 @@
       return;
     }
 
+    // Unvested stock units: not a balance yet, but the projection adds each
+    // vest to the brokerage after tax.
+    const vests = (plan && plan.rsu_vests) || [];
+    const rsuTotal = vests.reduce((sum, v) => sum + v.value, 0);
+    const rsuLine = !vests.length ? '' :
+      `<div style="margin-top:0.5rem; color:var(--muted); font-size:0.9rem;">
+        Unvested stock units: <strong>${fmt0(rsuTotal)}</strong> today, vesting
+        ${vests.map(v => `${fmtShort(v.value)} in ${v.year}`).join(', ')} — added to the brokerage in the
+        projection after ${plan.rsu_vest_tax_rate_pct}% tax at vest.
+      </div>`;
     listEl.innerHTML = `
       <h3 style="margin-bottom:0.25rem;">Pre-Tax (401k/IRA)</h3>
       ${rmdNotice}
@@ -2511,7 +2563,7 @@
       <div style="margin-top:1rem; color:var(--muted); font-size:0.9rem;">
         Taxable investable assets (brokerage — retirement-relevant, not tax-advantaged):
         <strong>${fmt0(accountsData.taxable_investable_total)}</strong>
-      </div>`;
+      </div>${rsuLine}`;
   }
 
   // Chart.js plugin: labeled vertical lines at chosen x indices.
@@ -2610,6 +2662,34 @@
 
     renderRetirementYearTable(data);
     renderConversionComparison(data);
+    renderSpendingPatternComparison(data);
+  }
+
+  function renderSpendingPatternComparison(data) {
+    const card = document.getElementById('ret-pattern-card');
+    const other = data.other_spending_pattern;
+    if (!other || !data.monte_carlo) { card.style.display = 'none'; return; }
+    const byPattern = {
+      [data.spending_pattern]: { summary: data.summary, success: data.monte_carlo.success_pct },
+      [other.spending_pattern]: { summary: other.summary, success: other.success_pct },
+    };
+    const c = byPattern.constant, s = byPattern.smile;
+    const selected = ' <span class="ret-badge">in use</span>';
+    document.getElementById('ret-pattern-h-constant').innerHTML =
+      'Keeps pace with inflation' + (data.spending_pattern === 'constant' ? selected : '');
+    document.getElementById('ret-pattern-h-smile').innerHTML =
+      'Spending smile' + (data.spending_pattern === 'smile' ? selected : '');
+    const successCell = v => `<strong style="color:${v >= 85 ? 'var(--good)' : v >= 70 ? '#f39c12' : 'var(--bad)'};">${Math.round(v)}%</strong>`;
+    const lasts = x => x.depletion_year ? `until ${x.depletion_year}` : 'through the plan';
+    const rows = [
+      ['Chance of success', successCell(c.success), successCell(s.success)],
+      ['Money lasts', lasts(c.summary), lasts(s.summary)],
+      ['After-tax wealth at the end', fmt0(c.summary.after_tax_wealth_at_plan_end_real), fmt0(s.summary.after_tax_wealth_at_plan_end_real)],
+      ['Lifetime taxes and penalties', fmt0(c.summary.lifetime_taxes_real), fmt0(s.summary.lifetime_taxes_real)],
+    ];
+    document.getElementById('ret-pattern-tbody').innerHTML =
+      rows.map(r => `<tr>${r.map((v, i) => `<td${i ? '' : ' style="text-align:left;"'}>${v}</td>`).join('')}</tr>`).join('');
+    card.style.display = 'block';
   }
 
   function renderConversionComparison(data) {
@@ -2705,19 +2785,28 @@
   }
 
   function renderRetirementYearTable(data) {
-    const cell = v => v ? fmt0(v) : '<span style="color:var(--muted);">—</span>';
+    // Compact amounts so all columns fit; hover shows the exact figure.
+    const compact = v => {
+      const a = Math.abs(v);
+      return a >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : a >= 1e3 ? `$${(v / 1e3).toFixed(1)}K` : fmt0(v);
+    };
+    const cell = v => v ? `<span title="${fmt0(v)}">${compact(v)}</span>` : '<span style="color:var(--muted);">—</span>';
     let drawdownSeen = false;
     document.getElementById('ret-year-tbody').innerHTML = data.projection.slice(1).map(p => {
       const classes = [];
-      if (p.flags.length) classes.push('flagged');
+      const warning = f => f === 'shortfall' || f.includes('penalty');
+      if (p.flags.some(warning)) classes.push('flagged');
       if (p.phase === 'drawdown' && !drawdownSeen) { classes.push('drawdown-start'); drawdownSeen = true; }
-      const notes = p.flags.map(f => f === 'shortfall' ? `⚠️ short ${fmt0(p.shortfall)}` : f).join('; ');
+      const note = f => f === 'shortfall' ? `<span style="color:var(--bad);">⚠️ short ${compact(p.shortfall)}</span>`
+        : f.startsWith('RSUs vest') ? `<span style="color:var(--muted);">RSUs vest ${compact(p.rsu_vest)}</span>`
+        : `<span style="color:var(--bad);">${f.replace(': 10% early-withdrawal penalty', ': 10% penalty')}</span>`;
+      const notes = p.flags.map(note).join('; ');
       return `<tr class="${classes.join(' ')}">
         <td>${p.year}</td><td>${rowAges(data, p).join('/')}</td>
         <td>${cell(p.need)}</td><td>${cell(p.healthcare)}</td><td>${cell(p.ss_income + p.other_income)}</td><td>${cell(p.rmd)}</td>
         <td>${cell(p.roth_conversion)}</td><td>${cell(p.withdrawal_taxable)}</td><td>${cell(p.withdrawal_pretax)}</td><td>${cell(p.withdrawal_roth)}</td>
-        <td>${cell(p.taxes + p.penalties)}</td><td>${p.phase === 'drawdown' ? `${p.federal_marginal_rate}%` : '—'}</td><td>${fmt0(p.balance_real)}</td>
-        <td style="color:var(--bad);">${notes}</td></tr>`;
+        <td>${cell(p.taxes + p.penalties)}</td><td>${p.phase === 'drawdown' ? `${p.federal_marginal_rate}%` : cell(0)}</td><td>${cell(p.balance_real)}</td>
+        <td>${notes}</td></tr>`;
     }).join('');
   }
 
@@ -2733,6 +2822,8 @@
     const payload = {
       ...Object.fromEntries(HOUSEHOLD_INPUTS.map(([id, key]) => [key, num(id)])),
       roth_conversion_strategy: document.getElementById('ret-conv-strategy').value,
+      withdrawal_order: document.getElementById('ret-withdrawal-order').value,
+      spending_pattern: document.getElementById('ret-spending-pattern').value,
       roth_conversion_bracket_pct: num('ret-conv-bracket'),
       roth_conversion_stop_age: stopRaw === '' ? null : parseInt(stopRaw),
       retirement_spending_monthly: spendingRaw === '' ? null : parseFloat(spendingRaw),
@@ -2741,7 +2832,8 @@
     };
     if (!retirementHasLinkedAccounts) payload.current_balance = num('ret-balance');
 
-    const optional = ['people', 'retirement_spending_monthly', 'roth_conversion_stop_age', 'roth_conversion_strategy'];
+    const optional = ['people', 'retirement_spending_monthly', 'roth_conversion_stop_age',
+      'roth_conversion_strategy', 'withdrawal_order', 'spending_pattern'];
     const scalars = Object.entries(payload).filter(([k]) => !optional.includes(k));
     const badPerson = payload.people.find(p => p.retirement_age == null);
     if (scalars.some(([, v]) => isNaN(v)) || !payload.people.length || badPerson) {
