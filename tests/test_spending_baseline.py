@@ -50,10 +50,13 @@ def test_counts_spending_once_and_skips_transfers(client):
     _txn(client, checking, 1, "Zelle Payment To Cano Plumbing", -250.0, "Transfer")
     _txn(client, checking, 1, "Metro Mortgage ACH", -2000.0, "Rent/Mortgage")
     _txn(client, checking, 1, "Payroll", 5000.0, "Income")
+    _txn(client, checking, 1, "Zelle Payment To Pat Rivera", -1320.0, "Rental Property Expenses")
     _txn(client, checking, 1, "Venmo cashout", 40.0, "Uncategorized")
     _txn(client, savings, 1, "Withdrawal", -700.0, "Uncategorized")
-    # Two months ago: 670.
+    # Two months ago: 670 + 500 doctor − 500 reimbursed = 670.
     _txn(client, checking, 2, "Restaurant", -670.0, "Dining")
+    _txn(client, card, 2, "Dr Kong clinic", 500.0, "Healthcare")
+    _txn(client, checking, 2, "Healthwise Claim Paid", 500.0, "Medical Claim Reimbursement")
     # Outside the window: the current month and 13 months ago.
     _txn(client, checking, 0, "This month", -999.0, "Dining")
     _txn(client, checking, 13, "Too old", -999.0, "Dining")
@@ -73,7 +76,7 @@ def test_counts_spending_once_and_skips_transfers(client):
     by_category = {c["category"]: c["average_monthly"] for c in data["by_category"]}
     assert by_category == {
         "Rent/Mortgage": 1000.0, "Dining": 335.0, "Transfer": 125.0,
-        "Groceries": 50.0, "Shopping": -10.0,
+        "Groceries": 50.0, "Shopping": -10.0, "Healthcare": 0.0,
     }
     assert data["emergency_fund"] is None
 

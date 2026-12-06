@@ -1961,14 +1961,21 @@ _CARD_PAYMENT_RE = re.compile(
 )
 _PERSON_PAYMENT_RE = re.compile(r"payment to |zelle|apple cash sent|cash app|venmo", re.I)
 MORTGAGE_CATEGORY = "Rent/Mortgage"
+# Income-flagged reimbursement categories, netted against the spending
+# category they pay back.
+REIMBURSEMENT_CATEGORIES = {"Medical Claim Reimbursement": "Healthcare"}
+# Costs of the rental property: paid for by its rent, not household spending.
+NON_HOUSEHOLD_CATEGORIES = {"Rental Property Expenses"}
 
 
 @app.get("/api/spending/baseline")
 def spending_baseline(conn: sqlite3.Connection = Depends(get_db)):
     """Monthly household spending over the last 12 complete calendar months.
 
-    Counts checking outflows and credit card charges (net of card refunds),
-    excluding income categories, card payments, and Transfer-category moves
+    Counts checking outflows and credit card charges (net of card refunds and
+    of reimbursements such as medical claims, which reduce their category),
+    excluding other income categories, rental property expenses, card
+    payments, and Transfer-category moves
     that aren't payments to people. Savings, brokerage, and loan accounts are
     left out: their flows are transfers, interest, and principal. Checking
     deposits never reduce spending.
@@ -1995,7 +2002,13 @@ def spending_baseline(conn: sqlite3.Connection = Depends(get_db)):
     excluded_transfers = 0.0
     for r in rows:
         category = r["category"] or "Uncategorized"
-        if category in income_categories:
+        if category in REIMBURSEMENT_CATEGORIES:
+            refund = r["amount"] if r["type"] == "checking" else -r["amount"]
+            month = by_month.setdefault(r["date"][:7], {})
+            target = REIMBURSEMENT_CATEGORIES[category]
+            month[target] = month.get(target, 0.0) - refund
+            continue
+        if category in income_categories or category in NON_HOUSEHOLD_CATEGORIES:
             continue
         if r["type"] == "checking" and r["amount"] > 0:
             continue
