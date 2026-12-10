@@ -50,9 +50,7 @@ def test_counts_spending_once_and_skips_transfers(client):
     _txn(client, checking, 1, "Zelle Payment To Cano Plumbing", -250.0, "Transfer")
     _txn(client, checking, 1, "Metro Mortgage ACH", -2000.0, "Rent/Mortgage")
     _txn(client, checking, 1, "Payroll", 5000.0, "Income")
-    _txn(
-        client, checking, 1, "Zelle Payment To Pat Rivera", -1320.0, "Rental Property Expenses"
-    )
+    _txn(client, checking, 1, "Zelle Payment To Pat Rivera", -1320.0, "Rental Property Expenses")
     _txn(client, checking, 1, "Venmo cashout", 40.0, "Uncategorized")
     _txn(client, savings, 1, "Withdrawal", -700.0, "Uncategorized")
     # Two months ago: 670 + 500 doctor − 500 reimbursed = 670.
