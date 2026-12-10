@@ -98,6 +98,19 @@ def seed(client) -> None:
             )
 
     this_year = date.today().year
+    # No endpoint creates equity grants, so write them straight into the
+    # database the app is using, which is the one this script is creating.
+    rsu_plan = account("Alex RSU Plan", "investment", "Alex", "taxable")
+    with database.get_db() as conn:
+        conn.executemany(
+            """INSERT INTO equity_grants (account_id, award_year, grant_price, vested_quantity,
+                   unvested_quantity, current_value, next_vest_date, as_of_date)
+               VALUES (?, ?, 180, 0, ?, ?, ?, ?)""",
+            [
+                (rsu_plan, this_year - 1, 150, 30000, f"{this_year + 1}-03-15", str(date.today())),
+                (rsu_plan, this_year, 200, 40000, f"{this_year + 2}-03-15", str(date.today())),
+            ],
+        )
     post(
         "/api/retirement",
         {

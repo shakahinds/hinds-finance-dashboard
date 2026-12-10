@@ -360,6 +360,7 @@ class RetirementProjectionYear(BaseModel):
     other_income: float = 0.0
     rmd: float = 0.0
     rsu_vest: float = 0.0
+    rsu_vest_after_tax: float = 0.0  # the part of rsu_vest added to taxable
     roth_conversion: float = 0.0
     ordinary_income: float = 0.0
     federal_marginal_rate: float = 0.0
@@ -788,6 +789,7 @@ _FLOW_KEYS = (
     "other_income",
     "rmd",
     "rsu_vest",
+    "rsu_vest_after_tax",
     "roth_conversion",
     "ordinary_income",
     "withdrawal_taxable",
@@ -1138,6 +1140,7 @@ def compute_projection(
                     "other_income": other,
                     "rmd": rmd_total,
                     "rsu_vest": rsu_vest,
+                    "rsu_vest_after_tax": rsu_vest - rsu_tax,
                     "roth_conversion": conversion,
                     "ordinary_income": ordinary_income,
                     "withdrawal_taxable": wd_taxable,
