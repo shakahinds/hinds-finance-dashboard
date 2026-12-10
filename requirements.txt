@@ -4,4 +4,3 @@ python-multipart
 pydantic>=2.10.0
 pdfplumber>=0.11.0
 openpyxl>=3.1.0
-# Dev/test-only: fpdf2 is used to generate PDF fixtures when testing, not needed at runtime.

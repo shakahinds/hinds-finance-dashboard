@@ -1,0 +1,11 @@
+-r requirements.txt
+# Tests
+pytest==8.4.2
+pytest-cov==7.1.0
+httpx==0.28.1
+fpdf2==2.8.4
+# Gates (see .pre-commit-config.yaml and .github/workflows/ci.yml)
+ruff==0.17.6
+mypy==1.19.1
+diff-cover==10.0.0
+pre-commit==4.3.0

@@ -6,3 +6,5 @@ data/*.db
 .DS_Store
 .env
 .opencode_task_*.txt
+.coverage
+coverage.xml

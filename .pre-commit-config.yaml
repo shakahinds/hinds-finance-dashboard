@@ -1,0 +1,15 @@
+# Install once per checkout (worktrees included): .venv/bin/pre-commit install
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+  # Secret scanning (gitleaks) runs in CI; its pre-commit hook builds Go from source.
+  - repo: local
+    hooks:
+      - id: no-private-data
+        name: no databases or .env files
+        entry: Databases and .env files hold family data and secrets; never commit them.
+        language: fail
+        files: '(\.db|\.sqlite3?|(^|/)\.env)$'
