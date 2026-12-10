@@ -8,3 +8,5 @@ data/*.db
 .opencode_task_*.txt
 .coverage
 coverage.xml
+# Household-specific categorization rules (merchants, addresses, account digits); local only.
+scripts/seed_category_rules.py
