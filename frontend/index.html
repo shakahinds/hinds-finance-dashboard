@@ -2583,18 +2583,22 @@
     id: 'retMarkers',
     afterDatasetsDraw(chart, _args, opts) {
       const { ctx, chartArea, scales } = chart;
-      // Stagger labels that would overlap a nearby marker's label.
+      // Put each label on the first line where it overlaps no label already drawn.
       const placed = [];
       (opts.markers || []).map(m => ({ ...m, x: scales.x.getPixelForValue(m.index) }))
         .sort((a, b) => a.x - b.x)
         .forEach(m => {
-          const level = placed.filter(p => Math.abs(p.x - m.x) < 110).length;
-          placed.push(m);
           ctx.save();
           ctx.strokeStyle = m.color; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
           ctx.beginPath(); ctx.moveTo(m.x, chartArea.top); ctx.lineTo(m.x, chartArea.bottom); ctx.stroke();
           ctx.setLineDash([]); ctx.fillStyle = m.color; ctx.font = '11px -apple-system, sans-serif';
           ctx.textAlign = m.x > chartArea.right - 120 ? 'right' : 'left';
+          const width = ctx.measureText(m.label).width;
+          const x0 = ctx.textAlign === 'left' ? m.x + 4 : m.x - 4 - width;
+          const box = { x0: x0 - 4, x1: x0 + width + 4 };
+          let level = 0;
+          while (placed.some(p => p.level === level && p.x0 < box.x1 && box.x0 < p.x1)) level++;
+          placed.push({ ...box, level });
           ctx.fillText(m.label, m.x + (ctx.textAlign === 'left' ? 4 : -4), chartArea.top + 12 + level * 13);
           ctx.restore();
         });
@@ -2626,6 +2630,14 @@
     if (summary.depletion_year) {
       markers.push({ index: idxOfYear(summary.depletion_year), label: 'Money runs out', color: '#ff453a' });
     }
+    // RSU vests come from the projection rows, which already move stale or
+    // undated vests to next year and drop vests after the plan ends.
+    let rsuMarkers = 0;
+    projection.forEach((p, i) => {
+      if (i === 0 || !(p.rsu_vest_after_tax > 0)) return;
+      markers.push({ index: i, label: `RSUs vest +${fmtShort(p.rsu_vest_after_tax * scale(i))}`, color: '#1abc9c' });
+      rsuMarkers++;
+    });
 
     const stacked = (label, key, color) => ({
       label, data: projection.map((p, i) => p[key] * scale(i)),
@@ -2670,7 +2682,8 @@
     const names = data.people.map(p => p.name).join('/');
     document.getElementById('ret-chart-note').textContent =
       `Ages shown as ${names}. ${nominal ? 'Nominal dollars.' : `Today's dollars (${data.inflation_pct}% inflation).`}` +
-      (mc ? ` Dashed lines: median and 10th-percentile outcome of ${mc.runs.toLocaleString()} simulated markets.` : '');
+      (mc ? ` Dashed lines: median and 10th-percentile outcome of ${mc.runs.toLocaleString()} simulated markets.` : '') +
+      (rsuMarkers ? ' RSU markers show the amount added to the brokerage after tax at vest.' : '');
 
     renderRetirementYearTable(data);
     renderConversionComparison(data);
