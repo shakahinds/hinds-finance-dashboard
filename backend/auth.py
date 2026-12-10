@@ -19,17 +19,17 @@ IDLE_TIMEOUT_MINUTES = 5  # sliding inactivity window — real financial data li
 def hash_password(password: str, salt: Optional[str] = None) -> tuple[str, str]:
     """Return (password_hash_hex, salt_hex). Generates a new salt if none given."""
     salt_bytes = bytes.fromhex(salt) if salt else os.urandom(16)
-    digest = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt_bytes, PBKDF2_ITERATIONS
-    )
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_bytes, PBKDF2_ITERATIONS)
     return digest.hex(), salt_bytes.hex()
 
 
 def verify_password(password: str, password_hash: str, salt: str) -> bool:
     candidate_hash, _ = hash_password(password, salt)
-    return secrets.compare_digest(candidate_hash, password_hash) if hasattr(
-        secrets, "compare_digest"
-    ) else candidate_hash == password_hash
+    return (
+        secrets.compare_digest(candidate_hash, password_hash)
+        if hasattr(secrets, "compare_digest")
+        else candidate_hash == password_hash
+    )
 
 
 def authenticate(conn: sqlite3.Connection, username: str, password: str) -> bool:

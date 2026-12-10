@@ -34,6 +34,7 @@ def _snapshot(client, account_id, balance, month="2025-11"):
 # GET /api/retirement/accounts
 # ---------------------------------------------------------------------------
 
+
 def test_retirement_accounts_includes_account_without_snapshot(client):
     acct = _create_account(client, "Summit Trad IRA", "retirement", "pretax", "Shaka")
 
@@ -131,9 +132,7 @@ def test_derived_balance_ignores_manual_current_balance(client):
     acct = _create_account(client, "401k", "retirement", "pretax")
     _snapshot(client, acct["id"], 80000.0)
 
-    resp = client.post(
-        "/api/retirement", json={**ASSUMPTIONS, "current_balance": 999999.0}
-    )
+    resp = client.post("/api/retirement", json={**ASSUMPTIONS, "current_balance": 999999.0})
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["balance_derived"] is True
@@ -144,9 +143,7 @@ def test_manual_fallback_when_no_retirement_or_investment_accounts(client):
     # A checking account exists but no retirement/investment accounts at all.
     _create_account(client, "Metro Checking", "checking", "taxable")
 
-    resp = client.post(
-        "/api/retirement", json={**ASSUMPTIONS, "current_balance": 5000.0}
-    )
+    resp = client.post("/api/retirement", json={**ASSUMPTIONS, "current_balance": 5000.0})
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["balance_derived"] is False
@@ -162,15 +159,14 @@ def test_manual_fallback_when_no_retirement_or_investment_accounts(client):
 # Tax-aware projection: buckets, effective tax rate, RMD timing
 # ---------------------------------------------------------------------------
 
+
 def test_projection_reports_bucket_split_and_after_tax(client):
     k401 = _create_account(client, "401k", "retirement", "pretax")
     roth = _create_account(client, "Roth IRA", "retirement", "roth")
     _snapshot(client, k401["id"], 100000.0)
     _snapshot(client, roth["id"], 50000.0)
 
-    resp = client.post(
-        "/api/retirement", json={**ASSUMPTIONS, "heir_tax_rate_pct": 25.0}
-    )
+    resp = client.post("/api/retirement", json={**ASSUMPTIONS, "heir_tax_rate_pct": 25.0})
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["heir_tax_rate_pct"] == 25.0
@@ -178,14 +174,17 @@ def test_projection_reports_bucket_split_and_after_tax(client):
     for year in data["projection"]:
         # Buckets always sum to the total (taxable only fills from
         # reinvested after-tax RMDs here).
-        assert abs(
-            year["pretax_balance"] + year["roth_balance"] + year["taxable_balance"]
-            - year["balance"]
-        ) < 0.02
+        assert (
+            abs(
+                year["pretax_balance"]
+                + year["roth_balance"]
+                + year["taxable_balance"]
+                - year["balance"]
+            )
+            < 0.02
+        )
         # After-tax figure is purely display math on the pretax bucket.
-        assert abs(
-            year["pretax_balance_after_tax"] - year["pretax_balance"] * 0.75
-        ) < 0.02
+        assert abs(year["pretax_balance_after_tax"] - year["pretax_balance"] * 0.75) < 0.02
 
     # Roth bucket receives no contributions; it only compounds.
     first, second = data["projection"][0], data["projection"][1]
@@ -195,9 +194,7 @@ def test_projection_reports_bucket_split_and_after_tax(client):
 
 
 def test_tax_assumption_defaults(client):
-    resp = client.post(
-        "/api/retirement", json={**ASSUMPTIONS, "current_balance": 1000.0}
-    )
+    resp = client.post("/api/retirement", json={**ASSUMPTIONS, "current_balance": 1000.0})
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert (data["state_tax_rate_pct"], data["heir_tax_rate_pct"]) == (5.5, 24.0)
@@ -226,10 +223,12 @@ def test_nominal_accumulation_unchanged_by_tax_rate(client):
     _snapshot(client, acct["id"], 100000.0)
 
     low = client.post(
-        "/api/retirement", json={**ASSUMPTIONS, "state_tax_rate_pct": 1.0, "heir_tax_rate_pct": 10.0}
+        "/api/retirement",
+        json={**ASSUMPTIONS, "state_tax_rate_pct": 1.0, "heir_tax_rate_pct": 10.0},
     ).json()
     high = client.post(
-        "/api/retirement", json={**ASSUMPTIONS, "state_tax_rate_pct": 9.0, "heir_tax_rate_pct": 40.0}
+        "/api/retirement",
+        json={**ASSUMPTIONS, "state_tax_rate_pct": 9.0, "heir_tax_rate_pct": 40.0},
     ).json()
     working = lambda data: [y["balance"] for y in data["projection"] if y["age"] <= 65]
     assert len(working(low)) == 16

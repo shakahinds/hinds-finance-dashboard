@@ -184,8 +184,14 @@ def test_contributions_route_to_each_persons_buckets_until_they_retire(client):
     # Shaka works through the year he turns 47 (one more year); Candy is
     # already retired. 0% return, so year 1 just adds 12 months.
     people = [
-        _person("Shaka", 46, 47, contrib_pretax_monthly=1000, contrib_roth_monthly=200,
-                contrib_taxable_monthly=300),
+        _person(
+            "Shaka",
+            46,
+            47,
+            contrib_pretax_monthly=1000,
+            contrib_roth_monthly=200,
+            contrib_taxable_monthly=300,
+        ),
         _person("Candy", 46, 40, contrib_pretax_monthly=999),
     ]
     data = _plan(client, people, current_balance=0.0)
@@ -206,7 +212,7 @@ def test_social_security_starts_at_claim_age_and_inflates(client):
     by_age = {r["ages"]["Shaka"]: r for r in data["projection"]}
     assert by_age[66]["ss_income"] == 0.0
     # Age 67 is row 7 → 6 years of inflation.
-    assert by_age[67]["ss_income"] == round(24000 * 1.03 ** 6, 2)
+    assert by_age[67]["ss_income"] == round(24000 * 1.03**6, 2)
 
 
 def test_social_security_reduces_withdrawals_and_coverage_is_reported(client):
@@ -252,7 +258,8 @@ def test_account_with_unknown_owner_counts_under_first_person(client):
     data = _plan(client, [_person("Shaka", 50, 60), _person("Candy", 50, 60)])
 
     assert {p["name"]: p["pretax_total"] for p in data["people"]} == {
-        "Shaka": 40000.0, "Candy": 0.0,
+        "Shaka": 40000.0,
+        "Candy": 0.0,
     }
     accounts = client.get("/api/retirement/accounts").json()["accounts"]
     entry = next(a for a in accounts if a["id"] == joint["id"])
@@ -276,9 +283,7 @@ def test_invalid_people_are_rejected(client):
         [_person("Shaka", 50, 60, life_expectancy=40)],
     ]
     for people in bad:
-        resp = client.post(
-            "/api/retirement", json={"annual_return_pct": 6.0, "people": people}
-        )
+        resp = client.post("/api/retirement", json={"annual_return_pct": 6.0, "people": people})
         assert resp.status_code == 400, people
 
 
@@ -307,6 +312,7 @@ def test_legacy_assumptions_row_migrates_to_two_people(test_db, db_conn):
 # Monte Carlo
 # ---------------------------------------------------------------------------
 
+
 def test_zero_volatility_monte_carlo_matches_deterministic_result(client):
     _account(client, "Brokerage", "investment", "taxable", "Shaka", 100000.0)
     person = [_person("Shaka", 60, 60, life_expectancy=70)]
@@ -327,8 +333,9 @@ def test_volatility_produces_partial_success_reproducibly(client):
     person = [_person("Shaka", 60, 60, life_expectancy=95)]
     # ~4% initial withdrawal with a 6% mean return: survives on average but
     # not in bad sequences.
-    kwargs = dict(spending=3500.0, annual_return_pct=6.0, inflation_pct=2.5,
-                  return_volatility_pct=15.0)
+    kwargs = dict(
+        spending=3500.0, annual_return_pct=6.0, inflation_pct=2.5, return_volatility_pct=15.0
+    )
 
     first = _plan(client, person, **kwargs)
     second = _plan(client, person, **kwargs)
@@ -346,6 +353,7 @@ def test_volatility_produces_partial_success_reproducibly(client):
 # Pre-Medicare health insurance, capital gains, Roth conversions
 # ---------------------------------------------------------------------------
 
+
 def test_pre_medicare_health_insurance_from_household_retirement_until_65(client):
     _account(client, "Brokerage", "investment", "taxable", "Shaka", 1000000.0)
     people = [
@@ -361,8 +369,8 @@ def test_pre_medicare_health_insurance_from_household_retirement_until_65(client
     assert by_age[62]["healthcare"] == 0.0
     # Age 63-64: both retired; premiums inflate from today (10%/yr).
     assert by_age[63]["phase"] == "drawdown"
-    assert by_age[63]["healthcare"] == round((12000 + 9600) * 1.1 ** 2, 2)
-    assert by_age[64]["need"] == round((12000 + 9600) * 1.1 ** 3, 2)
+    assert by_age[63]["healthcare"] == round((12000 + 9600) * 1.1**2, 2)
+    assert by_age[64]["need"] == round((12000 + 9600) * 1.1**3, 2)
     # Medicare from the year they turn 65.
     assert by_age[65]["healthcare"] == 0.0
 
@@ -373,8 +381,13 @@ def test_household_retirement_waits_for_the_working_spouse(client):
     _account(client, "Candy IRA", "retirement", "pretax", "Candy", 500000.0)
     _account(client, "Brokerage", "investment", "taxable", "Shaka", 500000.0)
     people = [_person("Shaka", 46, 47), _person("Candy", 45, 40)]
-    data = _plan(client, people, spending=1000.0, roth_conversion_strategy="fill_bracket",
-                 roth_conversion_bracket_pct=12)
+    data = _plan(
+        client,
+        people,
+        spending=1000.0,
+        roth_conversion_strategy="fill_bracket",
+        roth_conversion_bracket_pct=12,
+    )
 
     year1, year2 = _row(data, 1), _row(data, 2)
     assert (year1["phase"], year1["need"], year1["roth_conversion"]) == ("accumulation", 0.0, 0.0)
@@ -388,8 +401,11 @@ def test_capital_gains_tax_on_the_gain_share_of_brokerage_withdrawals(client):
     # Half of the $100k is gain: each $1 withdrawn nets 1 − 0.5 × 20% = $0.90.
     _account(client, "Brokerage", "investment", "taxable", "Shaka", 100000.0)
     data = _plan(
-        client, [_person("Shaka", 64, 60)], spending=750.0,
-        capital_gains_tax_rate_pct=20.0, taxable_cost_basis_pct=50.0,
+        client,
+        [_person("Shaka", 64, 60)],
+        spending=750.0,
+        capital_gains_tax_rate_pct=20.0,
+        taxable_cost_basis_pct=50.0,
     )
 
     row = _row(data, 1)
@@ -403,8 +419,12 @@ def test_capital_gains_tax_on_the_gain_share_of_brokerage_withdrawals(client):
 def test_fill_bracket_conversion_single_vs_joint(client):
     _account(client, "Shaka 401k", "retirement", "pretax", "Shaka", 1000000.0)
     _account(client, "Brokerage", "investment", "taxable", "Shaka", 100000.0)
-    plan = dict(spending=0.0, roth_conversion_strategy="fill_bracket",
-                roth_conversion_bracket_pct=12, taxable_cost_basis_pct=100.0)
+    plan = dict(
+        spending=0.0,
+        roth_conversion_strategy="fill_bracket",
+        roth_conversion_bracket_pct=12,
+        taxable_cost_basis_pct=100.0,
+    )
 
     single = _plan(client, [_person("Shaka", 60, 55)], **plan)
     row = _row(single, 1)
@@ -428,8 +448,14 @@ def test_conversions_leave_room_for_social_security_and_stop_at_stop_age(client)
     _account(client, "401k", "retirement", "pretax", "Shaka", 1000000.0)
     _account(client, "Brokerage", "investment", "taxable", "Shaka", 100000.0)
     person = _person("Shaka", 60, 55, ss_claim_age=62, ss_monthly_benefit=1000)
-    data = _plan(client, [person], spending=0.0, roth_conversion_strategy="fill_bracket",
-                 roth_conversion_bracket_pct=12, roth_conversion_stop_age=63)
+    data = _plan(
+        client,
+        [person],
+        spending=0.0,
+        roth_conversion_strategy="fill_bracket",
+        roth_conversion_bracket_pct=12,
+        roth_conversion_stop_age=63,
+    )
 
     by_age = {r["ages"]["Shaka"]: r for r in data["projection"]}
     assert by_age[61]["roth_conversion"] == 66500.0
@@ -443,8 +469,9 @@ def test_fixed_conversion_splits_by_pretax_balance(client):
     _account(client, "Candy IRA", "retirement", "pretax", "Candy", 100000.0)
     _account(client, "Brokerage", "investment", "taxable", "Shaka", 100000.0)
     people = [_person("Shaka", 60, 55), _person("Candy", 60, 55)]
-    data = _plan(client, people, spending=0.0, roth_conversion_strategy="fixed",
-                 roth_conversion_annual=40000)
+    data = _plan(
+        client, people, spending=0.0, roth_conversion_strategy="fixed", roth_conversion_annual=40000
+    )
 
     row = _row(data, 1)
     assert row["roth_conversion"] == 40000.0
@@ -457,8 +484,12 @@ def test_conversion_comparison_depends_on_the_heirs_tax_rate(client):
     _account(client, "401k", "retirement", "pretax", "Shaka", 66500.0)
     _account(client, "Brokerage", "investment", "taxable", "Shaka", 100000.0)
     person = [_person("Shaka", 60, 55, life_expectancy=61)]
-    plan = dict(spending=0.0, roth_conversion_strategy="fill_bracket",
-                roth_conversion_bracket_pct=12, taxable_cost_basis_pct=100.0)
+    plan = dict(
+        spending=0.0,
+        roth_conversion_strategy="fill_bracket",
+        roth_conversion_bracket_pct=12,
+        taxable_cost_basis_pct=100.0,
+    )
 
     heirs_22 = _plan(client, person, heir_tax_rate_pct=22.0, **plan)
     assert heirs_22["summary"]["after_tax_wealth_at_plan_end_real"] == 160700.0  # 66,500 + 94,200
@@ -481,8 +512,13 @@ def test_bracket_fill_leaves_room_for_pretax_spending_withdrawals(client):
     # tax is withheld from the converted money, so income tops out at the
     # 12% bracket instead of stacking into 22%.
     _account(client, "401k", "retirement", "pretax", "Shaka", 1000000.0)
-    data = _plan(client, [_person("Shaka", 64, 60)], spending=2000.0,
-                 roth_conversion_strategy="fill_bracket", roth_conversion_bracket_pct=12)
+    data = _plan(
+        client,
+        [_person("Shaka", 64, 60)],
+        spending=2000.0,
+        roth_conversion_strategy="fill_bracket",
+        roth_conversion_bracket_pct=12,
+    )
 
     row = _row(data, 1)
     assert row["withdrawal_pretax"] == 24877.78
@@ -507,10 +543,14 @@ def test_roth_first_withdrawal_order(client):
     assert row["withdrawal_pretax"] == 7000.0
     assert data["withdrawal_order"] == "roth_first"
 
-    resp = client.post("/api/retirement", json={
-        "annual_return_pct": 0.0, "withdrawal_order": "pretax_last",
-        "people": [_person("Shaka", 64, 60)],
-    })
+    resp = client.post(
+        "/api/retirement",
+        json={
+            "annual_return_pct": 0.0,
+            "withdrawal_order": "pretax_last",
+            "people": [_person("Shaka", 64, 60)],
+        },
+    )
     assert resp.status_code == 400
 
 
@@ -563,14 +603,21 @@ def _grant(db_conn, account_id, unvested_value, vest_year, vested_qty=0.0, unves
     db_conn.execute(
         "INSERT INTO equity_grants (account_id, award_year, grant_price, vested_quantity, "
         "unvested_quantity, current_value, next_vest_date, as_of_date) VALUES (?, 2025, 1, ?, ?, ?, ?, '2026-12-03')",
-        (account_id, vested_qty, unvested_qty,
-         unvested_value * (vested_qty + unvested_qty) / unvested_qty, f"{vest_year}-01-27"),
+        (
+            account_id,
+            vested_qty,
+            unvested_qty,
+            unvested_value * (vested_qty + unvested_qty) / unvested_qty,
+            f"{vest_year}-01-27",
+        ),
     )
     db_conn.commit()
 
 
 def test_rsus_vest_into_the_brokerage_after_tax(client, db_conn):
-    units = client.post("/api/accounts", json={"name": "Stock Units", "type": "investment", "owner": "Shaka"}).json()
+    units = client.post(
+        "/api/accounts", json={"name": "Stock Units", "type": "investment", "owner": "Shaka"}
+    ).json()
     _grant(db_conn, units["id"], 10000.0, THIS_YEAR + 1)
     # Half vested already: only the unvested $5,000 counts (vested value
     # belongs in a normal balance snapshot).
@@ -592,13 +639,20 @@ def test_rsus_vest_into_the_brokerage_after_tax(client, db_conn):
 
 
 def test_unvested_rsus_grow_with_returns_until_they_vest(client, db_conn):
-    units = client.post("/api/accounts", json={"name": "Stock Units", "type": "investment", "owner": "Shaka"}).json()
+    units = client.post(
+        "/api/accounts", json={"name": "Stock Units", "type": "investment", "owner": "Shaka"}
+    ).json()
     _grant(db_conn, units["id"], 10000.0, THIS_YEAR + 2)
-    data = _plan(client, [_person("Shaka", 50, 60)], current_balance=0.0,
-                 annual_return_pct=12.0, rsu_vest_tax_rate_pct=30.0)
+    data = _plan(
+        client,
+        [_person("Shaka", 50, 60)],
+        current_balance=0.0,
+        annual_return_pct=12.0,
+        rsu_vest_tax_rate_pct=30.0,
+    )
     # One year of growth at 1%/month before the year-2 vest.
-    assert _row(data, 2)["rsu_vest"] == round(10000 * 1.01 ** 12, 2)
-    assert _row(data, 2)["taxes"] == round(10000 * 1.01 ** 12 * 0.3, 2)
+    assert _row(data, 2)["rsu_vest"] == round(10000 * 1.01**12, 2)
+    assert _row(data, 2)["taxes"] == round(10000 * 1.01**12 * 0.3, 2)
 
 
 def test_guardrail_cuts_spending_while_portfolio_is_below_trigger(client):
@@ -607,8 +661,14 @@ def test_guardrail_cuts_spending_while_portfolio_is_below_trigger(client):
     # spending goal is cut 10% to $10,800; health insurance isn't cut.
     _account(client, "Brokerage", "investment", "taxable", "Shaka", 100000.0)
     person = [_person("Shaka", 60, 60, pre_medicare_health_monthly=100)]
-    data = _plan(client, person, spending=1000.0, guardrail_trigger_pct=20, guardrail_cut_pct=10,
-                 healthcare_inflation_pct=0.0)
+    data = _plan(
+        client,
+        person,
+        spending=1000.0,
+        guardrail_trigger_pct=20,
+        guardrail_cut_pct=10,
+        healthcare_inflation_pct=0.0,
+    )
 
     assert [_row(data, i)["need"] for i in (1, 2, 3)] == [13200.0, 13200.0, 12000.0]
     assert _row(data, 3)["flags"] == ["Guardrail: spending cut 10%"]

@@ -13,10 +13,10 @@ from backend.main import (
     _year_for_line_month,
 )
 
-
 # ---------------------------------------------------------------------------
 # _extract_pdf_statement_period
 # ---------------------------------------------------------------------------
+
 
 def test_extract_period_mmm_d_yyyy_to_format():
     text = "Metro Statement\nJanuary 1, 2024 to January 31, 2024\nAccount ...3333"
@@ -46,6 +46,7 @@ def test_extract_period_none_when_absent():
 # _year_for_line_month (Dec->Jan rollover logic)
 # ---------------------------------------------------------------------------
 
+
 def test_year_single_year_statement():
     period = (3, 2023, 3, 2023)
     assert _year_for_line_month(3, period, default_year=2026) == 2023
@@ -66,6 +67,7 @@ def test_year_falls_back_to_default_without_period():
 # ---------------------------------------------------------------------------
 # _parse_pdf_statement_line with a statement period
 # ---------------------------------------------------------------------------
+
 
 def test_parse_line_uses_statement_year_not_current_year():
     parsed = _parse_pdf_statement_line(

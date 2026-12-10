@@ -57,12 +57,8 @@ def test_create_account_rejects_invalid_tax_treatment(client):
 
 
 def test_patch_account_tax_treatment(client):
-    created = client.post(
-        "/api/accounts", json={"name": "401k Test", "type": "retirement"}
-    ).json()
-    resp = client.patch(
-        f"/api/accounts/{created['id']}", json={"tax_treatment": "pretax"}
-    )
+    created = client.post("/api/accounts", json={"name": "401k Test", "type": "retirement"}).json()
+    resp = client.patch(f"/api/accounts/{created['id']}", json={"tax_treatment": "pretax"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["tax_treatment"] == "pretax"
 
@@ -71,9 +67,7 @@ def test_patch_account_rejects_invalid_tax_treatment(client):
     created = client.post(
         "/api/accounts", json={"name": "401k Test 2", "type": "retirement"}
     ).json()
-    resp = client.patch(
-        f"/api/accounts/{created['id']}", json={"tax_treatment": "sideways"}
-    )
+    resp = client.patch(f"/api/accounts/{created['id']}", json={"tax_treatment": "sideways"})
     assert resp.status_code == 400
 
 
@@ -82,8 +76,6 @@ def test_patch_account_can_clear_tax_treatment(client):
         "/api/accounts",
         json={"name": "Clearable", "type": "savings", "tax_treatment": "taxable"},
     ).json()
-    resp = client.patch(
-        f"/api/accounts/{created['id']}", json={"tax_treatment": None}
-    )
+    resp = client.patch(f"/api/accounts/{created['id']}", json={"tax_treatment": None})
     assert resp.status_code == 200, resp.text
     assert resp.json()["tax_treatment"] is None

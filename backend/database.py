@@ -523,9 +523,7 @@ def _migrate_retirement_people(conn: sqlite3.Connection) -> None:
     """
     if conn.execute("SELECT 1 FROM retirement_people LIMIT 1").fetchone():
         return
-    row = conn.execute(
-        "SELECT * FROM retirement_assumptions ORDER BY id DESC LIMIT 1"
-    ).fetchone()
+    row = conn.execute("SELECT * FROM retirement_assumptions ORDER BY id DESC LIMIT 1").fetchone()
     if row is None:
         return
     birth_year = datetime.now().year - row["current_age"]
@@ -553,9 +551,7 @@ def _migrate_sessions_last_active_at(conn: sqlite3.Connection) -> None:
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(sessions)")}
     if "last_active_at" not in columns:
         conn.execute("ALTER TABLE sessions ADD COLUMN last_active_at TEXT")
-        conn.execute(
-            "UPDATE sessions SET last_active_at = created_at WHERE last_active_at IS NULL"
-        )
+        conn.execute("UPDATE sessions SET last_active_at = created_at WHERE last_active_at IS NULL")
 
 
 def init_db() -> None:
@@ -600,9 +596,7 @@ def _seed_users(conn: sqlite3.Connection) -> None:
         ("candy", "Candy", os.environ.get("FINANCE_PIN_CANDY")),
     ]
     for username, display_name, password in seeds:
-        exists = conn.execute(
-            "SELECT 1 FROM users WHERE username = ?", (username,)
-        ).fetchone()
+        exists = conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone()
         if exists or not password:
             continue
         password_hash, salt = hash_password(password)

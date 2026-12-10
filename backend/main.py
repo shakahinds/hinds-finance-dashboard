@@ -14,7 +14,6 @@ from typing import Optional
 
 import openpyxl
 import pdfplumber
-
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -59,6 +58,7 @@ def normalize_date(raw: str) -> str:
 # ---------------------------------------------------------------------------
 # Lifespan / app setup
 # ---------------------------------------------------------------------------
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -117,6 +117,7 @@ def get_db():
 # ---------------------------------------------------------------------------
 # Pydantic models
 # ---------------------------------------------------------------------------
+
 
 class AccountIn(BaseModel):
     name: str
@@ -254,6 +255,7 @@ class NetWorthSnapshotOut(NetWorthSnapshotIn):
 
 class RetirementPersonIn(BaseModel):
     """One person in the household plan; name must match accounts.owner."""
+
     name: str
     birth_year: int
     retirement_age: int = Field(
@@ -311,9 +313,7 @@ class RetirementAssumptionsIn(BaseModel):
     taxable_cost_basis_pct: float = Field(
         50.0, description="Share of today's brokerage balance that is cost basis."
     )
-    roth_conversion_strategy: str = Field(
-        "none", description="'none', 'fill_bracket', or 'fixed'"
-    )
+    roth_conversion_strategy: str = Field("none", description="'none', 'fill_bracket', or 'fixed'")
     roth_conversion_bracket_pct: float = Field(
         22.0, description="fill_bracket: federal bracket to fill each year"
     )
@@ -548,6 +548,7 @@ class InsurancePoliciesOut(BaseModel):
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def row_to_dict(row: sqlite3.Row) -> dict:
     return dict(row) if row is not None else {}
 
@@ -580,13 +581,55 @@ def auto_categorize(conn: sqlite3.Connection, description: str) -> Optional[str]
 
 # IRS Uniform Lifetime Table (Pub 590-B, Appendix B, Table III), 2022+.
 RMD_UNIFORM_LIFETIME = {
-    72: 27.4, 73: 26.5, 74: 25.5, 75: 24.6, 76: 23.7, 77: 22.9, 78: 22.0,
-    79: 21.1, 80: 20.2, 81: 19.4, 82: 18.5, 83: 17.7, 84: 16.8, 85: 16.0,
-    86: 15.2, 87: 14.4, 88: 13.7, 89: 12.9, 90: 12.2, 91: 11.5, 92: 10.8,
-    93: 10.1, 94: 9.5, 95: 8.9, 96: 8.4, 97: 7.8, 98: 7.3, 99: 6.8, 100: 6.4,
-    101: 6.0, 102: 5.6, 103: 5.2, 104: 4.9, 105: 4.6, 106: 4.3, 107: 4.1,
-    108: 3.9, 109: 3.7, 110: 3.5, 111: 3.4, 112: 3.3, 113: 3.1, 114: 3.0,
-    115: 2.9, 116: 2.8, 117: 2.7, 118: 2.5, 119: 2.3, 120: 2.0,
+    72: 27.4,
+    73: 26.5,
+    74: 25.5,
+    75: 24.6,
+    76: 23.7,
+    77: 22.9,
+    78: 22.0,
+    79: 21.1,
+    80: 20.2,
+    81: 19.4,
+    82: 18.5,
+    83: 17.7,
+    84: 16.8,
+    85: 16.0,
+    86: 15.2,
+    87: 14.4,
+    88: 13.7,
+    89: 12.9,
+    90: 12.2,
+    91: 11.5,
+    92: 10.8,
+    93: 10.1,
+    94: 9.5,
+    95: 8.9,
+    96: 8.4,
+    97: 7.8,
+    98: 7.3,
+    99: 6.8,
+    100: 6.4,
+    101: 6.0,
+    102: 5.6,
+    103: 5.2,
+    104: 4.9,
+    105: 4.6,
+    106: 4.3,
+    107: 4.1,
+    108: 3.9,
+    109: 3.7,
+    110: 3.5,
+    111: 3.4,
+    112: 3.3,
+    113: 3.1,
+    114: 3.0,
+    115: 2.9,
+    116: 2.8,
+    117: 2.7,
+    118: 2.5,
+    119: 2.3,
+    120: 2.0,
 }
 
 EARLY_WITHDRAWAL_PENALTY = 0.10
@@ -608,7 +651,9 @@ def rmd_age_for(birth_year: int) -> int:
     return 75
 
 
-def _draw(balances: list[float], net_factors: list[float], needed_net: float) -> tuple[list[float], float]:
+def _draw(
+    balances: list[float], net_factors: list[float], needed_net: float
+) -> tuple[list[float], float]:
     """Withdraw from several balances so that sum(gross * net_factor) covers
     needed_net: first in proportion to balance, then sequentially for whatever
     is left once a balance runs dry. Returns (gross per balance, net obtained)."""
@@ -636,10 +681,24 @@ def _draw(balances: list[float], net_factors: list[float], needed_net: float) ->
 # the 65+ extra standard deduction and senior deduction, NIIT, AMT, IRMAA.
 TAX_BASE_YEAR = 2026
 FEDERAL_BRACKETS = {
-    "mfj": [(24800, 0.10), (100800, 0.12), (211400, 0.22), (403550, 0.24),
-            (512450, 0.32), (768700, 0.35), (float("inf"), 0.37)],
-    "single": [(12400, 0.10), (50400, 0.12), (105700, 0.22), (201775, 0.24),
-               (256225, 0.32), (640600, 0.35), (float("inf"), 0.37)],
+    "mfj": [
+        (24800, 0.10),
+        (100800, 0.12),
+        (211400, 0.22),
+        (403550, 0.24),
+        (512450, 0.32),
+        (768700, 0.35),
+        (float("inf"), 0.37),
+    ],
+    "single": [
+        (12400, 0.10),
+        (50400, 0.12),
+        (105700, 0.22),
+        (201775, 0.24),
+        (256225, 0.32),
+        (640600, 0.35),
+        (float("inf"), 0.37),
+    ],
 }
 STANDARD_DEDUCTION = {"mfj": 32200, "single": 16100}
 # Social Security counted as federal ordinary income (the maximum share; this
@@ -658,7 +717,7 @@ def spending_smile_change(age: float, annual_spending: float) -> float:
     extrapolating the curve (which would have it rise)."""
     if age < 60:
         return 0.0
-    change = 0.00008 * age ** 2 - 0.0125 * age - 0.0066 * math.log(max(annual_spending, 1.0)) + 0.546
+    change = 0.00008 * age**2 - 0.0125 * age - 0.0066 * math.log(max(annual_spending, 1.0)) + 0.546
     return max(-0.01, min(0.01, change))
 
 
@@ -666,7 +725,9 @@ def _ordinary_segments(status: str, scale: float) -> list[tuple[float, float]]:
     """(top of segment in ordinary income, federal marginal rate): 0% up to
     the standard deduction, then each bracket, all scaled for inflation."""
     deduction = STANDARD_DEDUCTION[status] * scale
-    return [(deduction, 0.0)] + [(deduction + top * scale, rate) for top, rate in FEDERAL_BRACKETS[status]]
+    return [(deduction, 0.0)] + [
+        (deduction + top * scale, rate) for top, rate in FEDERAL_BRACKETS[status]
+    ]
 
 
 def federal_tax(ordinary_income: float, status: str, scale: float) -> float:
@@ -686,13 +747,19 @@ def federal_marginal_rate(ordinary_income: float, status: str, scale: float) -> 
 
 def bracket_room(ordinary_income: float, bracket_rate: float, status: str, scale: float) -> float:
     """Ordinary income that can be added before leaving the bracket_rate bracket."""
-    top = next(t for t, rate in _ordinary_segments(status, scale) if abs(rate - bracket_rate) < 1e-9)
+    top = next(
+        t for t, rate in _ordinary_segments(status, scale) if abs(rate - bracket_rate) < 1e-9
+    )
     return max(0.0, top - ordinary_income)
 
 
 def _gross_for_net(
-    needed_net: float, base_income: float, status: str, scale: float,
-    other_rate: float, cap: float,
+    needed_net: float,
+    base_income: float,
+    status: str,
+    scale: float,
+    other_rate: float,
+    cap: float,
 ) -> float:
     """Smallest pretax withdrawal W (≤ cap) whose after-tax amount
     W − (federal tax increase) − other_rate·W covers needed_net, walking the
@@ -714,9 +781,22 @@ def _gross_for_net(
 
 
 _FLOW_KEYS = (
-    "contributions", "need", "healthcare", "ss_income", "other_income", "rmd", "rsu_vest",
-    "roth_conversion", "ordinary_income", "withdrawal_taxable", "withdrawal_pretax",
-    "withdrawal_roth", "taxes", "capital_gains_tax", "penalties", "shortfall",
+    "contributions",
+    "need",
+    "healthcare",
+    "ss_income",
+    "other_income",
+    "rmd",
+    "rsu_vest",
+    "roth_conversion",
+    "ordinary_income",
+    "withdrawal_taxable",
+    "withdrawal_pretax",
+    "withdrawal_roth",
+    "taxes",
+    "capital_gains_tax",
+    "penalties",
+    "shortfall",
 )
 
 
@@ -836,7 +916,7 @@ def compute_projection(
             "ages": dict(zip(names, ages)),
             "phase": phase,
             "balance": round(total, 2),
-            "balance_real": round(total / infl ** i, 2),
+            "balance_real": round(total / infl**i, 2),
             "pretax_balance": round(sum(pretax), 2),
             "roth_balance": round(sum(roth), 2),
             "taxable_balance": round(taxable, 2),
@@ -887,7 +967,9 @@ def compute_projection(
             if guardrail:
                 flags.append(f"Guardrail: spending cut {guardrail_cut_pct:g}%")
         cut = 1 - guardrail_cut_pct / 100.0 if guardrail else 1.0
-        need = retirement_spending_monthly * 12 * t * smile * cut + healthcare if in_drawdown else 0.0
+        need = (
+            retirement_spending_monthly * 12 * t * smile * cut + healthcare if in_drawdown else 0.0
+        )
         if in_drawdown and spending_pattern == "smile":
             household_age = sum(ages[k] for k in survivors) / len(survivors)
             smile *= 1 + spending_smile_change(household_age, retirement_spending_monthly * 12)
@@ -933,10 +1015,16 @@ def compute_projection(
             if gap <= 0 or total_pretax <= 0:
                 return gap
             shares = [pretax[k] / total_pretax for k in range(n)]
-            pen = [EARLY_WITHDRAWAL_PENALTY if ages[k] < PENALTY_FREE_AGE else 0.0 for k in range(n)]
+            pen = [
+                EARLY_WITHDRAWAL_PENALTY if ages[k] < PENALTY_FREE_AGE else 0.0 for k in range(n)
+            ]
             pen_rate = sum(s * p for s, p in zip(shares, pen))
             w = _gross_for_net(gap, income, status, scale, state + pen_rate, total_pretax)
-            extra = federal_tax(income + w, status, scale) - federal_tax(income, status, scale) + state * w
+            extra = (
+                federal_tax(income + w, status, scale)
+                - federal_tax(income, status, scale)
+                + state * w
+            )
             for k in range(n):
                 pretax[k] -= w * shares[k]
                 if w > 0 and pen[k] and shares[k] > 0:
@@ -983,7 +1071,8 @@ def compute_projection(
         # 2. Roth conversion sized on top of the spending withdrawals, so
         #    "fill the bracket" means total ordinary income tops out there.
         eligible = [
-            k for k in range(n)
+            k
+            for k in range(n)
             if retired_year and retired[k] and ages[k] < stop_ages[k] and pretax[k] > 0
         ]
         eligible_pretax = sum(pretax[k] for k in eligible)
@@ -999,7 +1088,8 @@ def compute_projection(
                 pretax[k] -= moved
                 roth[k] += moved
             conversion_tax = (
-                federal_tax(income + conversion, status, scale) - federal_tax(income, status, scale)
+                federal_tax(income + conversion, status, scale)
+                - federal_tax(income, status, scale)
                 + state * conversion
             )
             income += conversion
@@ -1017,7 +1107,7 @@ def compute_projection(
             flags.append("shortfall")
 
         g = 1 + max(returns[i - 1], -99.0) / 100.0 / 12.0
-        growth = g ** 12
+        growth = g**12
         annuity = (growth - 1) / (g - 1) if g != 1 else 12.0
         contributions = 0.0
         taxable_contrib = 0.0
@@ -1035,38 +1125,50 @@ def compute_projection(
         for pending in pending_rsus:
             pending[1] *= growth
 
-        rows.append(row(i, ages, "drawdown" if retired_year else "accumulation", {
-            "contributions": contributions,
-            "need": need,
-            "healthcare": healthcare,
-            "ss_income": ss,
-            "other_income": other,
-            "rmd": rmd_total,
-            "rsu_vest": rsu_vest,
-            "roth_conversion": conversion,
-            "ordinary_income": ordinary_income,
-            "withdrawal_taxable": wd_taxable,
-            "withdrawal_pretax": wd_pretax,
-            "withdrawal_roth": wd_roth,
-            "taxes": taxes,
-            "capital_gains_tax": cg_tax,
-            "penalties": penalties,
-            "shortfall": shortfall,
-            "federal_marginal_rate": round(
-                100 * federal_marginal_rate(ordinary_income, status, scale), 1
-            ) if retired_year else 0.0,
-            "flags": flags,
-        }))
+        rows.append(
+            row(
+                i,
+                ages,
+                "drawdown" if retired_year else "accumulation",
+                {
+                    "contributions": contributions,
+                    "need": need,
+                    "healthcare": healthcare,
+                    "ss_income": ss,
+                    "other_income": other,
+                    "rmd": rmd_total,
+                    "rsu_vest": rsu_vest,
+                    "roth_conversion": conversion,
+                    "ordinary_income": ordinary_income,
+                    "withdrawal_taxable": wd_taxable,
+                    "withdrawal_pretax": wd_pretax,
+                    "withdrawal_roth": wd_roth,
+                    "taxes": taxes,
+                    "capital_gains_tax": cg_tax,
+                    "penalties": penalties,
+                    "shortfall": shortfall,
+                    "federal_marginal_rate": round(
+                        100 * federal_marginal_rate(ordinary_income, status, scale), 1
+                    )
+                    if retired_year
+                    else 0.0,
+                    "flags": flags,
+                },
+            )
+        )
     return rows
 
 
-def after_tax_wealth(row: dict, capital_gains_tax_rate_pct: float, heir_tax_rate_pct: float) -> float:
+def after_tax_wealth(
+    row: dict, capital_gains_tax_rate_pct: float, heir_tax_rate_pct: float
+) -> float:
     """What a row's balances are worth after tax: pretax at the heirs' rate,
     taxable less capital gains tax on its unrealized gain, Roth in full."""
     gain = max(row["taxable_balance"] - row["taxable_basis"], 0.0)
     return (
         row["pretax_balance"] * (1 - heir_tax_rate_pct / 100.0)
-        + row["taxable_balance"] - gain * capital_gains_tax_rate_pct / 100.0
+        + row["taxable_balance"]
+        - gain * capital_gains_tax_rate_pct / 100.0
         + row["roth_balance"]
     )
 
@@ -1080,22 +1182,22 @@ def summarize_projection(
 ) -> dict:
     """Headline results; totals are in today's dollars (row i ÷ inflation^i)."""
     infl = 1 + inflation_pct / 100.0
-    real = lambda key: [r[key] / infl ** i for i, r in enumerate(rows)]
+    real = lambda key: [r[key] / infl**i for i, r in enumerate(rows)]
     first_dd = next((i for i, r in enumerate(rows) if r["phase"] == "drawdown"), None)
     at_retirement = rows[first_dd - 1] if first_dd else None
     depleted = next((r for r in rows if r["shortfall"] > 0), None)
     penalty = next((r for r in rows if r["penalties"] > 0), None)
     # SS and other income inflate with spending, so the highest ratio is the
     # one once every person's SS has started.
-    coverage = [
-        (r["ss_income"] + r["other_income"]) / r["need"] for r in rows if r["need"] > 0
-    ]
+    coverage = [(r["ss_income"] + r["other_income"]) / r["need"] for r in rows if r["need"] > 0]
     end = rows[-1]
     return {
         "drawdown_configured": drawdown_configured,
         "first_retirement_year": at_retirement["year"] if at_retirement else None,
         "balance_at_first_retirement": at_retirement["balance"] if at_retirement else None,
-        "balance_at_first_retirement_real": at_retirement["balance_real"] if at_retirement else None,
+        "balance_at_first_retirement_real": at_retirement["balance_real"]
+        if at_retirement
+        else None,
         "depletion_year": depleted["year"] if depleted else None,
         "depletion_ages": depleted["ages"] if depleted else None,
         "plan_end_year": end["year"],
@@ -1110,7 +1212,8 @@ def summarize_projection(
         "guardrail_years": sum(any(f.startswith("Guardrail") for f in r["flags"]) for r in rows),
         "after_tax_wealth_at_plan_end_real": round(
             after_tax_wealth(end, capital_gains_tax_rate_pct, heir_tax_rate_pct)
-            / infl ** (len(rows) - 1), 2
+            / infl ** (len(rows) - 1),
+            2,
         ),
     }
 
@@ -1153,7 +1256,9 @@ def run_monte_carlo(
     bands = []
     for year, col in zip(years_out, by_year):
         col.sort()
-        bands.append({"year": year, "p10": pct(col, 0.1), "p50": pct(col, 0.5), "p90": pct(col, 0.9)})
+        bands.append(
+            {"year": year, "p10": pct(col, 0.1), "p50": pct(col, 0.5), "p90": pct(col, 0.9)}
+        )
     return {
         "runs": runs,
         "success_pct": round(100.0 * successes / runs, 1),
@@ -1165,6 +1270,7 @@ def run_monte_carlo(
 # ---------------------------------------------------------------------------
 # Auth
 # ---------------------------------------------------------------------------
+
 
 class LoginIn(BaseModel):
     username: str
@@ -1214,6 +1320,7 @@ def whoami(request: Request):
 # Accounts
 # ---------------------------------------------------------------------------
 
+
 @app.get("/api/accounts", response_model=list[AccountOut])
 def list_accounts(conn: sqlite3.Connection = Depends(get_db)):
     rows = conn.execute("SELECT * FROM accounts ORDER BY name").fetchall()
@@ -1221,8 +1328,15 @@ def list_accounts(conn: sqlite3.Connection = Depends(get_db)):
 
 
 _VALID_ACCOUNT_TYPES = {
-    "checking", "savings", "credit", "investment", "retirement", "loan", "real_estate",
-    "insurance", "529",
+    "checking",
+    "savings",
+    "credit",
+    "investment",
+    "retirement",
+    "loan",
+    "real_estate",
+    "insurance",
+    "529",
 }
 
 # Tax treatment buckets (see DESIGN_retirement_and_tax_treatment.md):
@@ -1353,6 +1467,7 @@ def delete_account(account_id: int, conn: sqlite3.Connection = Depends(get_db)):
 # Categories
 # ---------------------------------------------------------------------------
 
+
 @app.get("/api/categories", response_model=list[CategoryOut])
 def list_categories(conn: sqlite3.Connection = Depends(get_db)):
     rows = conn.execute("SELECT * FROM categories ORDER BY name").fetchall()
@@ -1376,6 +1491,7 @@ def create_category(category: CategoryIn, conn: sqlite3.Connection = Depends(get
 # Category rules (used by auto-categorization on import)
 # ---------------------------------------------------------------------------
 
+
 @app.get("/api/category-rules", response_model=list[CategoryRuleOut])
 def list_category_rules(conn: sqlite3.Connection = Depends(get_db)):
     rows = conn.execute("SELECT * FROM category_rules ORDER BY keyword").fetchall()
@@ -1384,7 +1500,9 @@ def list_category_rules(conn: sqlite3.Connection = Depends(get_db)):
 
 @app.post("/api/category-rules", response_model=CategoryRuleOut)
 def create_category_rule(rule: CategoryRuleIn, conn: sqlite3.Connection = Depends(get_db)):
-    category = conn.execute("SELECT id FROM categories WHERE id = ?", (rule.category_id,)).fetchone()
+    category = conn.execute(
+        "SELECT id FROM categories WHERE id = ?", (rule.category_id,)
+    ).fetchone()
     if category is None:
         raise HTTPException(status_code=404, detail="category_id not found")
     cur = conn.execute(
@@ -1398,6 +1516,7 @@ def create_category_rule(rule: CategoryRuleIn, conn: sqlite3.Connection = Depend
 # ---------------------------------------------------------------------------
 # Transaction imports (CSV / XLSX / PDF)
 # ---------------------------------------------------------------------------
+
 
 def _insert_transaction_rows(
     conn: sqlite3.Connection,
@@ -1473,7 +1592,9 @@ def import_csv(
     file: UploadFile,
     account_id: int = Query(..., description="Account to attach imported transactions to"),
     date_column: str = Query("date", description="CSV header name for the transaction date"),
-    description_column: str = Query("description", description="CSV header name for the description"),
+    description_column: str = Query(
+        "description", description="CSV header name for the description"
+    ),
     amount_column: str = Query("amount", description="CSV header name for the amount"),
     category_column: Optional[str] = Query(
         None, description="Optional CSV header name for an existing category column"
@@ -1561,9 +1682,7 @@ def import_xlsx(
         headers = [str(h).strip() if h is not None else "" for h in header_row]
 
         missing = [
-            col
-            for col in (date_column, description_column, amount_column)
-            if col not in headers
+            col for col in (date_column, description_column, amount_column) if col not in headers
         ]
         if missing:
             raise HTTPException(
@@ -1635,8 +1754,20 @@ _PDF_LINE_RE = re.compile(
 _MONTHS = {
     name.lower(): i
     for i, name in enumerate(
-        ["January", "February", "March", "April", "May", "June", "July",
-         "August", "September", "October", "November", "December"],
+        [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ],
         start=1,
     )
 }
@@ -1822,6 +1953,7 @@ def import_pdf(
 # Import account detection
 # ---------------------------------------------------------------------------
 
+
 class DetectCandidate(BaseModel):
     account_id: int
     account_name: str
@@ -1854,7 +1986,9 @@ def _extract_detection_snippet(filename: str, raw_bytes: bytes) -> str:
                         break
                 return "\n".join(chunks)[:1500]
         except Exception:
-            raise HTTPException(status_code=400, detail="File is not a valid PDF or could not be read")
+            raise HTTPException(
+                status_code=400, detail="File is not a valid PDF or could not be read"
+            )
 
     if ext == ".xlsx":
         try:
@@ -1929,6 +2063,7 @@ def detect_import_account(file: UploadFile, conn: sqlite3.Connection = Depends(g
 # ---------------------------------------------------------------------------
 # Holdings (brokerage/IRA positions, imported per account + as-of date)
 # ---------------------------------------------------------------------------
+
 
 def _parse_number(raw) -> Optional[float]:
     """Parse a brokerage-export numeric cell ('1,234.56', '$98.20', or an
@@ -2120,7 +2255,9 @@ def import_holdings(
             headers = [str(h).strip() if h is not None else "" for h in header_row]
 
             required = [symbol_column]
-            optional = [c for c in (description_column, shares_column, price_column, value_column) if c]
+            optional = [
+                c for c in (description_column, shares_column, price_column, value_column) if c
+            ]
             missing = [col for col in required + optional if col not in headers]
             if missing:
                 raise HTTPException(
@@ -2165,7 +2302,9 @@ def import_holdings(
                         if parsed is not None:
                             rows.append(parsed)
         except Exception:
-            raise HTTPException(status_code=400, detail="File is not a valid PDF or could not be read")
+            raise HTTPException(
+                status_code=400, detail="File is not a valid PDF or could not be read"
+            )
 
     else:
         raise HTTPException(
@@ -2203,6 +2342,7 @@ def list_holdings(
 # ---------------------------------------------------------------------------
 # Transactions
 # ---------------------------------------------------------------------------
+
 
 @app.get("/api/transactions", response_model=list[TransactionOut])
 def list_transactions(
@@ -2271,6 +2411,7 @@ def delete_transaction(transaction_id: int, conn: sqlite3.Connection = Depends(g
 # ---------------------------------------------------------------------------
 # Spending summary
 # ---------------------------------------------------------------------------
+
 
 @app.get("/api/spending/summary")
 def spending_summary(
@@ -2387,6 +2528,7 @@ def spending_baseline(conn: sqlite3.Connection = Depends(get_db)):
         for m, cats in sorted(by_month.items())
     ]
     n = len(months)
+
     def median_of(values: list[float]) -> Optional[float]:
         v = sorted(values)
         return (v[(len(v) - 1) // 2] + v[len(v) // 2]) / 2 if v else None
@@ -2428,13 +2570,16 @@ def spending_baseline(conn: sqlite3.Connection = Depends(get_db)):
             "accounts": [r["name"] for r in emergency],
             "balance": round(emergency_balance, 2),
             "months_covered": round(emergency_balance / median, 1) if median else None,
-        } if emergency else None,
+        }
+        if emergency
+        else None,
     }
 
 
 # ---------------------------------------------------------------------------
 # Budgets
 # ---------------------------------------------------------------------------
+
 
 @app.get("/api/budgets", response_model=list[BudgetOut])
 def list_budgets(
@@ -2458,7 +2603,9 @@ def list_budgets(
 
 @app.post("/api/budgets", response_model=BudgetOut)
 def create_or_update_budget(budget: BudgetIn, conn: sqlite3.Connection = Depends(get_db)):
-    category = conn.execute("SELECT id FROM categories WHERE id = ?", (budget.category_id,)).fetchone()
+    category = conn.execute(
+        "SELECT id FROM categories WHERE id = ?", (budget.category_id,)
+    ).fetchone()
     if category is None:
         raise HTTPException(status_code=404, detail="category_id not found")
 
@@ -2485,6 +2632,7 @@ def create_or_update_budget(budget: BudgetIn, conn: sqlite3.Connection = Depends
 # ---------------------------------------------------------------------------
 # Net worth
 # ---------------------------------------------------------------------------
+
 
 @app.get("/api/networth")
 def list_networth(
@@ -2549,9 +2697,7 @@ def list_networth(
                 asset_totals_by_type.get(s["account_type"], 0.0) + s["balance"]
             )
 
-    by_type = [
-        {"type": t, "total": round(v, 2)} for t, v in sorted(asset_totals_by_type.items())
-    ]
+    by_type = [{"type": t, "total": round(v, 2)} for t, v in sorted(asset_totals_by_type.items())]
     if liabilities_total:
         by_type.append({"type": "liabilities", "total": round(-liabilities_total, 2)})
 
@@ -2604,6 +2750,7 @@ def list_networth(
 # ---------------------------------------------------------------------------
 # Equity compensation (RSU grants: vested vs unvested)
 # ---------------------------------------------------------------------------
+
 
 def _grant_split_values(row: sqlite3.Row) -> tuple[float, float]:
     """Split a grant's current_value into (vested_value, unvested_value).
@@ -2687,6 +2834,7 @@ def list_equity_grants(conn: sqlite3.Connection = Depends(get_db)):
 # insurance account — is a net-worth asset. face_amount never counts.)
 # ---------------------------------------------------------------------------
 
+
 @app.get("/api/insurance-policies", response_model=InsurancePoliciesOut)
 def list_insurance_policies(conn: sqlite3.Connection = Depends(get_db)):
     """All insurance policies grouped by account.
@@ -2758,9 +2906,7 @@ def list_insurance_policies(conn: sqlite3.Connection = Depends(get_db)):
             accounts[r["account_id"]] = acct
         acct.policies.append(entry)
 
-    total_whole_life_cash_value = sum(
-        accounts[aid].cash_value for aid in whole_life_account_ids
-    )
+    total_whole_life_cash_value = sum(accounts[aid].cash_value for aid in whole_life_account_ids)
 
     return InsurancePoliciesOut(
         accounts=list(accounts.values()),
@@ -2777,15 +2923,16 @@ def list_insurance_policies(conn: sqlite3.Connection = Depends(get_db)):
 # Rental property management (income/expenses/yield for a real_estate account)
 # ---------------------------------------------------------------------------
 
+
 @app.get("/api/rental/config", response_model=RentalConfigOut)
 def get_rental_config(account_id: int = Query(...), conn: sqlite3.Connection = Depends(get_db)):
-    row = conn.execute(
-        "SELECT * FROM rental_config WHERE account_id = ?", (account_id,)
-    ).fetchone()
+    row = conn.execute("SELECT * FROM rental_config WHERE account_id = ?", (account_id,)).fetchone()
     if row is None:
         # Not configured yet — return zeroed defaults rather than a 404 so the
         # frontend can render an empty form on first visit.
-        return RentalConfigOut(id=0, account_id=account_id, monthly_rent=None, purchase_price=None, notes=None)
+        return RentalConfigOut(
+            id=0, account_id=account_id, monthly_rent=None, purchase_price=None, notes=None
+        )
     return RentalConfigOut(**row_to_dict(row))
 
 
@@ -2866,8 +3013,10 @@ def rental_summary(
     # Annualize actual income/expenses using months-with-activity so a partial
     # year (e.g. you just started logging in October) doesn't understate yield.
     months_with_txns = len(monthly) or 1
-    annualized_income = round(income_total / months_with_txns * 12, 2) if transactions else (
-        round((monthly_rent_target or 0) * 12, 2)
+    annualized_income = (
+        round(income_total / months_with_txns * 12, 2)
+        if transactions
+        else (round((monthly_rent_target or 0) * 12, 2))
     )
     annualized_expenses = round(expense_total / months_with_txns * 12, 2) if transactions else 0.0
     annualized_profit = round(annualized_income - annualized_expenses, 2)
@@ -2890,7 +3039,8 @@ def rental_summary(
         "gross_rental_yield_pct": gross_yield_pct,
         "net_rental_yield_pct": net_yield_pct,
         "expense_by_category": [
-            {"category": k, "total": v} for k, v in sorted(expense_by_category.items(), key=lambda kv: -kv[1])
+            {"category": k, "total": v}
+            for k, v in sorted(expense_by_category.items(), key=lambda kv: -kv[1])
         ],
         "monthly_cashflow": monthly_cashflow,
         "transactions": transactions,
@@ -2898,8 +3048,12 @@ def rental_summary(
 
 
 @app.post("/api/networth", response_model=NetWorthSnapshotOut)
-def create_or_update_networth(snapshot: NetWorthSnapshotIn, conn: sqlite3.Connection = Depends(get_db)):
-    account = conn.execute("SELECT id FROM accounts WHERE id = ?", (snapshot.account_id,)).fetchone()
+def create_or_update_networth(
+    snapshot: NetWorthSnapshotIn, conn: sqlite3.Connection = Depends(get_db)
+):
+    account = conn.execute(
+        "SELECT id FROM accounts WHERE id = ?", (snapshot.account_id,)
+    ).fetchone()
     if account is None:
         raise HTTPException(status_code=404, detail="account_id not found")
 
@@ -2927,6 +3081,7 @@ def create_or_update_networth(snapshot: NetWorthSnapshotIn, conn: sqlite3.Connec
 # Retirement accounts, assumptions + tax-aware projection
 # (DESIGN_retirement_and_tax_treatment.md §3)
 # ---------------------------------------------------------------------------
+
 
 def _contribution_source_breakdowns(
     conn: sqlite3.Connection,
@@ -3131,13 +3286,22 @@ def _build_retirement_out(
     def run(kwargs: dict) -> tuple[list[dict], dict, Optional[dict]]:
         rows = compute_projection(**kwargs)
         summary = summarize_projection(
-            rows, spending is not None, household["inflation_pct"],
-            household["capital_gains_tax_rate_pct"], household["heir_tax_rate_pct"],
+            rows,
+            spending is not None,
+            household["inflation_pct"],
+            household["capital_gains_tax_rate_pct"],
+            household["heir_tax_rate_pct"],
         )
-        mc = run_monte_carlo(
-            kwargs, years=len(rows) - 1, mean_return_pct=household["annual_return_pct"],
-            volatility_pct=household["return_volatility_pct"],
-        ) if spending is not None else None
+        mc = (
+            run_monte_carlo(
+                kwargs,
+                years=len(rows) - 1,
+                mean_return_pct=household["annual_return_pct"],
+                volatility_pct=household["return_volatility_pct"],
+            )
+            if spending is not None
+            else None
+        )
         return rows, summary, mc
 
     projection, summary, monte_carlo = run(projection_kwargs)
@@ -3159,15 +3323,17 @@ def _build_retirement_out(
     for p in people:
         current_age = this_year - p["birth_year"]
         rmd_age = rmd_age_for(p["birth_year"])
-        people_out.append(RetirementPersonOut(
-            **{f: p[f] for f in _PERSON_FIELDS},
-            current_age=current_age,
-            rmd_age=rmd_age,
-            years_until_rmd=rmd_age - current_age,
-            needs_review=not p["reviewed"],
-            pretax_total=round(pretax_by[p["name"]], 2),
-            roth_total=round(roth_by[p["name"]], 2),
-        ))
+        people_out.append(
+            RetirementPersonOut(
+                **{f: p[f] for f in _PERSON_FIELDS},
+                current_age=current_age,
+                rmd_age=rmd_age,
+                years_until_rmd=rmd_age - current_age,
+                needs_review=not p["reviewed"],
+                pretax_total=round(pretax_by[p["name"]], 2),
+                roth_total=round(roth_by[p["name"]], 2),
+            )
+        )
 
     return RetirementAssumptionsOut(
         id=data["id"],
@@ -3191,9 +3357,7 @@ def _build_retirement_out(
 
 @app.get("/api/retirement", response_model=Optional[RetirementAssumptionsOut])
 def get_retirement(conn: sqlite3.Connection = Depends(get_db)):
-    row = conn.execute(
-        "SELECT * FROM retirement_assumptions ORDER BY id DESC LIMIT 1"
-    ).fetchone()
+    row = conn.execute("SELECT * FROM retirement_assumptions ORDER BY id DESC LIMIT 1").fetchone()
     people = _load_people(conn)
     if row is None or not people:
         return None
@@ -3220,13 +3384,20 @@ def _validate_retirement(assumptions: RetirementAssumptionsIn) -> None:
             bad(f"{p.name}: ss_claim_age must be 62–70")
         if p.pre_medicare_health_monthly < 0:
             bad(f"{p.name}: pre_medicare_health_monthly must be >= 0")
-    for field in ("state_tax_rate_pct", "heir_tax_rate_pct", "capital_gains_tax_rate_pct",
-                  "rsu_vest_tax_rate_pct"):
+    for field in (
+        "state_tax_rate_pct",
+        "heir_tax_rate_pct",
+        "capital_gains_tax_rate_pct",
+        "rsu_vest_tax_rate_pct",
+    ):
         if not 0 <= getattr(assumptions, field) < 60:
             bad(f"{field} must be 0–60")
     if not 0 <= assumptions.taxable_cost_basis_pct <= 100:
         bad("taxable_cost_basis_pct must be 0–100")
-    if assumptions.retirement_spending_monthly is not None and assumptions.retirement_spending_monthly < 0:
+    if (
+        assumptions.retirement_spending_monthly is not None
+        and assumptions.retirement_spending_monthly < 0
+    ):
         bad("retirement_spending_monthly must be >= 0")
     if assumptions.return_volatility_pct < 0:
         bad("return_volatility_pct must be >= 0")
@@ -3247,7 +3418,9 @@ def _validate_retirement(assumptions: RetirementAssumptionsIn) -> None:
 
 
 @app.post("/api/retirement", response_model=RetirementAssumptionsOut)
-def create_retirement(assumptions: RetirementAssumptionsIn, conn: sqlite3.Connection = Depends(get_db)):
+def create_retirement(
+    assumptions: RetirementAssumptionsIn, conn: sqlite3.Connection = Depends(get_db)
+):
     """Save the household assumptions (a new versioned row, as before) and
     replace the set of people with the ones posted."""
     _validate_retirement(assumptions)
@@ -3262,10 +3435,10 @@ def create_retirement(assumptions: RetirementAssumptionsIn, conn: sqlite3.Connec
         values = {**p.model_dump(), "name": name}
         conn.execute(
             f"""
-            INSERT INTO retirement_people ({', '.join(_PERSON_FIELDS)}, reviewed, updated_at)
-            VALUES ({', '.join('?' * len(_PERSON_FIELDS))}, 1, ?)
+            INSERT INTO retirement_people ({", ".join(_PERSON_FIELDS)}, reviewed, updated_at)
+            VALUES ({", ".join("?" * len(_PERSON_FIELDS))}, 1, ?)
             ON CONFLICT(name) DO UPDATE SET
-                {', '.join(f'{f} = excluded.{f}' for f in _PERSON_FIELDS if f != 'name')},
+                {", ".join(f"{f} = excluded.{f}" for f in _PERSON_FIELDS if f != "name")},
                 reviewed = 1, updated_at = excluded.updated_at
             """,
             [values[f] for f in _PERSON_FIELDS] + [updated_at],
@@ -3276,7 +3449,8 @@ def create_retirement(assumptions: RetirementAssumptionsIn, conn: sqlite3.Connec
     first = assumptions.people[0]
     columns = {
         "current_balance": assumptions.current_balance or 0.0,
-        "monthly_contribution": first.contrib_pretax_monthly + first.contrib_roth_monthly
+        "monthly_contribution": first.contrib_pretax_monthly
+        + first.contrib_roth_monthly
         + first.contrib_taxable_monthly,
         "current_age": datetime.utcnow().year - first.birth_year,
         "retirement_age": first.retirement_age,

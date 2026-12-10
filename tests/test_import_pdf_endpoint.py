@@ -52,8 +52,7 @@ def test_import_pdf_uses_statement_period_years(client, db_conn):
     assert result["rows_imported"] == 2, result
 
     rows = db_conn.execute(
-        "SELECT date, description, amount FROM transactions"
-        " WHERE account_id = ? ORDER BY date",
+        "SELECT date, description, amount FROM transactions WHERE account_id = ? ORDER BY date",
         (account_id,),
     ).fetchall()
     assert len(rows) == 2

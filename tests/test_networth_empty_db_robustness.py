@@ -26,9 +26,7 @@ def test_networth_empty_db_returns_200_with_zeroed_totals(client):
 
 def test_networth_empty_db_with_range_params_returns_200(client):
     # Exact query shape the frontend sends on tab load (1-year default range).
-    resp = client.get(
-        "/api/networth", params={"start_month": "2025-01", "end_month": "2025-12"}
-    )
+    resp = client.get("/api/networth", params={"start_month": "2025-01", "end_month": "2025-12"})
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["totals"] == {"assets": 0.0, "liabilities": 0.0, "net_worth": 0.0}

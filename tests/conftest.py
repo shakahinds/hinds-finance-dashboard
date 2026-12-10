@@ -5,7 +5,6 @@ DB_DIR and DB_PATH before init_db() runs. Each test gets a fresh database file
 in tmp_path, so tests never touch data/finance.db.
 """
 
-import os
 import sqlite3
 
 import pytest

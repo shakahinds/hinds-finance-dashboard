@@ -21,9 +21,7 @@ def _get_session_row(db_path: str, token: str = None) -> sqlite3.Row:
     conn.row_factory = sqlite3.Row
     try:
         if token:
-            return conn.execute(
-                "SELECT * FROM sessions WHERE token = ?", (token,)
-            ).fetchone()
+            return conn.execute("SELECT * FROM sessions WHERE token = ?", (token,)).fetchone()
         return conn.execute("SELECT * FROM sessions").fetchone()
     finally:
         conn.close()

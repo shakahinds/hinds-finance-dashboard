@@ -61,26 +61,18 @@ def test_beneficiary_round_trips_through_accounts_api(client):
 
 
 def test_beneficiary_defaults_null(client):
-    resp = client.post(
-        "/api/accounts", json={"name": "Plain Checking Ben", "type": "checking"}
-    )
+    resp = client.post("/api/accounts", json={"name": "Plain Checking Ben", "type": "checking"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["beneficiary"] is None
 
 
 def test_patch_account_beneficiary(client):
-    created = client.post(
-        "/api/accounts", json={"name": "529 Patchable", "type": "529"}
-    ).json()
-    resp = client.patch(
-        f"/api/accounts/{created['id']}", json={"beneficiary": "Jordan"}
-    )
+    created = client.post("/api/accounts", json={"name": "529 Patchable", "type": "529"}).json()
+    resp = client.patch(f"/api/accounts/{created['id']}", json={"beneficiary": "Jordan"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["beneficiary"] == "Jordan"
 
-    resp = client.patch(
-        f"/api/accounts/{created['id']}", json={"beneficiary": None}
-    )
+    resp = client.patch(f"/api/accounts/{created['id']}", json={"beneficiary": None})
     assert resp.status_code == 200, resp.text
     assert resp.json()["beneficiary"] is None
 

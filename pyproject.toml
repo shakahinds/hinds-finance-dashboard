@@ -1,0 +1,23 @@
+[tool.ruff]
+target-version = "py39"
+line-length = 100
+extend-exclude = ["data", ".amp"]
+
+[tool.ruff.lint]
+# pyflakes, pycodestyle errors, import order, bugbear.
+select = ["E4", "E7", "E9", "F", "I", "B"]
+# B008: FastAPI's Depends()/Query() defaults are the framework's idiom.
+# B023: the drawdown helpers are closures defined and called within the same loop year.
+# B904, E731: style only.
+ignore = ["B008", "B023", "B904", "E731"]
+
+[tool.mypy]
+python_version = "3.9"
+ignore_missing_imports = true
+check_untyped_defs = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["backend"]
