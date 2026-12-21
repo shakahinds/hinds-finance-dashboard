@@ -1,4 +1,5 @@
-.venv/
+# No trailing slash: a worktree's .venv may be a link to another checkout's.
+.venv
 __pycache__/
 *.pyc
 data/*.db

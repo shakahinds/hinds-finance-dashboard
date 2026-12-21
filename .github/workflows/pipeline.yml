@@ -1,34 +1,55 @@
 name: Pipeline gate
 
-# pull_request_target runs this file and scripts/check_pipeline.py as they are
-# on main, not as the pull request has them, so an agent can't weaken the gate
-# that judges its own work. The token is read-only and no secrets are used.
+# pull_request_target runs this file as it is on main, and the checkout below
+# takes main too, so the gate that judges a pull request is main's copy of
+# scripts/check_pipeline.py with main's requirements, never the pull request's
+# or its base branch's. An agent can't weaken the gate that judges its own work.
+#
+# The gate runs the pull request's tests, so this job must stay harmless to
+# hijack: a read-only token and no secrets. Never add a write permission or a
+# secret here. The token is used to ask GitHub who added each label and which
+# issues the pull request closes; only the owner's labels count.
+#
+# GitHub blocks pull_request_target in public repositories unless an Actions
+# policy allows it (Settings > Actions > Policies). The owner allows it for this
+# file; without that, this check never starts.
 on:
   pull_request_target:
+    branches: [main]
     # labeled/edited: re-run when the owner adds `spec-approved` or `no-spec`.
     types: [opened, synchronize, reopened, labeled, unlabeled, edited]
 
 permissions:
   contents: read
+  issues: read
+  pull-requests: read
 
 jobs:
   pipeline-gate:
-    # Pull requests from forks never pass; only this repo's branches go through the pipeline.
-    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     container: python:3.9
     steps:
+      # A step that fails, not a condition on the job: GitHub counts a skipped
+      # job as a passed check.
+      - name: Only this repository's branches go through the pipeline
+        if: github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "Pull requests from forks never pass the pipeline gate."
+          exit 1
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           persist-credentials: false
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - run: git fetch --no-tags origin "${{ github.event.pull_request.head.sha }}"
+      - run: >
+          git fetch --no-tags origin
+          "${{ github.event.pull_request.base.sha }}"
+          "${{ github.event.pull_request.head.sha }}"
       - run: pip install -r requirements-dev.txt
       - name: Roles, spec approval, acceptance tests, review and verification
         env:
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: >
           python scripts/check_pipeline.py
