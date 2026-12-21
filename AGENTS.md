@@ -56,7 +56,7 @@ Each role may touch only its own files:
 | `test-author` | `tests/acceptance/` |
 | `implementer` | Anything except `specs/`, `tests/acceptance/`, `.github/`, and `scripts/check_pipeline.py` |
 | `reviewer` | `tests/` outside `tests/acceptance/`. The commit goes in once nothing blocks, after the last implementer commit; a review with no new tests is an empty commit (`--allow-empty`) |
-| `verifier` | `specs/NNN-name.verification.md` (each criterion marked PASS or FAIL; a total such as `FAIL: 0` is fine, any other FAIL blocks the merge) and `specs/NNN-name.verification/` for screenshots |
+| `verifier` | `specs/NNN-name.verification.md` and `specs/NNN-name.verification/` for screenshots. Each criterion gets a line that starts with its number and PASS or FAIL, such as `3. **PASS** ...`; one that could not be checked is a FAIL. Totals and prose are not read |
 
 Rules the `pipeline-gate` check enforces:
 
@@ -64,11 +64,13 @@ Rules the `pipeline-gate` check enforces:
   work starts without it. The gate asks GitHub who added the label and counts
   it only when the owner did; the same goes for `no-spec`.
 - **Every commit has a valid role and stays inside that role's files.** A merge
-  commit has no role, so it must be exactly git's own merge of its parents:
-  bring a branch up to date with GitHub's "Update branch" or a plain
-  `git merge`, and settle a conflict in an ordinary commit first.
+  that is exactly git's own merge of its parents needs no role: bring a branch
+  up to date with GitHub's "Update branch" or a plain `git merge`. A merge that
+  settles a conflict or edits anything names a role and is checked on the files
+  it changed, like any other commit.
 - **One spec per pull request.** The gate takes the spec from the files the
-  pull request changes, and the description names it (`Spec: specs/NNN-name.md`).
+  pull request changes (the template doesn't count), and the description names
+  it (`Spec: specs/NNN-name.md`).
 - **Exactly one commit touches `tests/acceptance/`**, and its tests must fail
   against the code at that commit. After that, nobody edits them. If a test is
   wrong, the owner sends the work back to stage 3.
@@ -76,10 +78,10 @@ Rules the `pipeline-gate` check enforces:
   to the owner, who restarts at stage 2.
 - **Only the owner changes the gate** (`.github/`, `scripts/check_pipeline.py`),
   in a pull request that carries the owner's `no-spec` label.
-- **No merge before review and verification:** the branch needs a reviewer
-  commit and a verifier commit after its last implementer commit, so both
-  stages have seen the code that merges. The verification report must be
-  written in that pull request and record no FAIL.
+- **No merge before review and verification:** every implementer commit needs
+  a reviewer commit after it, and a verifier commit after it that wrote the
+  verification report, so both stages have seen all the code that merges. The
+  gate reads only the report's verdict lines, and every criterion needs one.
 - **Small fixes skip the pipeline with the owner's `no-spec` label**, in one of
   two places. On the **issue**, at intake: the pull request that closes it
   (`Closes #N` in the description, so GitHub lists the issue under

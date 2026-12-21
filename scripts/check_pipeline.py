@@ -29,18 +29,20 @@ B. GitHub will close, when the pull request merges, an open issue that has the
 
 C. Otherwise, the full pipeline:
 
-1. The pull request adds or changes exactly one spec, specs/NNN-name.md, and
-   its description names it.
+1. The pull request adds or changes exactly one spec, specs/NNN-name.md (not
+   the template), and its description names it.
 2. The PR has the owner's `spec-approved` label.
 3. Every commit names its stage in a `Pipeline-Role:` trailer and touches
-   only the files that role owns (ROLE_RULES below). A merge commit must be
-   exactly git's own merge of its parents, with no edits of its own.
+   only the files that role owns (ROLE_RULES below). A merge commit that is
+   exactly git's own merge of its parents needs no role; one that settles a
+   conflict or edits anything is checked like any other commit, on those files.
 4. Exactly one commit touches tests/acceptance/, and those tests FAIL at that
    commit (pytest exit code 1 with at least one failed test).
 5. The spec doesn't change once the acceptance tests exist.
-6. A reviewer commit and a verifier commit come after the last implementer
-   commit, and the verification report, written in this pull request, records
-   no FAIL, so the PR can't merge before stages 5 and 6 have seen its code.
+6. Every implementer commit is followed by a reviewer commit and by a verifier
+   commit that wrote the verification report, so stages 5 and 6 have seen all
+   the code that merges. The report marks every criterion on a line starting
+   with its number and PASS or FAIL ("3. **PASS** ..."), and none is FAIL.
 
 The gate catches mistakes and shortcuts. It runs the pull request's own tests,
 so it must never hold a token that can write or any secret (see pipeline.yml).
@@ -63,15 +65,10 @@ SPEC_RE = re.compile(r"^specs/\d{3}-[\w-]+\.md$")
 VERIFICATION_RE = re.compile(r"^specs/\d{3}-[\w-]+\.verification(\.md$|/)")
 TEST_FILE_RE = re.compile(r"(^|/)test_[^/]*\.py$")
 OWNER_LABELS = ("no-spec", "spec-approved")
-# A report's totals line: nothing on the line but FAIL and a count of zero.
-TOTALS_RE = re.compile(r"^[\s>*_-]*FAIL[\s*_:]*0(?:\s*(?:/|of)\s*\d+)?[\s*_.]*$", re.I | re.M)
-# A failed criterion in other spellings: **Fail**, "3. Failed: ...", "| fail |".
-FAIL_MARK_RE = re.compile(
-    r"\*\*\s*fail(?:ed)?\s*:?\s*\*\*"
-    r"|^\s*(?:[-*]|\d+[.)])\s*\W{0,4}fail(?:ed)?\s*(?:$|[:*(|\u2014\u2013-])"
-    r"|\|\s*fail(?:ed)?\s*\|",
-    re.I | re.M,
-)
+TEMPLATE = "specs/000-template.md"
+# How a verification report marks a criterion: its number, then PASS or FAIL.
+VERDICT_RE = re.compile(r"^\s*(\d+)[.)]\s+\**\s*(PASS|FAIL)\b", re.M)
+PYTEST_SUMMARY_RE = re.compile(r"\b\d+ (?:failed|passed|errors?|skipped)\b.* in [\d.]+s")
 CLOSING_ISSUES_QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -93,9 +90,14 @@ def _is_gate(path: str) -> bool:
     return path.startswith(GATE_PATHS[0]) or path == GATE_PATHS[1]
 
 
+def is_spec(path: str) -> bool:
+    """A feature's spec. The template every spec starts from is not one."""
+    return bool(SPEC_RE.match(path)) and path != TEMPLATE
+
+
 # Role -> (what it may touch, test for one path).
 ROLE_RULES = {
-    "planner": ("its spec, specs/NNN-name.md", lambda p: bool(SPEC_RE.match(p))),
+    "planner": ("its spec, specs/NNN-name.md", is_spec),
     "test-author": (ACCEPTANCE_DIR, lambda p: p.startswith(ACCEPTANCE_DIR)),
     "implementer": (
         f"anything but specs/, {ACCEPTANCE_DIR}, and the gate files",
@@ -143,8 +145,9 @@ def is_ancestor(older: str, newer: str) -> bool:
 def merge_edits(commit: str, parents: list) -> list:
     """Files where a merge commit differs from git's own merge of its two parents.
 
-    Bringing a branch up to date makes a merge commit, which has no role. It may
-    carry nothing of its own: no edits, and no conflicts settled by hand.
+    Bringing a branch up to date makes a merge commit with nothing of its own.
+    A merge that settles a conflict or edits files does carry changes; these are
+    the files it changed, to be checked against its role like any commit's.
     """
     if len(parents) != 2:
         raise GateError(f"{commit[:7]} merges {len(parents)} branches at once; merge one.")
@@ -153,7 +156,7 @@ def merge_edits(commit: str, parents: list) -> list:
     )
     if merged.returncode not in (0, 1) or not merged.stdout.strip():
         raise GateError(f"git could not redo the merge {commit[:7]} (git 2.38 or later needed).")
-    return paths("diff", "--name-only", merged.stdout.split()[0], commit)
+    return paths("diff", "--name-only", "--no-renames", merged.stdout.split()[0], commit)
 
 
 def repository() -> str:
@@ -248,17 +251,39 @@ def issue_approved_at_intake(pr_number: int, owner: str) -> Optional[int]:
     return None
 
 
-def records_a_fail(report: str) -> bool:
-    """Whether a verification report marks anything failed, apart from a total of zero."""
-    rest = TOTALS_RE.sub("", report)
-    return bool(re.search(r"\bFAIL\b", rest) or FAIL_MARK_RE.search(rest))
+def verification_problem(report: str) -> Optional[str]:
+    """Why a verification report doesn't clear the feature to merge; None if it does.
+
+    Only lines that start with a criterion's number and PASS or FAIL are read, so
+    totals, tables, and prose can use those words freely. Every criterion from 1
+    to the highest one marked needs such a line: a failure written some other way
+    leaves a gap, which blocks the merge instead of slipping through.
+    """
+    verdicts = [(int(number), mark) for number, mark in VERDICT_RE.findall(report)]
+    if not verdicts:
+        return (
+            "marks no criterion: start each criterion's line with its number and PASS or "
+            "FAIL, as in '3. **PASS** ...'"
+        )
+    failed = sorted({number for number, mark in verdicts if mark == "FAIL"})
+    if failed:
+        numbers = ", ".join(str(number) for number in failed)
+        return f"records a FAIL for criterion {numbers}; the implementer fixes it first"
+    marked = {number for number, _ in verdicts}
+    missing = sorted(set(range(1, max(marked) + 1)) - marked)
+    if missing:
+        numbers = ", ".join(str(number) for number in missing)
+        return f"has no PASS or FAIL at the start of a line for criterion {numbers}"
+    return None
 
 
 def failed_count(output: str) -> int:
-    """How many tests pytest's last line says failed (errors don't count)."""
-    lines = output.strip().splitlines()
-    match = re.search(r"\b(\d+) failed\b", lines[-1]) if lines else None
-    return int(match.group(1)) if match else 0
+    """How many tests pytest's summary line says failed (errors don't count)."""
+    for line in reversed(output.strip().splitlines()):
+        if PYTEST_SUMMARY_RE.search(line):
+            match = re.search(r"\b(\d+) failed\b", line)
+            return int(match.group(1)) if match else 0
+    return 0
 
 
 def main() -> int:
@@ -305,18 +330,21 @@ def check_feature(base: str, head: str, body: str, labels: set, owner: str) -> l
     """The full pipeline (way C in the module docstring)."""
     errors = []
     # Three-dot: changes on this branch since it left main, merges included.
-    changed = paths("diff", "--name-only", f"{base}...{head}")
+    changed = paths("diff", "--name-only", "--no-renames", f"{base}...{head}")
 
     # The spec is the one this pull request writes, never one the description points
     # to: a spec already on main would bring its own old, clean verification report.
-    specs = [path for path in changed if SPEC_RE.match(path)]
-    if len(specs) != 1:
+    specs = [path for path in changed if is_spec(path)]
+    spec = specs[0] if len(specs) == 1 else None
+    if spec is None:
         errors.append(
             "A feature pull request adds or changes exactly one spec, specs/NNN-name.md; "
             f"this one changes {', '.join(specs) or 'none'}."
         )
-    elif specs[0] not in body:
-        errors.append(f"PR description must name its spec: 'Spec: {specs[0]}'.")
+    elif subprocess.run(["git", "cat-file", "-e", f"{head}:{spec}"]).returncode != 0:
+        errors.append(f"The spec {spec} is deleted by this pull request; a feature writes one.")
+    elif spec not in body:
+        errors.append(f"PR description must name its spec: 'Spec: {spec}'.")
     if "spec-approved" not in labels:
         errors.append(
             f"PR needs the 'spec-approved' label, added by {owner} after reading the spec."
@@ -329,72 +357,83 @@ def check_feature(base: str, head: str, body: str, labels: set, owner: str) -> l
             "label: " + ", ".join(gate_changes)
         )
 
-    roles = {}  # each commit that isn't a merge -> its role, oldest first
+    # Every commit that changes files, oldest first, with its role and those files.
+    roles = {}
+    touched = {}
     for commit in git("rev-list", "--reverse", "--topo-order", f"{base}..{head}").split():
         parents = parents_of(commit)
         if len(parents) > 1:
-            edits = merge_edits(commit, parents)
-            if edits:
-                errors.append(
-                    f"Merge {commit[:7]} is more than git's own merge of its parents; it also "
-                    "changes " + ", ".join(edits) + ". Bring the branch up to date without "
-                    "editing files, and make changes in a commit that names its role."
-                )
-            continue
+            files = merge_edits(commit, parents)
+            if not files:
+                continue  # git's own merge: it brings nothing of its own
+            name = f"Merge {commit[:7]}, which settles a conflict or edits files,"
+        else:
+            files = changed_files(commit)
+            name = commit[:7]
         role = role_of(commit)
         roles[commit] = role
+        touched[commit] = files
         if role not in ROLE_RULES:
             errors.append(
-                f"{commit[:7]} needs a 'Pipeline-Role:' trailer naming one of "
+                f"{name} needs a 'Pipeline-Role:' trailer naming one of "
                 f"{', '.join(ROLE_RULES)}; found {role or 'none'!r}."
             )
             continue
         owns, allowed = ROLE_RULES[role]
-        outside = [path for path in changed_files(commit) if not allowed(path)]
+        outside = [path for path in files if not allowed(path)]
         if outside:
             errors.append(f"{commit[:7]} ({role}) may touch only {owns}: " + ", ".join(outside))
 
-    commits = list(roles)
-    test_commits = [
-        c for c in commits if any(p.startswith(ACCEPTANCE_DIR) for p in changed_files(c))
-    ]
+    test_commits = [c for c in roles if any(p.startswith(ACCEPTANCE_DIR) for p in touched[c])]
     if len(test_commits) != 1:
         errors.append(
             f"Exactly one commit may touch {ACCEPTANCE_DIR} (the test author's); "
             f"found {len(test_commits)}. Put reviewer tests elsewhere under tests/."
         )
     else:
-        after_tests = commits[commits.index(test_commits[0]) + 1 :]
-        for commit in after_tests:
-            edited = [p for p in changed_files(commit) if SPEC_RE.match(p)]
-            if edited:
+        # Asked of the history itself, not of the order commits are listed in:
+        # a commit on a side branch can be listed early and still arrive late.
+        for commit in roles:
+            edited = [p for p in touched[commit] if is_spec(p)]
+            if edited and not is_ancestor(commit, test_commits[0]):
                 errors.append(
                     f"{commit[:7]} changes the spec after the acceptance tests were written: "
                     + ", ".join(edited)
                 )
         errors.extend(check_tests_fail_first(test_commits[0]))
 
-    # Review and verification must have seen the code that merges.
+    # Review and verification must have seen all the code that merges: every
+    # implementer commit needs a reviewer commit after it, and a verifier commit
+    # after it that wrote the report. An empty verifier commit proves nothing.
+    report = spec[: -len(".md")] + ".verification.md" if spec else None
     builds = [commit for commit, role in roles.items() if role == "implementer"]
-    for role, stage in (("reviewer", 5), ("verifier", 6)):
-        done = [commit for commit, its_role in roles.items() if its_role == role]
-        if not done:
-            errors.append(f"No {role} commit yet: stage {stage}.")
-        elif builds and not any(is_ancestor(builds[-1], commit) for commit in done):
+    reviews = [commit for commit, role in roles.items() if role == "reviewer"]
+    verifiers = [commit for commit, role in roles.items() if role == "verifier"]
+    verifications = [commit for commit in verifiers if report in touched[commit]]
+    if not reviews:
+        errors.append("No reviewer commit yet: stage 5.")
+    if not verifiers:
+        errors.append("No verifier commit yet: stage 6.")
+    elif report and not verifications:
+        errors.append(f"The verifier's report {report} is not in this pull request.")
+    for stage, role, done in ((5, "reviewer", reviews), (6, "verifier", verifications)):
+        unseen = [b[:7] for b in builds if not any(is_ancestor(b, commit) for commit in done)]
+        if done and unseen:
             errors.append(
-                f"The code changed in {builds[-1][:7]} after the last {role} commit: "
+                f"No {role} commit follows the code change in {', '.join(unseen)}: "
                 f"stage {stage} again."
             )
 
-    if len(specs) == 1 and "verifier" in roles.values():
-        verification = specs[0][: -len(".md")] + ".verification.md"
-        report = subprocess.run(
-            ["git", "show", f"{head}:{verification}"], capture_output=True, text=True
+    if verifications:
+        written = subprocess.run(
+            ["git", "show", f"{head}:{report}"], capture_output=True, text=True
         )
-        if verification not in changed or report.returncode != 0:
-            errors.append(f"The verifier's report {verification} is not in this pull request.")
-        elif records_a_fail(report.stdout):
-            errors.append(f"{verification} records a FAIL; the implementer fixes it first.")
+        if written.returncode != 0:
+            errors.append(f"The verifier's report {report} is not in this pull request.")
+        else:
+            problem = verification_problem(written.stdout)
+            if problem:
+                errors.append(f"{report} {problem}.")
     return errors
 
 
@@ -417,7 +456,8 @@ def run_pytest(tests: list, tree: str) -> subprocess.CompletedProcess:
 
 def check_small_fix(base: str, head: str) -> list:
     """Gates for a fix the owner approved on its issue (way B in the module docstring)."""
-    changed = paths("diff", "--name-only", f"{base}...{head}")
+    # --no-renames: a moved file counts as changed at both its old and new place.
+    changed = paths("diff", "--name-only", "--no-renames", f"{base}...{head}")
     errors = []
     reserved = [
         path
@@ -440,7 +480,8 @@ def check_regression_test(base: str, head: str) -> list:
     This shows a failing test exists, not that it covers the fix; the owner's
     reading of the diff is what judges that.
     """
-    changed = paths("diff", "--name-only", "--diff-filter=AM", f"{base}...{head}", "--", "tests/")
+    listing = ("--name-only", "--no-renames", "--diff-filter=AM")
+    changed = paths("diff", *listing, f"{base}...{head}", "--", "tests/")
     support = [path for path in changed if not path.startswith(ACCEPTANCE_DIR)]
     tests = [path for path in support if TEST_FILE_RE.search(path)]
     if not tests:

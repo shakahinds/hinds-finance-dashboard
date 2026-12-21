@@ -40,16 +40,28 @@ def _commit(repo, files, message, role=None):
     _git("commit", "-q", "--allow-empty", "-m", message, *trailer)
 
 
-def _merge_main(repo, files_on_main, edits=None):
-    """Move main forward, then bring the `fix` branch up to date, optionally editing as well."""
+def _head():
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _merge_main(repo, files_on_main, edits=None, role=None):
+    """Move main forward, then bring the `fix` branch up to date.
+
+    `edits` are written into the merge commit itself: settling a conflict, or
+    changing files that the merge had no need to touch.
+    """
     _git("checkout", "-q", "main")
     _commit(repo, files_on_main, "Other work lands on main")
     _git("checkout", "-q", "fix")
-    _git("merge", "-q", "--no-ff", "--no-commit", "main")
+    # A conflict makes git stop with an error; the edits below settle it.
+    subprocess.run(["git", "merge", "-q", "--no-ff", "--no-commit", "main"], capture_output=True)
     for path, content in (edits or {}).items():
         (repo / path).write_text(content)
     _git("add", "-A")
-    _git("commit", "-q", "-m", "Merge branch 'main' into fix")
+    trailer = ["-m", f"Pipeline-Role: {role}"] if role else []
+    _git("commit", "-q", "-m", "Merge branch 'main' into fix", *trailer)
 
 
 class FakeGitHub:
@@ -98,7 +110,13 @@ def repo(tmp_path, monkeypatch):
         monkeypatch.setenv(f"GIT_{key}_NAME", "Test")
         monkeypatch.setenv(f"GIT_{key}_EMAIL", "test@example.com")
     _git("init", "-q", "-b", "main")
-    _commit(path, {"backend/calc.py": BUGGY, "tests/test_calc.py": PASSES_ANYWAY}, "Start")
+    start = {
+        "backend/calc.py": BUGGY,
+        "tests/test_calc.py": PASSES_ANYWAY,
+        "scripts/check_pipeline.py": "# the gate\n",
+        "specs/000-template.md": "# NNN: Feature name\n",
+    }
+    _commit(path, start, "Start")
     _git("checkout", "-q", "-b", "fix")
     return path
 
@@ -266,6 +284,18 @@ def test_fix_approved_on_its_issue_cannot_touch_the_gate_specs_or_acceptance_tes
     assert path in out
 
 
+def test_fix_approved_on_its_issue_cannot_move_the_gate_away(
+    repo, github, approved_issue, monkeypatch, capsys
+):
+    _git("mv", "scripts/check_pipeline.py", "scripts/old_gate.py")
+    _commit(repo, {}, "Tidy scripts")
+
+    code, out = _run_gate(monkeypatch, capsys, body="Closes #31")
+
+    assert code == 1
+    assert "scripts/check_pipeline.py" in out
+
+
 @pytest.mark.parametrize(
     "problem",
     ["label from an agent", "issue closed", "issue in another repository", "only looks linked"],
@@ -381,26 +411,80 @@ def test_bringing_the_branch_up_to_date_with_main_is_allowed(
     assert code == 0, out
 
 
+def test_merge_that_settles_a_conflict_is_checked_like_a_commit_of_its_role(
+    repo, github, approved_spec, monkeypatch, capsys
+):
+    _spec(repo)
+    _tests(repo)
+    _build(repo)
+    # main rewrote the same lines, so the merge needs a hand: that is code, written
+    # by an implementer, and review and verification come after it.
+    on_main = {"backend/calc.py": "def add(a, b):\n    return b - a\n"}
+    _merge_main(repo, on_main, edits={"backend/calc.py": FIXED}, role="implementer")
+    _review(repo)
+    _verify(repo)
+
+    code, out = _run_gate(monkeypatch, capsys, body=SPEC_BODY)
+
+    assert code == 0, out
+
+
 @pytest.mark.parametrize(
-    "path, content",
+    "path, content, role, complaint",
     [
-        ("backend/calc.py", "def add(a, b):\n    return 0\n"),
-        ("tests/acceptance/test_001_sum.py", "def test_sum():\n    assert True\n"),
-        (SPEC, "# 001: Something else\n"),
+        # No role: edits inside a merge would escape every stage's rules.
+        ("backend/calc.py", "def add(a, b):\n    return 0\n", None, "needs a 'Pipeline-Role:'"),
+        # A role, but not its files.
+        (
+            "tests/acceptance/test_001_sum.py",
+            "def test_sum():\n    assert True\n",
+            "implementer",
+            "(implementer) may touch only",
+        ),
+        (SPEC, "# 001: Something else\n", "implementer", "(implementer) may touch only"),
+        # Its role and its files, but after review and verification were done.
+        ("backend/calc.py", "def add(a, b):\n    return 0\n", "implementer", "stage 5 again"),
     ],
 )
-def test_merge_that_also_edits_files_is_rejected(
-    repo, github, approved_spec, monkeypatch, capsys, path, content
+def test_merge_that_also_edits_files_answers_for_them(
+    repo, github, approved_spec, monkeypatch, capsys, path, content, role, complaint
 ):
-    # A merge commit has no role, so edits inside one would escape every stage's rules.
     _build_feature(repo)
-    _merge_main(repo, {"README.md": "Notes\n"}, edits={path: content})
+    _merge_main(repo, {"README.md": "Notes\n"}, edits={path: content}, role=role)
 
     code, out = _run_gate(monkeypatch, capsys, body=SPEC_BODY)
 
     assert code == 1
-    assert "is more than git's own merge of its parents" in out
-    assert path in out
+    assert complaint in out
+
+
+@pytest.mark.parametrize(
+    "role, files, complaint",
+    [
+        ("implementer", {"backend/extra.py": "x = 1\n"}, "stage 5 again"),
+        ("planner", {SPEC: "# 001: Something else\n"}, "changes the spec after the acceptance"),
+    ],
+)
+def test_work_on_a_side_branch_merged_in_late_is_not_mistaken_for_early_work(
+    repo, github, approved_spec, monkeypatch, capsys, role, files, complaint
+):
+    _spec(repo)
+    _tests(repo)
+    fork = _head()
+    _build(repo)
+    _review(repo)
+    _verify(repo)
+    # The late commit sits on a branch that starts before review; the finished
+    # feature is merged into it, so in the history it looks like the older line.
+    _git("checkout", "-q", "-b", "side", fork)
+    _commit(repo, files, "Late work", role=role)
+    _git("merge", "-q", "--no-ff", "--no-edit", "fix")
+    _git("checkout", "-q", "-B", "fix")
+
+    code, out = _run_gate(monkeypatch, capsys, body=SPEC_BODY)
+
+    assert code == 1
+    assert complaint in out
 
 
 def test_description_cannot_point_the_gate_at_a_spec_already_on_main(
@@ -428,6 +512,31 @@ def test_feature_must_write_exactly_one_spec(repo, github, approved_spec, monkey
 
     assert code == 1
     assert "exactly one spec" in out
+
+
+def test_the_template_is_not_a_features_spec(repo, github, approved_spec, monkeypatch, capsys):
+    template = {"specs/000-template.md": "# NNN: Feature name, reworded\n"}
+    _commit(repo, template, "Edit the template", role="planner")
+
+    code, out = _run_gate(monkeypatch, capsys, body="Spec: specs/000-template.md")
+
+    assert code == 1
+    assert "this one changes none" in out
+    assert "(planner) may touch only its spec" in out
+
+
+def test_deleting_a_spec_is_not_writing_one(repo, github, approved_spec, monkeypatch, capsys):
+    _git("checkout", "-q", "main")
+    _commit(repo, {"specs/002-old.md": "# 002: Old\n"}, "An earlier feature")
+    _git("checkout", "-q", "fix")
+    _git("merge", "-q", "main")
+    (repo / "specs/002-old.md").unlink()
+    _commit(repo, {}, "Remove the old spec", role="planner")
+
+    code, out = _run_gate(monkeypatch, capsys, body="Spec: specs/002-old.md")
+
+    assert code == 1
+    assert "specs/002-old.md is deleted by this pull request" in out
 
 
 @pytest.mark.parametrize("on_main", ["no report anywhere", "an old clean report on main"])
@@ -469,6 +578,21 @@ def test_code_changed_after_review_and_verification_sends_both_stages_again(
     assert "stage 6 again" in out
 
 
+def test_verifier_commit_that_writes_no_report_does_not_cover_later_code(
+    repo, github, approved_spec, monkeypatch, capsys
+):
+    _build_feature(repo)
+    _build(repo, content=FIXED + "\n\ndef subtract(a, b):\n    return a - b\n")
+    _review(repo)
+    _commit(repo, {}, "Verify again, writing nothing", role="verifier")
+
+    code, out = _run_gate(monkeypatch, capsys, body=SPEC_BODY)
+
+    assert code == 1
+    assert "stage 6 again" in out
+    assert "stage 5 again" not in out
+
+
 def test_acceptance_tests_that_only_error_do_not_count_as_failing_first(
     repo, github, approved_spec, monkeypatch, capsys
 ):
@@ -485,34 +609,55 @@ def test_acceptance_tests_that_only_error_do_not_count_as_failing_first(
 
 
 @pytest.mark.parametrize(
-    "report",
-    ["- PASS: 0\n- FAIL: 1\n\n1. **FAIL**: 2 + 3 gave -1\n", "Summary: 10 FAIL, 15 PASS\n"],
+    "report, complaint",
+    [
+        ("- PASS: 0\n- FAIL: 1\n\n1. **FAIL**: 2 + 3 gave -1\n", "records a FAIL for criterion 1"),
+        ("Summary: 10 FAIL, 15 PASS\n", "marks no criterion"),
+    ],
 )
-def test_feature_whose_verification_records_a_fail_cannot_merge(
-    repo, github, approved_spec, monkeypatch, capsys, report
+def test_feature_whose_verification_does_not_clear_it_cannot_merge(
+    repo, github, approved_spec, monkeypatch, capsys, report, complaint
 ):
     _build_feature(repo, report=report)
 
     code, out = _run_gate(monkeypatch, capsys, body=SPEC_BODY)
 
     assert code == 1
-    assert "records a FAIL" in out
+    assert f"specs/001-sum.verification.md {complaint}" in out
+
+
+# Words a clean report may well contain. None of them is a verdict on a criterion.
+PROSE = (
+    "- **PASS:** 3\n- **FAIL:** 0 (0%)\n- Not checked: 0\n\n"
+    "Summary: 3 PASS, 0 FAIL\n\n| # | Criterion | Pass | Fail |\n|---|---|---|---|\n\n"
+    "The **Failed** badge is hidden and the fail-safe default holds.\n\n"
+)
 
 
 @pytest.mark.parametrize(
-    "report, failed",
+    "report, problem",
     [
-        ("- **PASS:** 25\n- **FAIL:** 0\n- **Not checked:** 0\n\n1. **PASS**: ok\n", False),
-        ("FAIL: 0 / 25\n", False),
-        ("3. Failed sign-in returns 401: **PASS**\n", False),
-        ("The request did not fail.\n", False),
-        # A zero later on the line is part of the finding, not a total.
-        ("1. **FAIL**: 0 accounts returned\n", True),
-        ("1. **FAIL** (0/5 passed)\n", True),
-        ("| 1 | Check | FAIL | 0 |\n", True),
-        ("1. **Fail**: wrong total\n", True),
-        ("3. Failed: got 500\n", True),
+        (PROSE + "1. **PASS**: ok\n2) PASS, 0 accounts returned\n3. **PASS** (FAIL: 0)\n", None),
+        ("1. **PASS** \u2014 Failed: sign-in with a wrong PIN returns 401\n", None),
+        (
+            PROSE + "1. **PASS**: ok\n2. **FAIL**: 0 accounts returned\n3. PASS\n",
+            "FAIL for criterion 2",
+        ),
+        ("1. **FAIL** (0/5 passed)\n", "FAIL for criterion 1"),
+        # A failure written any other way leaves its criterion unmarked, which blocks too.
+        ("1. **PASS**: ok\n2. Failed: got 500\n3. **PASS**: ok\n", "for criterion 2"),
+        ("1. **PASS**: ok\n3. **PASS**: ok\n| 2 | Check | FAIL | 0 |\n", "for criterion 2"),
+        (PROSE + "All good.\n", "marks no criterion"),
     ],
 )
-def test_only_a_total_of_zero_failures_is_not_a_failure(report, failed):
-    assert gate.records_a_fail(report) is failed
+def test_a_report_clears_a_feature_only_when_every_criterion_is_marked_pass(report, problem):
+    found = gate.verification_problem(report)
+
+    assert (found is None) if problem is None else (problem in found), found
+
+
+def test_failed_count_reads_pytests_summary_even_when_output_follows_it():
+    output = "F.\nFAILED tests/test_sum.py::test_sum\n1 failed, 1 passed in 0.03s\nbye\n"
+
+    assert gate.failed_count(output) == 1
+    assert gate.failed_count("1 error in 0.01s\n") == 0
