@@ -58,6 +58,7 @@ def _merge_main(repo, files_on_main, edits=None, role=None):
     # A conflict makes git stop with an error; the edits below settle it.
     subprocess.run(["git", "merge", "-q", "--no-ff", "--no-commit", "main"], capture_output=True)
     for path, content in (edits or {}).items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
         (repo / path).write_text(content)
     _git("add", "-A")
     trailer = ["-m", f"Pipeline-Role: {role}"] if role else []
@@ -337,10 +338,15 @@ def test_a_pull_requests_tests_run_without_the_token(tmp_path, monkeypatch):
 
 SPEC = "specs/001-sum.md"
 SPEC_BODY = f"Spec: {SPEC}\n\nCloses #20"
+SPEC_TEXT = (
+    "# 001: Sum\n\n## Acceptance criteria\n\n"
+    "1. **Given** 2 and 3, **when** they are added, **then** the result is 5.\n\n"
+    "## Risks for the reviewer\n\n1. Signs.\n2. Zero.\n"
+)
 
 
-def _spec(repo):
-    _commit(repo, {SPEC: "# 001: Sum\n"}, "Add spec", role="planner")
+def _spec(repo, text=SPEC_TEXT):
+    _commit(repo, {SPEC: text}, "Add spec", role="planner")
 
 
 def _tests(repo, content=CATCHES_BUG):
@@ -458,6 +464,46 @@ def test_merge_that_also_edits_files_answers_for_them(
     assert complaint in out
 
 
+def test_acceptance_tests_added_while_settling_a_conflict_are_still_run(
+    repo, github, approved_spec, monkeypatch, capsys
+):
+    _spec(repo)
+    tests = {"tests/acceptance/test_001_sum.py": CATCHES_BUG}
+    _merge_main(repo, {"README.md": "Notes\n"}, edits=tests, role="test-author")
+    _build(repo)
+    _review(repo)
+    _verify(repo)
+
+    code, out = _run_gate(monkeypatch, capsys, body=SPEC_BODY)
+
+    assert code == 0, out
+
+
+def test_two_halves_reviewed_and_verified_apart_have_not_been_checked_together(
+    repo, github, approved_spec, monkeypatch, capsys
+):
+    _spec(repo)
+    _tests(repo)
+    fork = _head()
+    _build(repo)
+    _review(repo)
+    _verify(repo)
+    # A second line of work from the same point, with its own review and its own
+    # report in the same words, then a plain merge of the two.
+    _git("checkout", "-q", "-b", "side", fork)
+    _commit(repo, {"backend/extra.py": "x = 1\n"}, "More code", role="implementer")
+    _review(repo)
+    _verify(repo)
+    _git("checkout", "-q", "fix")
+    _git("merge", "-q", "--no-ff", "--no-edit", "side")
+
+    code, out = _run_gate(monkeypatch, capsys, body=SPEC_BODY)
+
+    assert code == 1
+    assert "stage 5 again" in out
+    assert "stage 6 again" in out
+
+
 @pytest.mark.parametrize(
     "role, files, complaint",
     [
@@ -512,6 +558,32 @@ def test_feature_must_write_exactly_one_spec(repo, github, approved_spec, monkey
 
     assert code == 1
     assert "exactly one spec" in out
+
+
+def test_spec_must_number_its_acceptance_criteria(repo, github, approved_spec, monkeypatch, capsys):
+    _spec(repo, text="# 001: Sum\n\n## Acceptance criteria\n\n- Adding 2 and 3 gives 5.\n")
+    _tests(repo)
+    _build(repo)
+    _review(repo)
+    _verify(repo)
+
+    code, out = _run_gate(monkeypatch, capsys, body=SPEC_BODY)
+
+    assert code == 1
+    assert "lists no numbered acceptance criteria" in out
+
+
+def test_criteria_are_counted_across_subsections_and_nothing_else_is():
+    spec = (
+        "# 014: Home\n\n## Goal\n\n1. Not a criterion.\n\n"
+        "## Acceptance criteria\n\nIntro.\n\n### API\n\n"
+        "1. **Given** a.\n   continued\n2. **Given** b.\n\n### Page\n\n3. **Then** c.\n\n"
+        "### Test setup\n\n1. Seed the data.\n2. Sign in.\n   4. An indented step.\n\n"
+        "## Risks for the reviewer\n\n4. Not a criterion either.\n"
+    )
+
+    assert gate.criteria_count(spec) == 3
+    assert gate.criteria_count("# 001\n\n## Goal\n\n1. One.\n") == 0
 
 
 def test_the_template_is_not_a_features_spec(repo, github, approved_spec, monkeypatch, capsys):
@@ -638,20 +710,28 @@ PROSE = (
     "report, problem",
     [
         (PROSE + "1. **PASS**: ok\n2) PASS, 0 accounts returned\n3. **PASS** (FAIL: 0)\n", None),
-        ("1. **PASS** \u2014 Failed: sign-in with a wrong PIN returns 401\n", None),
+        (
+            "1. **PASS** \u2014 Failed: a wrong PIN returns 401\n2. PASS\n3. PASS\n4. PASS extra\n",
+            None,
+        ),
         (
             PROSE + "1. **PASS**: ok\n2. **FAIL**: 0 accounts returned\n3. PASS\n",
             "FAIL for criterion 2",
         ),
-        ("1. **FAIL** (0/5 passed)\n", "FAIL for criterion 1"),
-        # A failure written any other way leaves its criterion unmarked, which blocks too.
+        ("1. **FAIL** (0/5 passed)\n2. PASS\n3. PASS\n", "FAIL for criterion 1"),
+        # A failure written any other way leaves its criterion unmarked, which blocks too,
+        # wherever it is in the list.
         ("1. **PASS**: ok\n2. Failed: got 500\n3. **PASS**: ok\n", "for criterion 2"),
         ("1. **PASS**: ok\n3. **PASS**: ok\n| 2 | Check | FAIL | 0 |\n", "for criterion 2"),
+        ("1. **PASS**: ok\n2. **PASS**: ok\n3. **Not checked**: it crashed\n", "for criterion 3"),
+        ("0. **PASS**: ok\n1. **Failed**: no\n2. PASS\n3. PASS\n", "for criterion 1"),
+        # An indented step under another criterion is not that criterion's verdict.
+        ("1. **PASS**: ok\n   2. PASS for a sub-step\n2. **Failed**\n3. PASS\n", "for criterion 2"),
         (PROSE + "All good.\n", "marks no criterion"),
     ],
 )
 def test_a_report_clears_a_feature_only_when_every_criterion_is_marked_pass(report, problem):
-    found = gate.verification_problem(report)
+    found = gate.verification_problem(report, criteria=3)
 
     assert (found is None) if problem is None else (problem in found), found
 

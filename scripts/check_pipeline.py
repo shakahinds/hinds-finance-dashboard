@@ -39,10 +39,11 @@ C. Otherwise, the full pipeline:
 4. Exactly one commit touches tests/acceptance/, and those tests FAIL at that
    commit (pytest exit code 1 with at least one failed test).
 5. The spec doesn't change once the acceptance tests exist.
-6. Every implementer commit is followed by a reviewer commit and by a verifier
-   commit that wrote the verification report, so stages 5 and 6 have seen all
-   the code that merges. The report marks every criterion on a line starting
-   with its number and PASS or FAIL ("3. **PASS** ..."), and none is FAIL.
+6. One reviewer commit, and one verifier commit that wrote the verification
+   report, come after every implementer commit, so stages 5 and 6 have each
+   seen all the code that merges, together. The report marks every criterion
+   the spec lists on a line starting with its number and PASS or FAIL
+   ("3. **PASS** ..."), and none is FAIL.
 
 The gate catches mistakes and shortcuts. It runs the pull request's own tests,
 so it must never hold a token that can write or any secret (see pipeline.yml).
@@ -67,7 +68,13 @@ TEST_FILE_RE = re.compile(r"(^|/)test_[^/]*\.py$")
 OWNER_LABELS = ("no-spec", "spec-approved")
 TEMPLATE = "specs/000-template.md"
 # How a verification report marks a criterion: its number, then PASS or FAIL.
-VERDICT_RE = re.compile(r"^\s*(\d+)[.)]\s+\**\s*(PASS|FAIL)\b", re.M)
+# Both start in the first column, so an indented sub-list is never mistaken for one.
+VERDICT_RE = re.compile(r"^(\d+)[.)]\s+\**\s*(PASS|FAIL)\b", re.M)
+# How a spec lists its acceptance criteria: numbered items under that heading.
+CRITERIA_SECTION_RE = re.compile(
+    r"^## Acceptance criteria[ \t]*$(.*?)(?=^## |\Z)", re.I | re.M | re.S
+)
+CRITERION_RE = re.compile(r"^(\d+)\.\s", re.M)
 PYTEST_SUMMARY_RE = re.compile(r"\b\d+ (?:failed|passed|errors?|skipped)\b.* in [\d.]+s")
 CLOSING_ISSUES_QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {
@@ -251,13 +258,24 @@ def issue_approved_at_intake(pr_number: int, owner: str) -> Optional[int]:
     return None
 
 
-def verification_problem(report: str) -> Optional[str]:
+def criteria_count(spec: str) -> int:
+    """How many acceptance criteria a spec lists: its items numbered 1, 2, 3, ... in a row."""
+    section = CRITERIA_SECTION_RE.search(spec)
+    listed = section.group(1) if section else ""
+    numbers = {int(number) for number in CRITERION_RE.findall(listed)}
+    count = 0
+    while count + 1 in numbers:
+        count += 1
+    return count
+
+
+def verification_problem(report: str, criteria: int) -> Optional[str]:
     """Why a verification report doesn't clear the feature to merge; None if it does.
 
     Only lines that start with a criterion's number and PASS or FAIL are read, so
-    totals, tables, and prose can use those words freely. Every criterion from 1
-    to the highest one marked needs such a line: a failure written some other way
-    leaves a gap, which blocks the merge instead of slipping through.
+    totals, tables, and prose can use those words freely. Each of the spec's
+    criteria needs such a line: a failure written some other way leaves its
+    criterion unmarked, which blocks the merge instead of slipping through.
     """
     verdicts = [(int(number), mark) for number, mark in VERDICT_RE.findall(report)]
     if not verdicts:
@@ -270,10 +288,13 @@ def verification_problem(report: str) -> Optional[str]:
         numbers = ", ".join(str(number) for number in failed)
         return f"records a FAIL for criterion {numbers}; the implementer fixes it first"
     marked = {number for number, _ in verdicts}
-    missing = sorted(set(range(1, max(marked) + 1)) - marked)
+    missing = sorted(set(range(1, criteria + 1)) - marked)
     if missing:
         numbers = ", ".join(str(number) for number in missing)
-        return f"has no PASS or FAIL at the start of a line for criterion {numbers}"
+        return (
+            f"has no PASS or FAIL at the start of a line for criterion {numbers} "
+            f"(the spec lists {criteria})"
+        )
     return None
 
 
@@ -336,6 +357,7 @@ def check_feature(base: str, head: str, body: str, labels: set, owner: str) -> l
     # to: a spec already on main would bring its own old, clean verification report.
     specs = [path for path in changed if is_spec(path)]
     spec = specs[0] if len(specs) == 1 else None
+    criteria = 0  # how many acceptance criteria the spec lists
     if spec is None:
         errors.append(
             "A feature pull request adds or changes exactly one spec, specs/NNN-name.md; "
@@ -343,8 +365,15 @@ def check_feature(base: str, head: str, body: str, labels: set, owner: str) -> l
         )
     elif subprocess.run(["git", "cat-file", "-e", f"{head}:{spec}"]).returncode != 0:
         errors.append(f"The spec {spec} is deleted by this pull request; a feature writes one.")
-    elif spec not in body:
-        errors.append(f"PR description must name its spec: 'Spec: {spec}'.")
+    else:
+        if spec not in body:
+            errors.append(f"PR description must name its spec: 'Spec: {spec}'.")
+        criteria = criteria_count(git("show", f"{head}:{spec}"))
+        if criteria == 0:
+            errors.append(
+                f"{spec} lists no numbered acceptance criteria under '## Acceptance "
+                "criteria'; number them 1, 2, 3, as the template does."
+            )
     if "spec-approved" not in labels:
         errors.append(
             f"PR needs the 'spec-approved' label, added by {owner} after reading the spec."
@@ -400,7 +429,7 @@ def check_feature(base: str, head: str, body: str, labels: set, owner: str) -> l
                     f"{commit[:7]} changes the spec after the acceptance tests were written: "
                     + ", ".join(edited)
                 )
-        errors.extend(check_tests_fail_first(test_commits[0]))
+        errors.extend(check_tests_fail_first(test_commits[0], touched[test_commits[0]]))
 
     # Review and verification must have seen all the code that merges: every
     # implementer commit needs a reviewer commit after it, and a verifier commit
@@ -417,11 +446,16 @@ def check_feature(base: str, head: str, body: str, labels: set, owner: str) -> l
     elif report and not verifications:
         errors.append(f"The verifier's report {report} is not in this pull request.")
     for stage, role, done in ((5, "reviewer", reviews), (6, "verifier", verifications)):
-        unseen = [b[:7] for b in builds if not any(is_ancestor(b, commit) for commit in done)]
-        if done and unseen:
+        if not done or not builds:
+            continue
+        # One commit of that stage must come after all the code: two halves checked
+        # apart and then merged have not been checked together.
+        seen_most = max(done, key=lambda commit: sum(is_ancestor(b, commit) for b in builds))
+        unseen = [b[:7] for b in builds if not is_ancestor(b, seen_most)]
+        if unseen:
             errors.append(
-                f"No {role} commit follows the code change in {', '.join(unseen)}: "
-                f"stage {stage} again."
+                f"No {role} commit follows all the code changes; {', '.join(unseen)} came "
+                f"after or apart from it: stage {stage} again."
             )
 
     if verifications:
@@ -431,7 +465,7 @@ def check_feature(base: str, head: str, body: str, labels: set, owner: str) -> l
         if written.returncode != 0:
             errors.append(f"The verifier's report {report} is not in this pull request.")
         else:
-            problem = verification_problem(written.stdout)
+            problem = verification_problem(written.stdout, criteria) if criteria else None
             if problem:
                 errors.append(f"{report} {problem}.")
     return errors
@@ -518,11 +552,15 @@ def check_regression_test(base: str, head: str) -> list:
     return []
 
 
-def check_tests_fail_first(commit: str) -> list:
-    """Run the acceptance tests added in `commit` against that commit's code."""
-    listing = ("--no-commit-id", "--name-only", "-r", "--diff-filter=AM")
-    added = paths("diff-tree", *listing, commit, "--", ACCEPTANCE_DIR)
-    tests = [path for path in added if TEST_FILE_RE.search(path)]
+def check_tests_fail_first(commit: str, files: list) -> list:
+    """Run the acceptance tests `commit` added, out of the `files` it changed, on its code."""
+    tests = [
+        path
+        for path in files
+        if path.startswith(ACCEPTANCE_DIR)
+        and TEST_FILE_RE.search(path)
+        and subprocess.run(["git", "cat-file", "-e", f"{commit}:{path}"]).returncode == 0
+    ]
     if not tests:
         return [f"Commit {commit[:7]} adds no test_*.py files under {ACCEPTANCE_DIR}."]
     with tempfile.TemporaryDirectory() as tree:

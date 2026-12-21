@@ -56,7 +56,7 @@ Each role may touch only its own files:
 | `test-author` | `tests/acceptance/` |
 | `implementer` | Anything except `specs/`, `tests/acceptance/`, `.github/`, and `scripts/check_pipeline.py` |
 | `reviewer` | `tests/` outside `tests/acceptance/`. The commit goes in once nothing blocks, after the last implementer commit; a review with no new tests is an empty commit (`--allow-empty`) |
-| `verifier` | `specs/NNN-name.verification.md` and `specs/NNN-name.verification/` for screenshots. Each criterion gets a line that starts with its number and PASS or FAIL, such as `3. **PASS** ...`; one that could not be checked is a FAIL. Totals and prose are not read |
+| `verifier` | `specs/NNN-name.verification.md` and `specs/NNN-name.verification/` for screenshots. Each criterion the spec numbers gets a line that starts, in the first column, with its number and PASS or FAIL, such as `3. **PASS** ...`; one that could not be checked is a FAIL. Totals and prose are not read |
 
 Rules the `pipeline-gate` check enforces:
 
@@ -78,10 +78,11 @@ Rules the `pipeline-gate` check enforces:
   to the owner, who restarts at stage 2.
 - **Only the owner changes the gate** (`.github/`, `scripts/check_pipeline.py`),
   in a pull request that carries the owner's `no-spec` label.
-- **No merge before review and verification:** every implementer commit needs
-  a reviewer commit after it, and a verifier commit after it that wrote the
-  verification report, so both stages have seen all the code that merges. The
-  gate reads only the report's verdict lines, and every criterion needs one.
+- **No merge before review and verification:** one reviewer commit, and one
+  verifier commit that wrote the verification report, must come after every
+  implementer commit, so each stage has seen all the code that merges,
+  together. The gate reads only the report's verdict lines, and every
+  criterion the spec numbers needs one.
 - **Small fixes skip the pipeline with the owner's `no-spec` label**, in one of
   two places. On the **issue**, at intake: the pull request that closes it
   (`Closes #N` in the description, so GitHub lists the issue under
