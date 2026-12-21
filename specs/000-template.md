@@ -28,6 +28,12 @@ New or changed endpoints, request and response fields, and database columns
 
 Which tab, what appears, and what each new control does. Write "None" if there are none.
 
+## Planner's choices the owner can change
+
+A spec has no open questions. Decide what the issue leaves open, and list here
+each choice the owner might want different, with what the other choice would
+change. Adding `spec-approved` accepts them. Write "None" if there are none.
+
 ## Risks for the reviewer
 
 Where a plausible implementation would be subtly wrong: money math, dates and
