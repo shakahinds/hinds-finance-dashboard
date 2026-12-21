@@ -17,6 +17,7 @@ import pdfplumber
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.auth import authenticate, create_session, delete_session, get_session_user
@@ -81,6 +82,11 @@ app.add_middleware(
 def serve_dashboard():
     """Serve the single-page frontend."""
     return FileResponse(FRONTEND_DIR / "index.html")
+
+
+# The page's libraries (Chart.js) are stored in the repository and served from
+# here, so the dashboard works with no internet connection.
+app.mount("/vendor", StaticFiles(directory=FRONTEND_DIR / "vendor"), name="vendor")
 
 
 # Paths reachable without a valid session: the page shell itself, the login
@@ -2421,12 +2427,20 @@ def spending_summary(
     month: str = Query(..., description="YYYY-MM"),
     conn: sqlite3.Connection = Depends(get_db),
 ):
+    # `total` adds the amounts as stored. `spent` reads each one by its account:
+    # a credit card stores a charge as a positive amount and every other
+    # account stores money going out as a negative one, so a category bought
+    # both ways adds up instead of cancelling, and a refund lowers it.
     by_category_rows = conn.execute(
         """
-        SELECT category, SUM(amount) AS total, COUNT(*) AS count
-        FROM transactions
-        WHERE date LIKE ?
-        GROUP BY category
+        SELECT t.category, SUM(t.amount) AS total,
+               ROUND(SUM(CASE WHEN a.type = 'credit' THEN t.amount ELSE -t.amount END), 2)
+                   AS spent,
+               COUNT(*) AS count
+        FROM transactions t
+        JOIN accounts a ON a.id = t.account_id
+        WHERE t.date LIKE ?
+        GROUP BY t.category
         ORDER BY total ASC
         """,
         (f"{month}%",),
@@ -2667,10 +2681,18 @@ def list_networth(
     snapshots = [row_to_dict(r) for r in rows]
 
     liability_types = {"credit", "loan"}
+
+    def net_worth_value(s: dict) -> float:
+        # A debt lowers net worth by the amount owed whichever sign it was
+        # saved with: statements and exports show a card or loan balance
+        # either as 1,800 or as -1,800. (A card in credit is not told apart.)
+        if s["account_type"] in liability_types:
+            return -abs(s["balance"])
+        return s["balance"]
+
     totals_by_month: dict[str, float] = {}
     for s in snapshots:
-        sign = -1 if s["account_type"] in liability_types else 1
-        totals_by_month[s["month"]] = totals_by_month.get(s["month"], 0.0) + sign * s["balance"]
+        totals_by_month[s["month"]] = totals_by_month.get(s["month"], 0.0) + net_worth_value(s)
 
     net_worth_by_month = [
         {"month": m, "net_worth": round(v, 2)} for m, v in sorted(totals_by_month.items())
@@ -2693,7 +2715,7 @@ def list_networth(
     asset_totals_by_type: dict[str, float] = {}
     for s in latest_by_account.values():
         if s["account_type"] in liability_types:
-            liabilities_total += s["balance"]
+            liabilities_total -= net_worth_value(s)
         else:
             assets_total += s["balance"]
             asset_totals_by_type[s["account_type"]] = (

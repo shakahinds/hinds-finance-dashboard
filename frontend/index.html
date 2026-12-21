@@ -943,7 +943,7 @@
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="/vendor/chart.umd.min.js"></script>
 <script>
   // ═══════════════════════════════════════════
   //  CONFIG
@@ -1734,7 +1734,8 @@
       ]);
 
       const actualByCategory = {};
-      summary.by_category.forEach(c => { actualByCategory[c.category] = Math.abs(c.total); });
+      // `spent` counts card charges and bank outflows as spending and refunds against it.
+      summary.by_category.forEach(c => { actualByCategory[c.category] = c.spent; });
 
       const spendingCategories = categories.filter(c => !c.is_income);
       if (spendingCategories.length === 0) {
@@ -1746,7 +1747,7 @@
         const budget = budgets.find(b => b.category_id === cat.id);
         const budgetAmount = budget ? budget.amount : 0;
         const actual = actualByCategory[cat.name] || 0;
-        const pct = budgetAmount > 0 ? Math.min((actual / budgetAmount) * 100, 100) : 0;
+        const pct = budgetAmount > 0 ? Math.max(0, Math.min((actual / budgetAmount) * 100, 100)) : 0;
         const over = budgetAmount > 0 && actual > budgetAmount;
         return `
           <tr class="${over ? 'budget-row over' : ''}">
@@ -1756,7 +1757,7 @@
                      value="${budgetAmount || ''}" placeholder="0.00"
                      onchange="saveBudget(${cat.id}, '${month}', this.value)">
             </td>
-            <td>$${actual.toFixed(2)}</td>
+            <td>${actual < 0 ? '-' : ''}$${Math.abs(actual).toFixed(2)}</td>
             <td>
               <div class="progress-track">
                 <div class="progress-fill ${over ? 'over' : ''}" style="width:${pct}%;"></div>
