@@ -2667,10 +2667,18 @@ def list_networth(
     snapshots = [row_to_dict(r) for r in rows]
 
     liability_types = {"credit", "loan"}
+
+    def net_worth_value(s: dict) -> float:
+        # A debt lowers net worth by the amount owed whichever sign it was
+        # saved with: statements and exports show a card or loan balance
+        # either as 1,800 or as -1,800. (A card in credit is not told apart.)
+        if s["account_type"] in liability_types:
+            return -abs(s["balance"])
+        return s["balance"]
+
     totals_by_month: dict[str, float] = {}
     for s in snapshots:
-        sign = -1 if s["account_type"] in liability_types else 1
-        totals_by_month[s["month"]] = totals_by_month.get(s["month"], 0.0) + sign * s["balance"]
+        totals_by_month[s["month"]] = totals_by_month.get(s["month"], 0.0) + net_worth_value(s)
 
     net_worth_by_month = [
         {"month": m, "net_worth": round(v, 2)} for m, v in sorted(totals_by_month.items())
@@ -2693,7 +2701,7 @@ def list_networth(
     asset_totals_by_type: dict[str, float] = {}
     for s in latest_by_account.values():
         if s["account_type"] in liability_types:
-            liabilities_total += s["balance"]
+            liabilities_total -= net_worth_value(s)
         else:
             assets_total += s["balance"]
             asset_totals_by_type[s["account_type"]] = (

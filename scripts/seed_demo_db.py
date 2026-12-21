@@ -80,18 +80,19 @@ def seed(client) -> None:
         txn(card, month, 22, "GAS N GO", rng.uniform(50, 90), "Transportation")
         txn(card, month, 20, "PAYMENT THANK YOU", -2500, "Transfer")
 
+    # Debts are saved as the amount owed.
     balances = {
         checking: 18000,
-        card: -1800,
+        card: 1800,
         alex_401k: 640000,
         sam_roth: 210000,
         brokerage: 380000,
         home: 850000,
-        mortgage: -310000,
+        mortgage: 310000,
     }
     for i, month in enumerate(months):
         for acct, balance in balances.items():
-            growth = 1 + 0.005 * i if balance > 0 and acct not in (checking, home) else 1
+            growth = 1 + 0.005 * i if acct in (alex_401k, sam_roth, brokerage) else 1
             post(
                 "/api/networth",
                 {"month": month, "account_id": acct, "balance": round(balance * growth, 2)},
