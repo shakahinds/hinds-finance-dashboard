@@ -137,6 +137,31 @@
     text-decoration: underline;
   }
 
+  /* ── Home ── */
+  .home-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+  .home-grid .card { margin-bottom: 0; padding: 1.25rem; display: flex; flex-direction: column; }
+  .home-grid .home-wide { grid-column: span 2; }
+  @media (max-width: 760px) {
+    .home-grid { grid-template-columns: minmax(0, 1fr); }
+    .home-grid .home-wide { grid-column: auto; }
+  }
+  .home-caption {
+    font-size: 0.78rem; font-weight: 600; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.4rem;
+  }
+  .home-grid h2 { margin-bottom: 0.5rem; }
+  .home-big { font-size: 2rem; font-weight: 700; line-height: 1.2; }
+  .home-line { font-size: 0.9rem; margin-top: 0.3rem; overflow-wrap: anywhere; }
+  .home-figure { display: flex; justify-content: space-between; gap: 0.75rem; margin-top: 0.6rem; }
+  .home-figure .home-amount { font-size: 1.3rem; font-weight: 700; }
+  .home-muted { color: var(--muted); }
+  .home-good { color: var(--good); }
+  .home-bad { color: var(--bad); }
+  .home-links { margin-top: auto; padding-top: 0.5rem; }
+  .home-links .btn-link { padding: 0; text-align: left; }
+  .home-attention { list-style: none; }
+  .home-attention .btn-link { padding: 0; font-size: 0.9rem; text-align: left; }
+
   .ret-people { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; }
   .ret-person { background: var(--bg); border-radius: 12px; padding: 1rem; }
   .ret-person h4 { margin: 0 0 0.5rem; display: flex; justify-content: space-between; align-items: center; }
@@ -240,7 +265,8 @@
   <div class="dash-header">
     <h1>💰 Hinds Finance</h1>
     <nav class="tabs">
-      <button class="tab-btn active" data-tab="spending" onclick="showTab('spending')">Spending</button>
+      <button class="tab-btn active" data-tab="home" onclick="showTab('home')">Home</button>
+      <button class="tab-btn" data-tab="spending" onclick="showTab('spending')">Spending</button>
       <button class="tab-btn" data-tab="budget" onclick="showTab('budget')">Budget</button>
       <button class="tab-btn" data-tab="networth" onclick="showTab('networth')">Net Worth</button>
       <button class="tab-btn" data-tab="investments" onclick="showTab('investments')">Investments</button>
@@ -251,8 +277,23 @@
 
   <div class="dash-body">
 
+    <!-- ═══════════ HOME TAB ═══════════ -->
+    <section id="tab-home" class="tab-page active">
+      <div class="home-grid" id="home-grid">
+        <div class="card" id="home-networth"></div>
+        <div class="card" id="home-cashflow"></div>
+        <div class="card" id="home-budget"></div>
+        <div class="card" id="home-retirement"></div>
+        <div class="card home-wide" id="home-attention"></div>
+      </div>
+      <div class="card" id="home-error" style="display:none;">
+        <p>Could not load the overview.</p>
+        <button class="btn" onclick="loadHomeTab()">Retry</button>
+      </div>
+    </section>
+
     <!-- ═══════════ SPENDING TAB ═══════════ -->
-    <section id="tab-spending" class="tab-page active">
+    <section id="tab-spending" class="tab-page">
 
       <div class="card">
         <h2>📂 Import Transactions (CSV / XLSX / PDF)</h2>
@@ -1107,6 +1148,7 @@
     document.getElementById(`tab-${name}`).classList.add('active');
     document.querySelector(`.tab-btn[data-tab="${name}"]`).classList.add('active');
 
+    if (name === 'home') loadHomeTab();
     if (name === 'spending') loadSpendingTab();
     if (name === 'budget') loadBudgetTab();
     if (name === 'networth') loadNetWorthTab();
@@ -1715,6 +1757,190 @@
     return String(s).replace(/[&<>"']/g, c => (
       { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
     ));
+  }
+
+  // ═══════════════════════════════════════════
+  //  HOME TAB
+  //  Whole dollars, minus before the dollar sign; only Home uses this format.
+  // ═══════════════════════════════════════════
+  const HOME_BLOCKS = ['networth', 'cashflow', 'budget', 'retirement', 'attention'];
+  const HOME_CAPTIONS = {
+    networth: 'Net worth', cashflow: 'Income and spending', budget: 'Budget',
+    retirement: 'Chance of success', attention: 'Needs attention',
+  };
+
+  function homeMoney(v) {
+    const dollars = Math.round(v);
+    return `${dollars < 0 ? '-' : ''}$${Math.abs(dollars).toLocaleString('en-US')}`;
+  }
+
+  function homeChange(v) {
+    return `${Math.round(v) >= 0 ? '+' : ''}${homeMoney(v)}`;
+  }
+
+  function homeMonth(ym, withYear = true) {
+    const [year, month] = ym.split('-').map(Number);
+    const name = new Date(year, month - 1, 1).toLocaleString('en-US', { month: 'long' });
+    return withYear ? `${name} ${year}` : name;
+  }
+
+  function homeLink(label, tab, month) {
+    const arg = month ? `, '${month}'` : '';
+    return `<button class="btn-link" onclick="openFromHome('${tab}'${arg})">${escapeHtml(label)}</button>`;
+  }
+
+  function openFromHome(tab, month) {
+    if (month && tab === 'spending') document.getElementById('spending-month').value = month;
+    if (month && tab === 'budget') document.getElementById('budget-month').value = month;
+    showTab(tab);
+  }
+
+  function setHomeBlock(key, body, link = '') {
+    document.getElementById(`home-${key}`).innerHTML =
+      `<div class="home-caption">${HOME_CAPTIONS[key]}</div>${body}` +
+      (link ? `<div class="home-links">${link}</div>` : '');
+  }
+
+  async function loadHomeTab() {
+    document.getElementById('home-error').style.display = 'none';
+    document.getElementById('home-grid').style.display = '';
+    HOME_BLOCKS.forEach(key => setHomeBlock(key, '<div class="home-line home-muted">Loading…</div>'));
+    let home;
+    try {
+      home = await apiFetch(`${API}/home`);
+    } catch (e) {
+      HOME_BLOCKS.forEach(key => { document.getElementById(`home-${key}`).innerHTML = ''; });
+      document.getElementById('home-grid').style.display = 'none';
+      document.getElementById('home-error').style.display = '';
+      return;
+    }
+    renderHomeNetWorth(home.net_worth);
+    renderHomeCashFlow(home.month, home.cash_flow);
+    renderHomeBudget(home.month, home.budget);
+    renderHomeRetirement(home.retirement);
+    renderHomeAttention(home.attention);
+  }
+
+  function renderHomeNetWorth(nw) {
+    if (!nw) {
+      setHomeBlock('networth', '<div class="home-line home-muted">No balances on file yet.</div>');
+      return;
+    }
+    const change = (v, span) => v == null ? '' :
+      `<div class="home-line ${v >= 0 ? 'home-good' : 'home-bad'}">${homeChange(v)} in ${span}</div>`;
+    setHomeBlock('networth',
+      `<div class="home-big">${homeMoney(nw.total)}</div>
+       <div class="home-line home-muted">as of ${homeMonth(nw.as_of_month)}</div>
+       ${change(nw.change_1m, '1 month')}${change(nw.change_12m, '12 months')}`,
+      homeLink('Open Net Worth', 'networth'));
+  }
+
+  function renderHomeCashFlow(month, flow) {
+    if (!flow) {
+      setHomeBlock('cashflow', '<div class="home-line home-muted">No full month of transactions yet.</div>');
+      return;
+    }
+    const prev = flow.previous;
+    // moreIsGood: more income is good for the household, more spending is not.
+    const figure = (label, value, before, moreIsGood) => {
+      let note;
+      if (!prev) {
+        note = `<span class="home-muted">no ${homeMonth(previousMonth(month), false)} transactions to compare</span>`;
+      } else {
+        const diff = Math.round(value - before);
+        const name = homeMonth(prev.month, false);
+        if (diff === 0) note = `<span class="home-muted">same as ${name}</span>`;
+        else {
+          const good = (diff > 0) === moreIsGood;
+          note = `<span class="${good ? 'home-good' : 'home-bad'}">${homeMoney(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than ${name}</span>`;
+        }
+      }
+      return `<div class="home-figure"><span>${label}</span><span class="home-amount">${homeMoney(value)}</span></div>
+              <div class="home-line" style="text-align:right;">${note}</div>`;
+    };
+    setHomeBlock('cashflow',
+      `<h2>${homeMonth(month)}</h2>
+       ${figure('Income', flow.income, prev && prev.income, true)}
+       ${figure('Spending', flow.spending, prev && prev.spending, false)}`,
+      homeLink('Open Spending', 'spending', month));
+  }
+
+  function previousMonth(ym) {
+    const [year, month] = ym.split('-').map(Number);
+    const d = new Date(year, month - 2, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  function renderHomeBudget(month, budget) {
+    if (!budget) {
+      setHomeBlock('budget', '<div class="home-line home-muted">No full month of transactions yet.</div>');
+      return;
+    }
+    const link = homeLink('Open Budget', 'budget', month);
+    const n = budget.categories.length;
+    if (n === 0) {
+      setHomeBlock('budget',
+        `<h2>${homeMonth(month)}</h2><div class="home-line home-muted">No budgets set for ${homeMonth(month)}.</div>`,
+        link);
+      return;
+    }
+    const pct = Math.round(100 * budget.spent / budget.budgeted);
+    const over = budget.categories.filter(c => c.over);
+    const summary = over.length
+      ? `<div class="home-line">${budget.over_count} of ${n} categories over budget</div>` +
+        over.map(c => `<div class="home-line home-bad">${escapeHtml(c.category)}: ${homeMoney(c.spent - c.budget)} over</div>`).join('')
+      : `<div class="home-line home-good">All ${n} categories within budget</div>`;
+    setHomeBlock('budget',
+      `<h2>${homeMonth(month)}</h2>
+       <div class="home-figure"><span>${homeMoney(budget.spent)} of ${homeMoney(budget.budgeted)} budgeted</span>
+         <span class="home-amount">${pct}%</span></div>
+       <div class="progress-track"><div class="progress-fill ${pct > 100 ? 'over' : ''}" style="width:${Math.min(pct, 100)}%;"></div></div>
+       ${summary}`,
+      link);
+  }
+
+  function renderHomeRetirement(ret) {
+    const link = homeLink('Open Retirement', 'retirement');
+    if (!ret) {
+      setHomeBlock('retirement', '<div class="home-line home-muted">No retirement plan saved yet.</div>', link);
+      return;
+    }
+    if (ret.success_pct == null) {
+      setHomeBlock('retirement',
+        '<div class="home-line home-muted">Set a spending goal on the Retirement tab to see this.</div>', link);
+      return;
+    }
+    // Same thresholds and colors as the Retirement tab's "Chance of success".
+    const pct = ret.success_pct;
+    const color = pct >= 85 ? 'var(--good)' : pct >= 70 ? '#f39c12' : 'var(--bad)';
+    setHomeBlock('retirement',
+      `<div class="home-big" style="color:${color};">${Math.round(pct)}%</div>
+       <div class="home-line home-muted">of ${ret.runs.toLocaleString('en-US')} simulated markets last through ${ret.plan_end_year}</div>`,
+      link);
+  }
+
+  function renderHomeAttention(items) {
+    if (!items.length) {
+      setHomeBlock('attention', '<div class="home-line home-muted">Nothing needs attention.</div>');
+      return;
+    }
+    const text = item => {
+      const one = item.count === 1;
+      if (item.kind === 'accounts_without_balance') {
+        return one ? '1 account has no balance on file' : `${item.count} accounts have no balance on file`;
+      }
+      if (item.kind === 'stale_balances') {
+        return `${item.count} ${one ? 'balance is' : 'balances are'} older than ${homeMonth(item.month)}`;
+      }
+      return `${item.count} ${one ? 'transaction' : 'transactions'} in ${homeMonth(item.month)} ${one ? 'has' : 'have'} no category`;
+    };
+    const target = item => item.kind === 'uncategorized_transactions'
+      ? ['spending', item.month] : ['networth', null];
+    setHomeBlock('attention',
+      `<ul class="home-attention">${items.map(item => {
+        const [tab, month] = target(item);
+        return `<li class="home-line">${homeLink(text(item), tab, month)}</li>`;
+      }).join('')}</ul>`);
   }
 
   // ═══════════════════════════════════════════
@@ -2900,7 +3126,7 @@
     document.getElementById('budget-month').addEventListener('change', loadBudgetTab);
 
     await Promise.all([loadAccounts(), loadCategories()]);
-    showTab('spending');
+    showTab('home');
   }
 
   document.addEventListener('DOMContentLoaded', () => {
