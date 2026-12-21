@@ -2683,6 +2683,24 @@ def net_worth_value(s) -> float:
     return s["balance"]
 
 
+def net_worth_totals(latest: list) -> tuple[float, float, dict[str, float]]:
+    """Assets, liabilities (as a positive amount owed), and assets per account
+    type, from each account's latest balance. Home and the Net Worth tab both
+    add up this way, in the same order, so their totals agree to the cent."""
+    assets_total = 0.0
+    liabilities_total = 0.0
+    asset_totals_by_type: dict[str, float] = {}
+    for s in latest:
+        if s["account_type"] in LIABILITY_TYPES:
+            liabilities_total -= net_worth_value(s)
+        else:
+            assets_total += s["balance"]
+            asset_totals_by_type[s["account_type"]] = (
+                asset_totals_by_type.get(s["account_type"], 0.0) + s["balance"]
+            )
+    return assets_total, liabilities_total, asset_totals_by_type
+
+
 @app.get("/api/networth")
 def list_networth(
     month: Optional[str] = Query(None, description="Filter by a single YYYY-MM"),
@@ -2732,17 +2750,9 @@ def list_networth(
     # silently dropped any account whose last snapshot was from an earlier
     # month (e.g. a 401(k) last updated in 2026-11 vanished from totals
     # because other accounts had 2026-12 snapshots).
-    assets_total = 0.0
-    liabilities_total = 0.0
-    asset_totals_by_type: dict[str, float] = {}
-    for s in latest_by_account.values():
-        if s["account_type"] in LIABILITY_TYPES:
-            liabilities_total -= net_worth_value(s)
-        else:
-            assets_total += s["balance"]
-            asset_totals_by_type[s["account_type"]] = (
-                asset_totals_by_type.get(s["account_type"], 0.0) + s["balance"]
-            )
+    assets_total, liabilities_total, asset_totals_by_type = net_worth_totals(
+        list(latest_by_account.values())
+    )
 
     by_type = [{"type": t, "total": round(v, 2)} for t, v in sorted(asset_totals_by_type.items())]
     if liabilities_total:
@@ -3538,8 +3548,10 @@ def _shift_month(month: str, delta: int) -> str:
 
 
 def _month_range(month: str) -> tuple[str, str]:
-    """ISO dates from the first of `month` to the first of the next one."""
-    return f"{month}-01", f"{_shift_month(month, 1)}-01"
+    """Bounds for ISO dates in `month`, the second exclusive. The upper bound
+    stays inside the month's prefix: the first of the next month would not
+    after 9999-12, since "10000-01-01" sorts before "9999-12-05"."""
+    return f"{month}-01", f"{month}-32"
 
 
 def _home_net_worth(conn: sqlite3.Connection) -> Optional[dict]:
@@ -3547,7 +3559,7 @@ def _home_net_worth(conn: sqlite3.Connection) -> Optional[dict]:
         """
         SELECT n.account_id, n.month, n.balance, a.type AS account_type
         FROM net_worth_snapshots n JOIN accounts a ON a.id = n.account_id
-        ORDER BY n.month
+        ORDER BY n.month, a.name
         """
     ).fetchall()
     if not rows:
@@ -3557,8 +3569,12 @@ def _home_net_worth(conn: sqlite3.Connection) -> Optional[dict]:
     def worth_at(month: str) -> Optional[float]:
         # Each account at its latest balance dated `month` or earlier, so an
         # account not yet updated this month still counts at its last one.
+        # Rows come in GET /api/networth's order, so the sums match it.
         latest = {r["account_id"]: r for r in rows if r["month"] <= month}
-        return sum(net_worth_value(r) for r in latest.values()) if latest else None
+        if not latest:
+            return None
+        assets, liabilities, _ = net_worth_totals(list(latest.values()))
+        return assets - liabilities
 
     total = worth_at(as_of) or 0.0
 
@@ -3611,6 +3627,8 @@ def _home_budget(conn: sqlite3.Connection, month: str, spending: dict[str, float
         """,
         (month,),
     ).fetchall()
+    # A budget that rounds to $0.00, such as 0.001, counts as a zero budget.
+    rows = [r for r in rows if round(r["amount"], 2) > 0]
     categories = []
     for r in rows:
         budget = round(r["amount"], 2)
