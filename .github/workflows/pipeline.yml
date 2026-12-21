@@ -1,0 +1,36 @@
+name: Pipeline gate
+
+# pull_request_target runs this file and scripts/check_pipeline.py as they are
+# on main, not as the pull request has them, so an agent can't weaken the gate
+# that judges its own work. The token is read-only and no secrets are used.
+on:
+  pull_request_target:
+    # labeled/edited: re-run when the owner adds `spec-approved` or `no-spec`.
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  pipeline-gate:
+    # Pull requests from forks never pass; only this repo's branches go through the pipeline.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    container: python:3.9
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: git fetch --no-tags origin "${{ github.event.pull_request.head.sha }}"
+      - run: pip install -r requirements-dev.txt
+      - name: Roles, spec approval, acceptance tests, review and verification
+        env:
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: >
+          python scripts/check_pipeline.py
+          --base ${{ github.event.pull_request.base.sha }}
+          --head ${{ github.event.pull_request.head.sha }}
