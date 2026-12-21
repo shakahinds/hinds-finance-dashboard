@@ -2,7 +2,8 @@ name: Pipeline gate
 
 # pull_request_target runs this file and scripts/check_pipeline.py as they are
 # on main, not as the pull request has them, so an agent can't weaken the gate
-# that judges its own work. The token is read-only and no secrets are used.
+# that judges its own work. The token is read-only and no secrets are used. The
+# gate uses it to ask GitHub who added each label; only the owner's labels count.
 on:
   pull_request_target:
     # labeled/edited: re-run when the owner adds `spec-approved` or `no-spec`.
@@ -10,6 +11,8 @@ on:
 
 permissions:
   contents: read
+  issues: read
+  pull-requests: read
 
 jobs:
   pipeline-gate:
@@ -28,7 +31,8 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - name: Roles, spec approval, acceptance tests, review and verification
         env:
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: >
           python scripts/check_pipeline.py

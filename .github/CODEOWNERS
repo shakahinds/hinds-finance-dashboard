@@ -1,0 +1,3 @@
+# The rule on main requires a code owner's approval, so only the owner's
+# approval lets a pull request merge. An agent's approval does not count.
+* @shakahinds
