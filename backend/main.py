@@ -17,6 +17,7 @@ import pdfplumber
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.auth import authenticate, create_session, delete_session, get_session_user
@@ -81,6 +82,11 @@ app.add_middleware(
 def serve_dashboard():
     """Serve the single-page frontend."""
     return FileResponse(FRONTEND_DIR / "index.html")
+
+
+# The page's libraries (Chart.js) are stored in the repository and served from
+# here, so the dashboard works with no internet connection.
+app.mount("/vendor", StaticFiles(directory=FRONTEND_DIR / "vendor"), name="vendor")
 
 
 # Paths reachable without a valid session: the page shell itself, the login
