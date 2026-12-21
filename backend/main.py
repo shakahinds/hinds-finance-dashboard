@@ -17,6 +17,7 @@ import pdfplumber
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.auth import authenticate, create_session, delete_session, get_session_user
@@ -81,6 +82,11 @@ app.add_middleware(
 def serve_dashboard():
     """Serve the single-page frontend."""
     return FileResponse(FRONTEND_DIR / "index.html")
+
+
+# The page's libraries (Chart.js) are stored in the repository and served from
+# here, so the dashboard works with no internet connection.
+app.mount("/vendor", StaticFiles(directory=FRONTEND_DIR / "vendor"), name="vendor")
 
 
 # Paths reachable without a valid session: the page shell itself, the login
@@ -2421,12 +2427,20 @@ def spending_summary(
     month: str = Query(..., description="YYYY-MM"),
     conn: sqlite3.Connection = Depends(get_db),
 ):
+    # `total` adds the amounts as stored. `spent` reads each one by its account:
+    # a credit card stores a charge as a positive amount and every other
+    # account stores money going out as a negative one, so a category bought
+    # both ways adds up instead of cancelling, and a refund lowers it.
     by_category_rows = conn.execute(
         """
-        SELECT category, SUM(amount) AS total, COUNT(*) AS count
-        FROM transactions
-        WHERE date LIKE ?
-        GROUP BY category
+        SELECT t.category, SUM(t.amount) AS total,
+               ROUND(SUM(CASE WHEN a.type = 'credit' THEN t.amount ELSE -t.amount END), 2)
+                   AS spent,
+               COUNT(*) AS count
+        FROM transactions t
+        JOIN accounts a ON a.id = t.account_id
+        WHERE t.date LIKE ?
+        GROUP BY t.category
         ORDER BY total ASC
         """,
         (f"{month}%",),
@@ -2464,38 +2478,39 @@ MORTGAGE_CATEGORY = "Rent/Mortgage"
 # Income-flagged reimbursement categories, netted against the spending
 # category they pay back.
 REIMBURSEMENT_CATEGORIES = {"Medical Claim Reimbursement": "Healthcare"}
-# Costs of the rental property: paid for by its rent, not household spending.
-NON_HOUSEHOLD_CATEGORIES = {"Rental Property Expenses"}
+# Costs of the rental property: paid for by its rent. The baseline leaves them
+# out of household spending; Home counts them.
+RENTAL_COST_CATEGORY = "Rental Property Expenses"
 
 
-@app.get("/api/spending/baseline")
-def spending_baseline(conn: sqlite3.Connection = Depends(get_db)):
-    """Monthly household spending over the last 12 complete calendar months.
+def _income_categories(conn: sqlite3.Connection) -> set[str]:
+    return {r["name"] for r in conn.execute("SELECT name FROM categories WHERE is_income = 1")}
 
-    Counts checking outflows and credit card charges (net of card refunds and
-    of reimbursements such as medical claims, which reduce their category),
-    excluding other income categories, rental property expenses, card
-    payments, and Transfer-category moves
-    that aren't payments to people. Savings, brokerage, and loan accounts are
-    left out: their flows are transfers, interest, and principal. Checking
-    deposits never reduce spending.
 
-    Also reports the emergency fund (savings accounts with "emergency" in the
-    name, latest snapshot) as months of the median spending it covers.
-    """
-    today = date.today()
-    end = date(today.year, today.month, 1)  # current month is excluded
-    start = date(end.year - 1, end.month, 1)
-    income_categories = {
-        r["name"] for r in conn.execute("SELECT name FROM categories WHERE is_income = 1")
-    }
+def spending_by_month(
+    conn: sqlite3.Connection, start: str, end: str, count_rental_costs: bool
+) -> tuple[dict[str, dict[str, float]], float]:
+    """Spending per month and category for transactions dated from `start` up
+    to `end` (ISO dates, end exclusive), and the total left out as card
+    payments and transfers.
+
+    Counts checking outflows and credit card charges, net of card refunds and
+    of reimbursements such as medical claims, which reduce their category.
+    Leaves out other income categories, card payments, and Transfer-category
+    moves that aren't payments to people. Savings, brokerage, and loan
+    accounts are left out: their flows are transfers, interest, and principal.
+    Checking deposits never reduce spending. The rental property's costs count
+    only with `count_rental_costs`: Home counts them, the baseline does not."""
+    skipped = _income_categories(conn)
+    if not count_rental_costs:
+        skipped.add(RENTAL_COST_CATEGORY)
     rows = conn.execute(
         """
         SELECT t.date, t.description, t.amount, t.category, a.type
         FROM transactions t JOIN accounts a ON a.id = t.account_id
         WHERE a.type IN ('checking', 'credit') AND t.date >= ? AND t.date < ?
         """,
-        (start.isoformat(), end.isoformat()),
+        (start, end),
     ).fetchall()
 
     by_month: dict[str, dict[str, float]] = {}
@@ -2508,7 +2523,7 @@ def spending_baseline(conn: sqlite3.Connection = Depends(get_db)):
             target = REIMBURSEMENT_CATEGORIES[category]
             month[target] = month.get(target, 0.0) - refund
             continue
-        if category in income_categories or category in NON_HOUSEHOLD_CATEGORIES:
+        if category in skipped:
             continue
         if r["type"] == "checking" and r["amount"] > 0:
             continue
@@ -2521,6 +2536,23 @@ def spending_baseline(conn: sqlite3.Connection = Depends(get_db)):
             continue
         month = by_month.setdefault(r["date"][:7], {})
         month[category] = month.get(category, 0.0) + spent
+    return by_month, excluded_transfers
+
+
+@app.get("/api/spending/baseline")
+def spending_baseline(conn: sqlite3.Connection = Depends(get_db)):
+    """Monthly household spending over the last 12 complete calendar months,
+    by the rules in `spending_by_month`, leaving out rental property costs.
+
+    Also reports the emergency fund (savings accounts with "emergency" in the
+    name, latest snapshot) as months of the median spending it covers.
+    """
+    today = date.today()
+    end = date(today.year, today.month, 1)  # current month is excluded
+    start = date(end.year - 1, end.month, 1)
+    by_month, excluded_transfers = spending_by_month(
+        conn, start.isoformat(), end.isoformat(), count_rental_costs=False
+    )
 
     months = [
         {
@@ -2637,6 +2669,38 @@ def create_or_update_budget(budget: BudgetIn, conn: sqlite3.Connection = Depends
 # ---------------------------------------------------------------------------
 
 
+LIABILITY_TYPES = {"credit", "loan"}
+
+
+def net_worth_value(s) -> float:
+    """What one balance adds to net worth. `s` has `account_type` and `balance`.
+
+    A debt lowers net worth by the amount owed whichever sign it was saved
+    with: statements and exports show a card or loan balance either as 1,800
+    or as -1,800. (A card in credit is not told apart.)"""
+    if s["account_type"] in LIABILITY_TYPES:
+        return -abs(s["balance"])
+    return s["balance"]
+
+
+def net_worth_totals(latest: list) -> tuple[float, float, dict[str, float]]:
+    """Assets, liabilities (as a positive amount owed), and assets per account
+    type, from each account's latest balance. Home and the Net Worth tab both
+    add up this way, in the same order, so their totals agree to the cent."""
+    assets_total = 0.0
+    liabilities_total = 0.0
+    asset_totals_by_type: dict[str, float] = {}
+    for s in latest:
+        if s["account_type"] in LIABILITY_TYPES:
+            liabilities_total -= net_worth_value(s)
+        else:
+            assets_total += s["balance"]
+            asset_totals_by_type[s["account_type"]] = (
+                asset_totals_by_type.get(s["account_type"], 0.0) + s["balance"]
+            )
+    return assets_total, liabilities_total, asset_totals_by_type
+
+
 @app.get("/api/networth")
 def list_networth(
     month: Optional[str] = Query(None, description="Filter by a single YYYY-MM"),
@@ -2666,11 +2730,9 @@ def list_networth(
     rows = conn.execute(query, params).fetchall()
     snapshots = [row_to_dict(r) for r in rows]
 
-    liability_types = {"credit", "loan"}
     totals_by_month: dict[str, float] = {}
     for s in snapshots:
-        sign = -1 if s["account_type"] in liability_types else 1
-        totals_by_month[s["month"]] = totals_by_month.get(s["month"], 0.0) + sign * s["balance"]
+        totals_by_month[s["month"]] = totals_by_month.get(s["month"], 0.0) + net_worth_value(s)
 
     net_worth_by_month = [
         {"month": m, "net_worth": round(v, 2)} for m, v in sorted(totals_by_month.items())
@@ -2688,17 +2750,9 @@ def list_networth(
     # silently dropped any account whose last snapshot was from an earlier
     # month (e.g. a 401(k) last updated in 2026-11 vanished from totals
     # because other accounts had 2026-12 snapshots).
-    assets_total = 0.0
-    liabilities_total = 0.0
-    asset_totals_by_type: dict[str, float] = {}
-    for s in latest_by_account.values():
-        if s["account_type"] in liability_types:
-            liabilities_total += s["balance"]
-        else:
-            assets_total += s["balance"]
-            asset_totals_by_type[s["account_type"]] = (
-                asset_totals_by_type.get(s["account_type"], 0.0) + s["balance"]
-            )
+    assets_total, liabilities_total, asset_totals_by_type = net_worth_totals(
+        list(latest_by_account.values())
+    )
 
     by_type = [{"type": t, "total": round(v, 2)} for t, v in sorted(asset_totals_by_type.items())]
     if liabilities_total:
@@ -3246,13 +3300,15 @@ _HOUSEHOLD_FIELDS = [
 
 
 def _build_retirement_out(
-    data: dict, people: list[dict], conn: sqlite3.Connection
+    data: dict, people: list[dict], conn: sqlite3.Connection, comparisons: bool = True
 ) -> RetirementAssumptionsOut:
     """Map account balances onto people, run the household projection (and
     Monte Carlo when a spending goal is set), and assemble the response.
     With zero retirement/investment accounts, the manual current_balance is
     used as the first person's pretax money (conservative). With Roth
-    conversions on, the same plan is also run without them for comparison."""
+    conversions on, the same plan is also run without them for comparison,
+    and with a spending goal, with the other spending pattern; `comparisons`
+    False skips both runs (Home needs only the plan itself)."""
     this_year = datetime.utcnow().year
     names = [p["name"] for p in people]
     buckets = _retirement_buckets(conn)
@@ -3309,11 +3365,11 @@ def _build_retirement_out(
 
     projection, summary, monte_carlo = run(projection_kwargs)
     without, without_success = None, None
-    if household["roth_conversion_strategy"] != "none":
+    if comparisons and household["roth_conversion_strategy"] != "none":
         _, without, without_mc = run({**projection_kwargs, "roth_conversion_strategy": "none"})
         without_success = without_mc["success_pct"] if without_mc else None
     other_pattern = None
-    if spending is not None:
+    if comparisons and spending is not None:
         pattern = "constant" if household["spending_pattern"] == "smile" else "smile"
         _, pattern_summary, pattern_mc = run({**projection_kwargs, "spending_pattern": pattern})
         other_pattern = {
@@ -3358,13 +3414,19 @@ def _build_retirement_out(
     )
 
 
-@app.get("/api/retirement", response_model=Optional[RetirementAssumptionsOut])
-def get_retirement(conn: sqlite3.Connection = Depends(get_db)):
+def _saved_retirement(
+    conn: sqlite3.Connection, comparisons: bool = True
+) -> Optional[RetirementAssumptionsOut]:
     row = conn.execute("SELECT * FROM retirement_assumptions ORDER BY id DESC LIMIT 1").fetchone()
     people = _load_people(conn)
     if row is None or not people:
         return None
-    return _build_retirement_out(row_to_dict(row), people, conn)
+    return _build_retirement_out(row_to_dict(row), people, conn, comparisons)
+
+
+@app.get("/api/retirement", response_model=Optional[RetirementAssumptionsOut])
+def get_retirement(conn: sqlite3.Connection = Depends(get_db)):
+    return _saved_retirement(conn)
 
 
 def _validate_retirement(assumptions: RetirementAssumptionsIn) -> None:
@@ -3469,3 +3531,220 @@ def create_retirement(
         "SELECT * FROM retirement_assumptions WHERE id = ?", (cur.lastrowid,)
     ).fetchone()
     return _build_retirement_out(row_to_dict(row), _load_people(conn), conn)
+
+
+# ---------------------------------------------------------------------------
+# Home overview
+# ---------------------------------------------------------------------------
+
+# Accounts whose transactions are the household's own money in and out.
+_BANK_TYPES_SQL = "('checking', 'savings', 'credit')"
+
+
+def _shift_month(month: str, delta: int) -> str:
+    """The YYYY-MM `delta` months after `month` (before, when negative)."""
+    index = int(month[:4]) * 12 + int(month[5:7]) - 1 + delta
+    return f"{index // 12:04d}-{index % 12 + 1:02d}"
+
+
+def _month_range(month: str) -> tuple[str, str]:
+    """Bounds for ISO dates in `month`, the second exclusive. The upper bound
+    stays inside the month's prefix: the first of the next month would not
+    after 9999-12, since "10000-01-01" sorts before "9999-12-05"."""
+    return f"{month}-01", f"{month}-32"
+
+
+def _home_net_worth(conn: sqlite3.Connection) -> Optional[dict]:
+    rows = conn.execute(
+        """
+        SELECT n.account_id, n.month, n.balance, a.type AS account_type
+        FROM net_worth_snapshots n JOIN accounts a ON a.id = n.account_id
+        ORDER BY n.month, a.name
+        """
+    ).fetchall()
+    if not rows:
+        return None
+    as_of = rows[-1]["month"]
+
+    def worth_at(month: str) -> Optional[float]:
+        # Each account at its latest balance dated `month` or earlier, so an
+        # account not yet updated this month still counts at its last one.
+        # Rows come in GET /api/networth's order, so the sums match it.
+        latest = {r["account_id"]: r for r in rows if r["month"] <= month}
+        if not latest:
+            return None
+        assets, liabilities, _ = net_worth_totals(list(latest.values()))
+        return assets - liabilities
+
+    total = worth_at(as_of) or 0.0
+
+    def change(months: int) -> Optional[float]:
+        before = worth_at(_shift_month(as_of, -months))
+        return None if before is None else round(total - before, 2)
+
+    return {
+        "as_of_month": as_of,
+        "total": round(total, 2),
+        "change_1m": change(1),
+        "change_12m": change(12),
+    }
+
+
+def _has_bank_transactions(conn: sqlite3.Connection, month: str) -> bool:
+    return (
+        conn.execute(
+            f"""
+            SELECT 1 FROM transactions t JOIN accounts a ON a.id = t.account_id
+            WHERE a.type IN {_BANK_TYPES_SQL} AND t.date >= ? AND t.date < ? LIMIT 1
+            """,
+            _month_range(month),
+        ).fetchone()
+        is not None
+    )
+
+
+def _month_cash_flow(conn: sqlite3.Connection, month: str) -> tuple[float, dict[str, float]]:
+    """Income for `month` and its spending per category, by Home's rules."""
+    start, end = _month_range(month)
+    income_categories = _income_categories(conn) - set(REIMBURSEMENT_CATEGORIES)
+    rows = conn.execute(
+        """
+        SELECT t.amount, t.category FROM transactions t JOIN accounts a ON a.id = t.account_id
+        WHERE a.type IN ('checking', 'savings') AND t.date >= ? AND t.date < ?
+        """,
+        (start, end),
+    ).fetchall()
+    income = sum(r["amount"] for r in rows if r["category"] in income_categories)
+    by_month, _ = spending_by_month(conn, start, end, count_rental_costs=True)
+    return income, by_month.get(month, {})
+
+
+def _home_budget(conn: sqlite3.Connection, month: str, spending: dict[str, float]) -> dict:
+    rows = conn.execute(
+        """
+        SELECT c.name, b.amount FROM budgets b JOIN categories c ON c.id = b.category_id
+        WHERE b.month = ? AND b.amount > 0 AND c.is_income = 0
+        """,
+        (month,),
+    ).fetchall()
+    # A budget that rounds to $0.00, such as 0.001, counts as a zero budget.
+    rows = [r for r in rows if round(r["amount"], 2) > 0]
+    categories = []
+    for r in rows:
+        budget = round(r["amount"], 2)
+        spent = round(spending.get(r["name"], 0.0), 2)
+        categories.append(
+            {"category": r["name"], "budget": budget, "spent": spent, "over": spent > budget}
+        )
+    categories.sort(key=lambda c: (-c["spent"] / c["budget"], c["category"]))
+    return {
+        "budgeted": round(sum(r["amount"] for r in rows), 2),
+        "spent": round(sum(spending.get(r["name"], 0.0) for r in rows), 2),
+        "over_count": sum(c["over"] for c in categories),
+        "categories": categories,
+    }
+
+
+def _home_attention(
+    conn: sqlite3.Connection, last_full_month: str, as_of: Optional[str], month: Optional[str]
+) -> list[dict]:
+    without_balance = conn.execute(
+        """
+        SELECT COUNT(*) FROM accounts a
+        WHERE NOT EXISTS (SELECT 1 FROM net_worth_snapshots n WHERE n.account_id = a.id)
+        """
+    ).fetchone()[0]
+    cutoff = max(as_of, last_full_month) if as_of else last_full_month
+    stale = conn.execute(
+        """
+        SELECT COUNT(*) FROM accounts a
+        WHERE EXISTS (SELECT 1 FROM net_worth_snapshots n WHERE n.account_id = a.id)
+          AND NOT EXISTS (
+              SELECT 1 FROM net_worth_snapshots n WHERE n.account_id = a.id AND n.month >= ?
+          )
+        """,
+        (cutoff,),
+    ).fetchone()[0]
+    uncategorized = 0
+    if month is not None:
+        uncategorized = conn.execute(
+            f"""
+            SELECT COUNT(*) FROM transactions t JOIN accounts a ON a.id = t.account_id
+            WHERE a.type IN {_BANK_TYPES_SQL} AND t.date >= ? AND t.date < ?
+              AND COALESCE(t.category, '') IN ('', 'Uncategorized')
+            """,
+            _month_range(month),
+        ).fetchone()[0]
+    items = [
+        ("accounts_without_balance", without_balance, None),
+        ("stale_balances", stale, cutoff),
+        ("uncategorized_transactions", uncategorized, month),
+    ]
+    return [{"kind": k, "count": n, "month": m} for k, n, m in items if n > 0]
+
+
+@app.get("/api/home")
+def home_overview(
+    month: Optional[str] = Query(
+        None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$", description="Report month, YYYY-MM"
+    ),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """The Home tab: net worth and its change, the report month's income,
+    spending, and budget progress against the month before, the retirement
+    plan's chance of success, and what needs updating.
+
+    The report month defaults to the latest month before the current one with
+    a transaction on a checking, savings, or credit account, so a month still
+    in progress never sets it."""
+    today = date.today()
+    current = f"{today.year:04d}-{today.month:02d}"
+    last_full_month = _shift_month(current, -1)
+    if month is None:
+        month = conn.execute(
+            f"""
+            SELECT MAX(SUBSTR(t.date, 1, 7)) FROM transactions t
+            JOIN accounts a ON a.id = t.account_id
+            WHERE a.type IN {_BANK_TYPES_SQL} AND t.date < ?
+            """,
+            (f"{current}-01",),
+        ).fetchone()[0]
+
+    cash_flow = budget = None
+    if month is not None:
+        income, spending = _month_cash_flow(conn, month)
+        previous_month = _shift_month(month, -1)
+        previous = None
+        if _has_bank_transactions(conn, previous_month):
+            previous_income, previous_spending = _month_cash_flow(conn, previous_month)
+            previous = {
+                "month": previous_month,
+                "income": round(previous_income, 2),
+                "spending": round(sum(previous_spending.values()), 2),
+            }
+        cash_flow = {
+            "income": round(income, 2),
+            "spending": round(sum(spending.values()), 2),
+            "previous": previous,
+        }
+        budget = _home_budget(conn, month, spending)
+
+    net_worth = _home_net_worth(conn)
+    plan = _saved_retirement(conn, comparisons=False)
+    retirement = None
+    if plan is not None:
+        retirement = {
+            "success_pct": plan.monte_carlo.success_pct if plan.monte_carlo else None,
+            "runs": plan.monte_carlo.runs if plan.monte_carlo else None,
+            "plan_end_year": plan.summary.plan_end_year,
+        }
+    return {
+        "month": month,
+        "net_worth": net_worth,
+        "cash_flow": cash_flow,
+        "budget": budget,
+        "retirement": retirement,
+        "attention": _home_attention(
+            conn, last_full_month, net_worth and net_worth["as_of_month"], month
+        ),
+    }
