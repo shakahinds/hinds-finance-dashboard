@@ -80,6 +80,19 @@ def seed(client) -> None:
         txn(card, month, 22, "GAS N GO", rng.uniform(50, 90), "Transportation")
         txn(card, month, 20, "PAYMENT THANK YOU", -2500, "Transfer")
 
+    category_ids = {c["name"]: c["id"] for c in client.get("/api/categories").json()}
+    for name, amount in [
+        ("Groceries", 600),
+        ("Dining", 200),
+        ("Utilities", 300),
+        ("Transportation", 150),
+        ("Rent/Mortgage", 2400),
+    ]:
+        post(
+            "/api/budgets",
+            {"category_id": category_ids[name], "month": months[-1], "amount": amount},
+        )
+
     # Debts are saved as the amount owed.
     balances = {
         checking: 18000,
@@ -90,7 +103,9 @@ def seed(client) -> None:
         home: 850000,
         mortgage: 310000,
     }
-    for i, month in enumerate(months):
+    # Balances start one month before the transactions, so the demo has a
+    # 12-month change in net worth.
+    for i, month in enumerate(_months_back(13), start=-1):
         for acct, balance in balances.items():
             growth = 1 + 0.005 * i if acct in (alex_401k, sam_roth, brokerage) else 1
             post(
