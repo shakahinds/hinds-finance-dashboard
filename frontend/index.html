@@ -1801,7 +1801,12 @@
       (link ? `<div class="home-links">${link}</div>` : '');
   }
 
+  // Each load gets a number; only the latest one may draw, so a slow earlier
+  // response never replaces newer figures or the error state.
+  let homeLoad = 0;
+
   async function loadHomeTab() {
+    const load = ++homeLoad;
     document.getElementById('home-error').style.display = 'none';
     document.getElementById('home-grid').style.display = '';
     HOME_BLOCKS.forEach(key => setHomeBlock(key, '<div class="home-line home-muted">Loading…</div>'));
@@ -1809,11 +1814,13 @@
     try {
       home = await apiFetch(`${API}/home`);
     } catch (e) {
+      if (load !== homeLoad) return;
       HOME_BLOCKS.forEach(key => { document.getElementById(`home-${key}`).innerHTML = ''; });
       document.getElementById('home-grid').style.display = 'none';
       document.getElementById('home-error').style.display = '';
       return;
     }
+    if (load !== homeLoad) return;
     renderHomeNetWorth(home.net_worth);
     renderHomeCashFlow(home.month, home.cash_flow);
     renderHomeBudget(home.month, home.budget);
@@ -1884,7 +1891,9 @@
         link);
       return;
     }
-    const pct = Math.round(100 * budget.spent / budget.budgeted);
+    // The bar follows the actual share, so $100.25 of $100 is full and red;
+    // only the label is rounded. A refund can make it negative: an empty bar.
+    const share = 100 * budget.spent / budget.budgeted;
     const over = budget.categories.filter(c => c.over);
     const summary = over.length
       ? `<div class="home-line">${budget.over_count} of ${n} categories over budget</div>` +
@@ -1893,8 +1902,8 @@
     setHomeBlock('budget',
       `<h2>${homeMonth(month)}</h2>
        <div class="home-figure"><span>${homeMoney(budget.spent)} of ${homeMoney(budget.budgeted)} budgeted</span>
-         <span class="home-amount">${pct}%</span></div>
-       <div class="progress-track"><div class="progress-fill ${pct > 100 ? 'over' : ''}" style="width:${Math.min(pct, 100)}%;"></div></div>
+         <span class="home-amount">${Math.round(share)}%</span></div>
+       <div class="progress-track"><div class="progress-fill ${share > 100 ? 'over' : ''}" style="width:${Math.min(Math.max(share, 0), 100)}%;"></div></div>
        ${summary}`,
       link);
   }
