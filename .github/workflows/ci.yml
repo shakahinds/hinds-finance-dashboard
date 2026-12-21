@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    # labeled/edited: the spec gate re-runs when a human adds `spec-approved`.
-    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
 
 # Jobs run in the python:3.9 container to match the Mac (GitHub runners dropped 3.9).
 jobs:
@@ -47,21 +45,4 @@ jobs:
       - name: Demo database still builds
         run: python scripts/seed_demo_db.py --db "$RUNNER_TEMP/demo.db"
 
-  pipeline:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    container: python:3.9
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - run: pip install -r requirements-dev.txt
-      - name: Spec approved, acceptance tests written first and left alone
-        env:
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: >
-          python scripts/check_pipeline.py
-          --base ${{ github.event.pull_request.base.sha }}
-          --head ${{ github.event.pull_request.head.sha }}
+# The spec, role, and stage gates run in pipeline.yml, from main's copy of the gate.
