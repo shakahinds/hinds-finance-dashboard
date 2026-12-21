@@ -1893,7 +1893,10 @@
     }
     // The bar follows the actual share, so $100.25 of $100 is full and red;
     // only the label is rounded. A refund can make it negative: an empty bar.
+    // Red compares the API's cent amounts, not the share: 163.89 / 163.89
+    // computes to just over 100 in floating point.
     const share = 100 * budget.spent / budget.budgeted;
+    const overBudget = budget.spent > budget.budgeted;
     const over = budget.categories.filter(c => c.over);
     const summary = over.length
       ? `<div class="home-line">${budget.over_count} of ${n} categories over budget</div>` +
@@ -1903,7 +1906,7 @@
       `<h2>${homeMonth(month)}</h2>
        <div class="home-figure"><span>${homeMoney(budget.spent)} of ${homeMoney(budget.budgeted)} budgeted</span>
          <span class="home-amount">${Math.round(share)}%</span></div>
-       <div class="progress-track"><div class="progress-fill ${share > 100 ? 'over' : ''}" style="width:${Math.min(Math.max(share, 0), 100)}%;"></div></div>
+       <div class="progress-track"><div class="progress-fill ${overBudget ? 'over' : ''}" style="width:${Math.min(Math.max(share, 0), 100)}%;"></div></div>
        ${summary}`,
       link);
   }
