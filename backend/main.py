@@ -2427,12 +2427,20 @@ def spending_summary(
     month: str = Query(..., description="YYYY-MM"),
     conn: sqlite3.Connection = Depends(get_db),
 ):
+    # `total` adds the amounts as stored. `spent` reads each one by its account:
+    # a credit card stores a charge as a positive amount and every other
+    # account stores money going out as a negative one, so a category bought
+    # both ways adds up instead of cancelling, and a refund lowers it.
     by_category_rows = conn.execute(
         """
-        SELECT category, SUM(amount) AS total, COUNT(*) AS count
-        FROM transactions
-        WHERE date LIKE ?
-        GROUP BY category
+        SELECT t.category, SUM(t.amount) AS total,
+               ROUND(SUM(CASE WHEN a.type = 'credit' THEN t.amount ELSE -t.amount END), 2)
+                   AS spent,
+               COUNT(*) AS count
+        FROM transactions t
+        JOIN accounts a ON a.id = t.account_id
+        WHERE t.date LIKE ?
+        GROUP BY t.category
         ORDER BY total ASC
         """,
         (f"{month}%",),
