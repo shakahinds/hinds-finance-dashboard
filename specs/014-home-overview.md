@@ -37,7 +37,7 @@ this spec does not build it:
 | #22 Plan coach | Rule-based suggestions about the plan, taxes, and budgets. The Retirement tab's warnings stay on that tab | Nothing |
 | #9 Envelope budgeting | Carrying budgets forward and rollover | Home says so when the month has no budgets |
 | #31 Negative debt balances | How a debt entered as a negative number counts. The owner merges it before this reaches Verify | Home reports the same total as `GET /api/networth`, so it changes when #31 does |
-| #35 Budget tab Actual | The Budget tab's Actual column, which understates a category bought on both a debit card and a credit card | Home's budget block uses the spending rules set here, so the two can differ until #35 merges |
+| #35 Budget tab Actual (closed by #38) | The Budget tab's Actual column, which now reads `spent` from `GET /api/spending/summary`: card charges plus money out of every other account, per category | Home's budget block uses the spending rules set here. The two agree on the demo data and differ where the rules do: reimbursements, deposits to checking, transfers, and accounts other than checking and cards |
 | #8 and #12 Phone layout | The header and tab strip on a phone. Spec 012 counts six tabs | Home's blocks stack in one column on a narrow screen; whichever of 012 and 014 merges second updates the tab count |
 
 Emergency fund and debt payoff (#28) and safe spending (#17) do not appear on
@@ -77,11 +77,12 @@ and spending. "Test setup" has the three households the criteria name.
    `null` and `total` is that balance.
 4. **Given** the March household, **when** `GET /api/home?month=2026-03` is
    requested, **then** `month` is `"2026-03"` and `cash_flow` is
-   `{"income": 6812.5, "spending": 2564.49, "previous": {"month": "2026-02",
-   "income": 6600.0, "spending": 2425.25}}`. Both income figures include the
-   1,800 of rent deposited to Checking that month. Neither includes the 1,800
-   logged on the Rental House account.
-5. **Given** the March household without its five February transactions,
+   `{"income": 6812.5, "spending": 2864.49, "previous": {"month": "2026-02",
+   "income": 6600.0, "spending": 2875.25}}`. Both income figures include the
+   1,800 of rent deposited to Checking that month, and both spending figures
+   include that month's rental property cost paid from Checking (300 and
+   450). None includes the entries on the Rental House account.
+5. **Given** the March household without its six February transactions,
    **then** `cash_flow.previous` is `null` and `income` and `spending` are
    unchanged.
 6. **Given** one checking account with a transaction in the month before `L`
@@ -91,13 +92,14 @@ and spending. "Test setup" has the three households the criteria name.
 7. **Given** the March household, **when** `month=2026-07` is requested (a
    month with no transactions), **then** `month` is `"2026-07"`, `cash_flow` is
    `{"income": 0.0, "spending": 0.0, "previous": null}`, and
-   `budget.categories` is `[]`. **When** `month` is `2026-13`, `2026-3`, or `March`, **then**
-   the response is 422.
+   `budget.categories` is `[]`. **When** `month` is `2026-13`, `2026-3`, or
+   `March`, **then** the response is 422.
 8. **Given** the March household with the budgets in "Test setup", **when**
    `month=2026-03` is requested, **then** `budget` is
 
    ```json
-   {"budgeted": 3000.0, "spent": 2424.5, "over_count": 1, "categories": [
+   {"budgeted": 3250.0, "spent": 2724.5, "over_count": 2, "categories": [
+     {"category": "Rental Property Expenses", "budget": 250.0, "spent": 300.0, "over": true},
      {"category": "Groceries", "budget": 350.0, "spent": 374.5, "over": true},
      {"category": "Healthcare", "budget": 50.0, "spent": 50.0, "over": false},
      {"category": "Rent/Mortgage", "budget": 2500.0, "spent": 2000.0, "over": false},
@@ -229,7 +231,8 @@ December 2026, where `M` is November 2026.
   Dining, Utilities, Rent/Mortgage, Transportation, Insurance, Entertainment,
   Healthcare, Subscriptions, Shopping, Travel, Transfer, Fees/Interest, and
   Uncategorized. `GET /api/categories` lists them with `id`. Add one with
-  `client.post("/api/categories", json={"name": "...", "is_income": true})`.
+  `client.post("/api/categories", json={"name": "...", "is_income": true})`,
+  or `false` for a spending category.
 - Save a budget: `client.post("/api/budgets", json={"category_id": id,
   "month": "2026-03", "amount": 350})`.
 - For criterion 13, fill the test database with
@@ -250,8 +253,9 @@ December 2026, where `M` is November 2026.
 
 **March household** (criteria 4, 5, 7, 8, 9, and 12): Checking (`checking`),
 Savings (`savings`), Card (`credit`), and Rental House (`real_estate`), no
-balances, and two added categories, both income-flagged:
-`Medical Claim Reimbursement` and `Rental Income`. Transactions:
+balances, and three added categories: `Medical Claim Reimbursement` and
+`Rental Income`, both income-flagged, and `Rental Property Expenses`, which is
+not. Transactions:
 
 | Account | Date | Description | Amount | Category | Counts as |
 |---|---|---|---|---|---|
@@ -259,7 +263,7 @@ balances, and two added categories, both income-flagged:
 | Savings | 2026-03-28 | INTEREST PAID | 12.50 | Income | income 12.50 |
 | Checking | 2026-03-02 | RENT FROM TENANT | 1800 | Rental Income | income 1,800 |
 | Rental House | 2026-03-02 | Rent - March | 1800 | Rental Income | nothing: not a checking or savings account |
-| Rental House | 2026-03-09 | Property tax Q1 | -600 | (none) | nothing, and not counted as uncategorized |
+| Rental House | 2026-03-09 | Property tax Q1 | -600 | (none) | nothing: not a checking or credit account; not counted as uncategorized |
 | Checking | 2026-03-03 | MORTGAGE CO | -2000 | Rent/Mortgage | spending 2,000 |
 | Card | 2026-03-04 | FRESH MARKET | 300 | Groceries | spending 300 |
 | Checking | 2026-03-06 | DEBIT FRESH MARKET | -100 | Groceries | spending 100 |
@@ -274,19 +278,21 @@ balances, and two added categories, both income-flagged:
 | Checking | 2026-03-22 | MYSTERY DEPOSIT | 75 | (none) | nothing; uncategorized |
 | Checking | 2026-03-25 | HEALTH PLAN CLAIM | 150 | Medical Claim Reimbursement | spending −150, against Healthcare |
 | Checking | 2026-03-26 | HARDWARE STORE | -40 | (none) | spending 40; uncategorized |
-| Checking | 2026-03-27 | PLUMBER FOR RENTAL | -300 | Rental Property Expenses | nothing: a cost of the rental property |
+| Checking | 2026-03-27 | PLUMBER FOR RENTAL | -300 | Rental Property Expenses | spending 300 |
 | Checking | 2026-02-01 | ACME PAYROLL | 4800 | Income | income 4,800 |
 | Checking | 2026-02-02 | RENT FROM TENANT | 1800 | Rental Income | income 1,800 |
 | Checking | 2026-02-03 | MORTGAGE CO | -2000 | Rent/Mortgage | spending 2,000 |
 | Card | 2026-02-05 | FRESH MARKET | 410.25 | Groceries | spending 410.25 |
 | Checking | 2026-02-09 | CORNER SHOP | -15 | (none) | spending 15 |
+| Checking | 2026-02-20 | ROOF REPAIR FOR RENTAL | -450 | Rental Property Expenses | spending 450 |
 
 March spending by category is Rent/Mortgage 2,000.00, Groceries 374.50,
-Transfer 80.00, Uncategorized 59.99, and Healthcare 50.00, which total
-2,564.49.
+Rental Property Expenses 300.00, Transfer 80.00, Uncategorized 59.99, and
+Healthcare 50.00, which total 2,864.49. February's total is 2,875.25.
 
 Budgets for criterion 8: for 2026-03, Groceries 350, Healthcare 50,
-Rent/Mortgage 2500, Dining 100, Utilities 0, and Income 4000; for 2026-02,
+Rent/Mortgage 2500, Dining 100, Rental Property Expenses 250, Utilities 0,
+and Income 4000; for 2026-02,
 Groceries 999. The last three are not budgets for March: a zero amount, an
 income category, and another month.
 
@@ -353,40 +359,48 @@ earlier. `cash_flow` and `budget` are `null` exactly when `month` is.
 **`cash_flow`** describes `M`:
 
 - `spending` follows the rules `GET /api/spending/baseline` already applies to
-  each month in its window. Move those rules into one function that both
-  endpoints call. A transaction dated in `M` on a checking or credit account
-  takes the first rule that fits:
+  each month in its window, with one difference: Home counts the rental
+  property's costs and the baseline does not. Move the rules into one
+  function that both endpoints call, with that difference as its only
+  switch. A transaction dated in `M` on a checking or credit account takes
+  the first rule that fits:
 
   | # | Transaction | Effect on spending |
   |---|---|---|
   | 1 | Its category is a reimbursement category (today only `Medical Claim Reimbursement`, which pays back `Healthcare`) | Lowers the paid-back category by the amount received |
-  | 2 | Its category is income-flagged, or is `Rental Property Expenses` | None |
+  | 2 | Its category is income-flagged | None |
   | 3 | A deposit to checking (amount above zero) | None |
   | 4 | A card payment: the description contains `payment thank you`, `autopay`, `automatic payment`, `card ending`, or `payment to metro card` | None |
   | 5 | Its category is `Transfer`, unless the description contains `payment to `, `zelle`, `apple cash sent`, `cash app`, or `venmo` | None |
   | 6 | Anything else | Adds to its category: the amount with its sign flipped on checking, and as it is on a card, so a card refund lowers spending. No category counts as `Uncategorized` |
 
   Descriptions match without regard to case. Transactions on savings,
-  investment, loan, and other accounts are never spending.
+  investment, loan, real estate, and other accounts are never spending.
+- The rental property's costs are the transactions in the
+  `Rental Property Expenses` category. On Home they are spending like any
+  other category, under rules 3 to 6. `GET /api/spending/baseline` keeps
+  leaving that category out, because it feeds the Retirement tab's spending
+  goal and its response does not change. For a month with rental costs,
+  Home's `spending` is therefore higher than the baseline's `total` for that
+  month by those costs, and equal to it otherwise.
 - `income` is the sum of `amount` over transactions dated in `M` on checking
   and savings accounts whose category is income-flagged and is not a
   reimbursement category.
 - Rent received is income like any other: it counts when it lands in checking
   or savings under an income-flagged category. Entries logged on the Rental
-  tab sit on the real estate account and count toward neither total, so rent
-  that is deposited and also logged there counts once. Those entries also
-  never set the default report month or count as uncategorized. The rental
-  property's costs (`Rental Property Expenses`, rule 2) stay out of spending,
-  as in the spending baseline. Home therefore shows rent coming in without
-  the property's costs going out; the open question at the end asks whether
-  that is wanted.
+  tab sit on the real estate account and count toward neither total, whether
+  they are rent or costs. The Rental tab is the property's own record, and
+  money that also passed through a bank account would otherwise count twice.
+  Those entries also never set the default report month or count as
+  uncategorized.
 - `previous` holds the same two totals for the month before `M`, or is `null`
   when that month has no transaction on a checking, savings, or credit account.
 
 **`budget`** describes `M`. A budget counts when its amount is above zero and
 its category is not income-flagged, as on the Budget tab. For each one,
 `spent` is that category's spending under the rules above (0.0 when it has
-none) and `over` is true when `spent`, rounded to cents, is greater than
+none), so a budget for `Rental Property Expenses` counts like any other, and
+`over` is true when `spent`, rounded to cents, is greater than
 `budget`. `categories` is ordered by `spent / budget`, largest first, then by
 name. `budgeted` and `spent` are the sums over `categories`, and `over_count`
 counts the ones that are over.
@@ -493,19 +507,30 @@ returns to the login screen, as everywhere else.
   sign, because its debts never move. The owner merges #31 before this
   reaches Verify, so the verifier sees the corrected total.
 - **One set of spending rules.** A second copy of the baseline's rules will
-  drift. Criterion 13 compares the two endpoints, but only on the demo data,
-  which has no reimbursements, refunds, or payments to people.
-- **Mixed signs in a category.** Checking records a purchase as negative and a
-  card records it as positive. Summing a category across accounts and taking
-  the absolute value, as the Budget tab does (#35), turns −100 and +300 into
-  200, not 400. Home's budget block must use the spending rules.
-- **The rental property.** Rent counts as income when it lands in checking or
-  savings under an income-flagged category, and the property's costs under
-  `Rental Property Expenses` do not count as spending. Income minus spending
-  on Home is then higher than what the household kept, by those costs (300 in
-  the March household). Entries on the real estate account must not count, or
-  rent that is deposited and also logged on the Rental tab counts twice: the
-  March household would report income of 8,612.50, not 6,812.50.
+  drift. The two endpoints must differ in the rental category and nothing
+  else. Criterion 13 compares them, but only on the demo data, which has no
+  rental costs, reimbursements, refunds, or payments to people.
+- **The baseline must not move.** Counting `Rental Property Expenses` on Home
+  must not leak into `GET /api/spending/baseline`, which sets the Retirement
+  tab's spending goal. `tests/test_spending_baseline.py` leaves a 1,320 rental
+  cost out and must pass unchanged. The reverse mistake is taking the month
+  before `M` from the baseline: February in the March household would read
+  2,425.25, not 2,875.25.
+- **Signs and the Budget tab.** Checking records a purchase as negative and a
+  card records it as positive, so a category bought both ways must add up,
+  not cancel. `GET /api/spending/summary` now reports that per category as
+  `spent` (#38), and the Budget tab shows it. Home's budget block must not
+  read `spent`: it follows other rules for reimbursements, deposits,
+  transfers, and other accounts, and would give 200.00 for Healthcare in the
+  March household where Home's rules give 50.00.
+- **The rental property.** Rent counts as income and `Rental Property Expenses`
+  counts as spending, but only on bank accounts: income on checking and
+  savings, spending on checking and cards. Entries on the real estate account
+  must count toward neither, or money that is also logged on the Rental tab
+  counts twice. Counting them would report March income of 8,612.50, not
+  6,812.50, and spending of 3,464.49, not 2,864.49. The demo household has no
+  rental property, so criteria 4, 5, and 8 cover these rules and the
+  verifier's page checks do not.
 - **Months and dates.** `L` comes from the server's local date, as the
   spending baseline and the seed script do; the plan's year comes from UTC.
   Month arithmetic must cross year ends in both directions. Transaction dates
@@ -543,8 +568,9 @@ returns to the login screen, as everywhere else.
 ## Decisions by the owner
 
 The owner answered this spec's five open questions
-[on PR #33](https://github.com/shakahinds/hinds-finance-dashboard/pull/33#issuecomment-7902031387).
-The sections above reflect the answers.
+[on PR #33](https://github.com/shakahinds/hinds-finance-dashboard/pull/33#issuecomment-7902031387),
+and a sixth that the answer to the third raised. The sections above reflect
+the answers.
 
 1. **Which month.** Home reports the last full month that has transactions
    against the month before it, not the month in progress. The budget block
@@ -554,26 +580,34 @@ The sections above reflect the answers.
 3. **What counts as income.** Rent received counts as income, since mortgage
    payments count as spending. The definition is unchanged: income-flagged
    categories that land in checking or savings count, and reimbursements
-   lower spending. The rental property's costs are the open question below.
+   lower spending.
 4. **Needs attention.** The three counts are enough until #18 and #22 ship.
 5. **Defects next to this work.** #31 merges before this reaches Verify. The
-   Budget tab defect is filed as #35 with the `no-spec` label and is not part
-   of #9.
+   Budget tab defect was filed as #35 with the `no-spec` label, not as part
+   of #9, and #38 has since fixed it.
+6. **The rental property's costs.** They count as spending on Home, alongside
+   the rent counting as income. The owner answered this
+   [in a later comment](https://github.com/shakahinds/hinds-finance-dashboard/pull/33#issuecomment-7903047204).
+   The Retirement tab's spending baseline was not part of the answer and
+   keeps leaving them out.
 
-## Open question for the owner
+## Planner's choices the owner can change
 
-**Should the rental property's costs count as spending on Home?** This spec
-leaves them out. Rent received counts as income, but transactions in the
-`Rental Property Expenses` category do not count as spending, because the
-spending baseline behind the Retirement tab's spending goal already leaves
-them out and Home uses the same rules. Home then shows the rent without the
-costs it pays for: in the March household, 1,800 of rent is in income and the
-300 plumber's bill is in no total. A mortgage payment counts as spending only
-when its category is `Rent/Mortgage` or another ordinary category. Agents may
-not read the family's data, so the Planner could not see how the rental's
-mortgage, tax, and repairs are categorized.
+The owner's answers left three things open. The spec settles them as follows,
+and none needs an answer before approval.
 
-Approving the spec as it is keeps the costs out. If you want them counted,
-say so before approving: Home would then count `Rental Property Expenses` as
-spending while the Retirement tab's baseline keeps leaving it out. Criterion
-4's spending and the shared spending rules change with it.
+1. **Entries logged only on the Rental tab count toward neither total.** Home
+   reads income from checking and savings and spending from checking and
+   cards. Rent or a cost that is entered on the Rental tab and never passes
+   through one of those accounts does not appear on Home. Counting the Rental
+   tab too would count twice whatever is in both places, and agents may not
+   read the family's data to see which case applies.
+2. **The budget block treats the rental category like any other.** A budget
+   for `Rental Property Expenses` appears in the block, and its spending
+   counts toward the block's total.
+3. **Home and the Retirement tab can show different spending for one month.**
+   Home counts the rental property's costs and the Retirement tab's baseline
+   does not, so the retirement spending goal it suggests stays free of them.
+   Home's budget block can also differ from the Budget tab's Actual column
+   for a category with reimbursements, deposits to a bank account, or
+   transfers, because the two follow different rules for those.
