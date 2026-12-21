@@ -1,16 +1,16 @@
 """Pipeline gates for a pull request (see AGENTS.md, "Development pipeline").
 
-Run by .github/workflows/pipeline.yml on every pull request, from the copy of
-this file on main, so a pull request cannot weaken the gate that judges it:
+Run by .github/workflows/pipeline.yml on every pull request into main, from the
+copy of this file on main, so a pull request cannot weaken the gate that judges it:
 
     python scripts/check_pipeline.py --base <base sha> --head <head sha>
 
 It reads the pull request from the environment: PR_NUMBER, PR_BODY,
 GITHUB_REPOSITORY, GITHUB_REPOSITORY_OWNER, and GITHUB_TOKEN. To run it by hand:
 
-    PR_NUMBER=33 PR_BODY="$(gh pr view 33 --json body --jq .body)" \
-    GITHUB_REPOSITORY=shakahinds/hinds-finance-dashboard \
-    GITHUB_REPOSITORY_OWNER=shakahinds GITHUB_TOKEN="$(gh auth token)" \
+    PR_NUMBER=33 PR_BODY="$(gh pr view 33 --json body --jq .body)" \\
+    GITHUB_REPOSITORY=shakahinds/hinds-finance-dashboard \\
+    GITHUB_REPOSITORY_OWNER=shakahinds GITHUB_TOKEN="$(gh auth token)" \\
     python scripts/check_pipeline.py --base origin/main --head HEAD
 
 A label counts only when the repository owner added it. The gate asks GitHub
@@ -21,23 +21,29 @@ There are three ways through:
 A. The pull request has the owner's `no-spec` label: every gate is skipped.
    This is the only way to change .github/ or this script.
 
-B. The pull request closes (`Closes #N`) an open issue that has the owner's
-   `no-spec` label, a small fix the owner approved at intake. The spec and
-   stage gates are skipped, but the fix may not touch the gate, specs/, or
+B. GitHub will close, when the pull request merges, an open issue that has the
+   owner's `no-spec` label: a small fix the owner approved at intake. The spec
+   and stage gates are skipped, but the fix may not touch the gate, specs/, or
    tests/acceptance/, and if it changes backend/ it must change a test under
    tests/ that FAILS on the code it branched from.
 
 C. Otherwise, the full pipeline:
 
-1. The description names a spec, specs/NNN-name.md, that exists.
+1. The pull request adds or changes exactly one spec, specs/NNN-name.md, and
+   its description names it.
 2. The PR has the owner's `spec-approved` label.
 3. Every commit names its stage in a `Pipeline-Role:` trailer and touches
-   only the files that role owns (ROLE_RULES below).
+   only the files that role owns (ROLE_RULES below). A merge commit must be
+   exactly git's own merge of its parents, with no edits of its own.
 4. Exactly one commit touches tests/acceptance/, and those tests FAIL at that
-   commit (pytest exit code 1, not a collection error).
+   commit (pytest exit code 1 with at least one failed test).
 5. The spec doesn't change once the acceptance tests exist.
-6. A reviewer commit and a verifier commit exist, and the verification file
-   records no FAIL, so the PR can't merge before stages 5 and 6.
+6. A reviewer commit and a verifier commit come after the last implementer
+   commit, and the verification report, written in this pull request, records
+   no FAIL, so the PR can't merge before stages 5 and 6 have seen its code.
+
+The gate catches mistakes and shortcuts. It runs the pull request's own tests,
+so it must never hold a token that can write or any secret (see pipeline.yml).
 """
 
 import argparse
@@ -56,11 +62,27 @@ GATE_PATHS = (".github/", "scripts/check_pipeline.py")
 SPEC_RE = re.compile(r"^specs/\d{3}-[\w-]+\.md$")
 VERIFICATION_RE = re.compile(r"^specs/\d{3}-[\w-]+\.verification(\.md$|/)")
 TEST_FILE_RE = re.compile(r"(^|/)test_[^/]*\.py$")
-# The words GitHub itself reads to close an issue when a pull request merges.
-CLOSES_RE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)\b", re.I)
 OWNER_LABELS = ("no-spec", "spec-approved")
-# A report's totals line, "FAIL: 0" or "0 FAIL", is not a failed criterion.
-ZERO_FAILS_RE = re.compile(r"\bFAIL\W{0,6}0\b|\b0\W{0,6}FAIL\b")
+# A report's totals line: nothing on the line but FAIL and a count of zero.
+TOTALS_RE = re.compile(r"^[\s>*_-]*FAIL[\s*_:]*0(?:\s*(?:/|of)\s*\d+)?[\s*_.]*$", re.I | re.M)
+# A failed criterion in other spellings: **Fail**, "3. Failed: ...", "| fail |".
+FAIL_MARK_RE = re.compile(
+    r"\*\*\s*fail(?:ed)?\s*:?\s*\*\*"
+    r"|^\s*(?:[-*]|\d+[.)])\s*\W{0,4}fail(?:ed)?\s*(?:$|[:*(|\u2014\u2013-])"
+    r"|\|\s*fail(?:ed)?\s*\|",
+    re.I | re.M,
+)
+CLOSING_ISSUES_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      closingIssuesReferences(first: 50) {
+        nodes { number state repository { nameWithOwner } }
+      }
+    }
+  }
+}
+"""
 
 
 class GateError(Exception):
@@ -94,29 +116,79 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def changed_files(commit: str) -> list[str]:
-    return git("diff-tree", "--no-commit-id", "--name-only", "-r", "--root", commit).split()
+def paths(command: str, *args: str) -> list:
+    """File names from a git command that lists them, whatever characters they contain."""
+    listing = subprocess.run(
+        ["git", command, "-z", *args], check=True, capture_output=True, text=True
+    ).stdout
+    return [path for path in listing.split("\0") if path]
+
+
+def changed_files(commit: str) -> list:
+    return paths("diff-tree", "--no-commit-id", "--name-only", "-r", "--root", commit)
 
 
 def role_of(commit: str) -> str:
     return git("log", "-1", "--format=%(trailers:key=Pipeline-Role,valueonly)", commit).strip()
 
 
-def github_get(path: str):
-    """GET https://api.github.com/repos/<this repo>/<path> as parsed JSON."""
+def parents_of(commit: str) -> list:
+    return git("rev-list", "--parents", "-n", "1", commit).split()[1:]
+
+
+def is_ancestor(older: str, newer: str) -> bool:
+    return subprocess.run(["git", "merge-base", "--is-ancestor", older, newer]).returncode == 0
+
+
+def merge_edits(commit: str, parents: list) -> list:
+    """Files where a merge commit differs from git's own merge of its two parents.
+
+    Bringing a branch up to date makes a merge commit, which has no role. It may
+    carry nothing of its own: no edits, and no conflicts settled by hand.
+    """
+    if len(parents) != 2:
+        raise GateError(f"{commit[:7]} merges {len(parents)} branches at once; merge one.")
+    merged = subprocess.run(
+        ["git", "merge-tree", "--write-tree", *parents], capture_output=True, text=True
+    )
+    if merged.returncode not in (0, 1) or not merged.stdout.strip():
+        raise GateError(f"git could not redo the merge {commit[:7]} (git 2.38 or later needed).")
+    return paths("diff", "--name-only", merged.stdout.split()[0], commit)
+
+
+def repository() -> str:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if "/" not in repo:
+        raise GateError("GITHUB_REPOSITORY must be set to ask GitHub.")
+    return repo
+
+
+def _ask_github(url: str, payload: Optional[dict] = None):
     token = os.environ.get("GITHUB_TOKEN", "")
-    if not repo or not token:
-        raise GateError("GITHUB_REPOSITORY and GITHUB_TOKEN must be set to ask GitHub.")
+    if not token:
+        raise GateError("GITHUB_TOKEN must be set to ask GitHub.")
     request = urllib.request.Request(
-        f"https://api.github.com/repos/{repo}/{path}",
+        url,
+        data=None if payload is None else json.dumps(payload).encode(),
         headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
     )
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.load(response)
     except (urllib.error.URLError, ValueError) as error:
-        raise GateError(f"GitHub did not answer for {path}: {error}")
+        raise GateError(f"GitHub did not answer for {url}: {error}")
+
+
+def github_get(path: str):
+    """GET https://api.github.com/repos/<this repo>/<path> as parsed JSON."""
+    return _ask_github(f"https://api.github.com/repos/{repository()}/{path}")
+
+
+def github_graphql(query: str, variables: dict) -> dict:
+    answer = _ask_github("https://api.github.com/graphql", {"query": query, "variables": variables})
+    if answer.get("errors") or not answer.get("data"):
+        raise GateError(f"GitHub's GraphQL API returned an error: {answer.get('errors')}")
+    return answer["data"]
 
 
 def issue_events(number: int) -> list:
@@ -148,25 +220,45 @@ def owner_labels(events: list, owner: str) -> set:
     return {name for name, actor in label_adders(events).items() if actor.lower() == owner.lower()}
 
 
-def records_a_fail(report: str) -> bool:
-    """Whether a verification report marks anything FAIL, apart from a total of zero."""
-    return bool(re.search(r"\bFAIL\b", ZERO_FAILS_RE.sub("", report)))
+def closing_issues(pr_number: int) -> list:
+    """Open issues in this repository that GitHub will close when the pull request merges.
+
+    GitHub's own list is used, not a reading of the description: text in a code
+    span or a comment looks like a link and closes nothing, so an issue's
+    approval could be claimed again and again.
+    """
+    owner, _, name = repository().partition("/")
+    data = github_graphql(CLOSING_ISSUES_QUERY, {"owner": owner, "name": name, "number": pr_number})
+    pull = (data.get("repository") or {}).get("pullRequest")
+    if pull is None:
+        raise GateError(f"GitHub has no pull request #{pr_number} in {repository()}.")
+    return [
+        node["number"]
+        for node in pull["closingIssuesReferences"]["nodes"]
+        if node["state"] == "OPEN"
+        and node["repository"]["nameWithOwner"].lower() == repository().lower()
+    ]
 
 
-def linked_issues(body: str) -> list:
-    """Issue numbers the description says the pull request closes."""
-    return [int(number) for number in CLOSES_RE.findall(body)]
-
-
-def issue_approved_at_intake(body: str, owner: str) -> Optional[int]:
+def issue_approved_at_intake(pr_number: int, owner: str) -> Optional[int]:
     """The open issue this pull request closes that has the owner's `no-spec`, if any."""
-    for number in linked_issues(body):
-        issue = github_get(f"issues/{number}")
-        if "pull_request" in issue or issue.get("state") != "open":
-            continue
+    for number in closing_issues(pr_number):
         if "no-spec" in owner_labels(issue_events(number), owner):
             return number
     return None
+
+
+def records_a_fail(report: str) -> bool:
+    """Whether a verification report marks anything failed, apart from a total of zero."""
+    rest = TOTALS_RE.sub("", report)
+    return bool(re.search(r"\bFAIL\b", rest) or FAIL_MARK_RE.search(rest))
+
+
+def failed_count(output: str) -> int:
+    """How many tests pytest's last line says failed (errors don't count)."""
+    lines = output.strip().splitlines()
+    match = re.search(r"\b(\d+) failed\b", lines[-1]) if lines else None
+    return int(match.group(1)) if match else 0
 
 
 def main() -> int:
@@ -180,48 +272,75 @@ def main() -> int:
     try:
         if not owner or not os.environ.get("PR_NUMBER", "").isdigit():
             raise GateError("GITHUB_REPOSITORY_OWNER and PR_NUMBER must be set.")
-        adders = label_adders(issue_events(int(os.environ["PR_NUMBER"])))
+        pr_number = int(os.environ["PR_NUMBER"])
+        adders = label_adders(issue_events(pr_number))
         labels = {name for name, actor in adders.items() if actor.lower() == owner.lower()}
         if "no-spec" in labels:
             print(f"no-spec label from {owner}: pipeline gates skipped.")
             return 0
-        intake_issue = issue_approved_at_intake(body, owner)
+        errors = [
+            f"The '{name}' label was added by {adders[name] or 'an unknown account'}; "
+            f"it counts only when {owner} adds it."
+            for name in OWNER_LABELS
+            if name in adders and name not in labels
+        ]
+        intake_issue = issue_approved_at_intake(pr_number, owner)
+        if intake_issue is not None:
+            print(f"Issue #{intake_issue} has {owner}'s no-spec label: checking a small fix.")
+            errors.extend(check_small_fix(args.base, args.head))
+        else:
+            errors.extend(check_feature(args.base, args.head, body, labels, owner))
     except GateError as error:
-        print(f"FAIL: Can't tell who approved this pull request. {error}")
+        print(f"FAIL: The gate could not decide, so the pull request does not pass. {error}")
         return 1
 
-    errors = [
-        f"The '{name}' label was added by {adders[name] or 'an unknown account'}; "
-        f"it counts only when {owner} adds it."
-        for name in OWNER_LABELS
-        if name in adders and name not in labels
-    ]
-    if intake_issue is not None:
-        print(f"Issue #{intake_issue} has {owner}'s no-spec label: checking this as a small fix.")
-        errors.extend(check_small_fix(args.base, args.head))
-        return finish(errors)
+    for error in errors:
+        print(f"FAIL: {error}")
+    if not errors:
+        print("Pipeline gates passed.")
+    return 1 if errors else 0
 
-    specs = re.findall(r"specs/\d{3}-[\w-]+\.md", body)
-    if not specs:
-        errors.append("PR description must name its spec, e.g. 'Spec: specs/001-rsu-markers.md'.")
-    for spec in specs:
-        if subprocess.run(["git", "cat-file", "-e", f"{args.head}:{spec}"]).returncode != 0:
-            errors.append(f"{spec} does not exist on this branch.")
+
+def check_feature(base: str, head: str, body: str, labels: set, owner: str) -> list:
+    """The full pipeline (way C in the module docstring)."""
+    errors = []
+    # Three-dot: changes on this branch since it left main, merges included.
+    changed = paths("diff", "--name-only", f"{base}...{head}")
+
+    # The spec is the one this pull request writes, never one the description points
+    # to: a spec already on main would bring its own old, clean verification report.
+    specs = [path for path in changed if SPEC_RE.match(path)]
+    if len(specs) != 1:
+        errors.append(
+            "A feature pull request adds or changes exactly one spec, specs/NNN-name.md; "
+            f"this one changes {', '.join(specs) or 'none'}."
+        )
+    elif specs[0] not in body:
+        errors.append(f"PR description must name its spec: 'Spec: {specs[0]}'.")
     if "spec-approved" not in labels:
         errors.append(
             f"PR needs the 'spec-approved' label, added by {owner} after reading the spec."
         )
 
-    # Three-dot: changes on this branch since it left main, merges included.
-    gate_changes = git("diff", "--name-only", f"{args.base}...{args.head}", "--", *GATE_PATHS)
+    gate_changes = [path for path in changed if _is_gate(path)]
     if gate_changes:
         errors.append(
-            "Only the owner changes the gate, in a no-spec PR: " + ", ".join(gate_changes.split())
+            "Only the owner changes the gate, in a pull request with the owner's no-spec "
+            "label: " + ", ".join(gate_changes)
         )
 
-    commits = git("rev-list", "--no-merges", "--reverse", f"{args.base}..{args.head}").split()
-    roles = {}
-    for commit in commits:
+    roles = {}  # each commit that isn't a merge -> its role, oldest first
+    for commit in git("rev-list", "--reverse", "--topo-order", f"{base}..{head}").split():
+        parents = parents_of(commit)
+        if len(parents) > 1:
+            edits = merge_edits(commit, parents)
+            if edits:
+                errors.append(
+                    f"Merge {commit[:7]} is more than git's own merge of its parents; it also "
+                    "changes " + ", ".join(edits) + ". Bring the branch up to date without "
+                    "editing files, and make changes in a commit that names its role."
+                )
+            continue
         role = role_of(commit)
         roles[commit] = role
         if role not in ROLE_RULES:
@@ -235,6 +354,7 @@ def main() -> int:
         if outside:
             errors.append(f"{commit[:7]} ({role}) may touch only {owns}: " + ", ".join(outside))
 
+    commits = list(roles)
     test_commits = [
         c for c in commits if any(p.startswith(ACCEPTANCE_DIR) for p in changed_files(c))
     ]
@@ -254,33 +374,37 @@ def main() -> int:
                 )
         errors.extend(check_tests_fail_first(test_commits[0]))
 
-    for role in ("reviewer", "verifier"):
-        if role not in roles.values():
-            errors.append(f"No {role} commit yet: stage {'5' if role == 'reviewer' else '6'}.")
-    for spec in specs:
-        verification = spec[: -len(".md")] + ".verification.md"
-        if "verifier" in roles.values():
-            report = subprocess.run(
-                ["git", "show", f"{args.head}:{verification}"], capture_output=True, text=True
+    # Review and verification must have seen the code that merges.
+    builds = [commit for commit, role in roles.items() if role == "implementer"]
+    for role, stage in (("reviewer", 5), ("verifier", 6)):
+        done = [commit for commit, its_role in roles.items() if its_role == role]
+        if not done:
+            errors.append(f"No {role} commit yet: stage {stage}.")
+        elif builds and not any(is_ancestor(builds[-1], commit) for commit in done):
+            errors.append(
+                f"The code changed in {builds[-1][:7]} after the last {role} commit: "
+                f"stage {stage} again."
             )
-            if report.returncode != 0:
-                errors.append(f"The verifier's report {verification} is missing.")
-            elif records_a_fail(report.stdout):
-                errors.append(f"{verification} records a FAIL; the implementer fixes it first.")
 
-    return finish(errors)
-
-
-def finish(errors: list) -> int:
-    for error in errors:
-        print(f"FAIL: {error}")
-    if not errors:
-        print("Pipeline gates passed.")
-    return 1 if errors else 0
+    if len(specs) == 1 and "verifier" in roles.values():
+        verification = specs[0][: -len(".md")] + ".verification.md"
+        report = subprocess.run(
+            ["git", "show", f"{head}:{verification}"], capture_output=True, text=True
+        )
+        if verification not in changed or report.returncode != 0:
+            errors.append(f"The verifier's report {verification} is not in this pull request.")
+        elif records_a_fail(report.stdout):
+            errors.append(f"{verification} records a FAIL; the implementer fixes it first.")
+    return errors
 
 
 def run_pytest(tests: list, tree: str) -> subprocess.CompletedProcess:
-    """Run a pull request's tests without the token: they are the PR's code, not main's."""
+    """Run a pull request's tests. They are the PR's code, not main's.
+
+    The token is left out of their environment as a courtesy, not a wall: code in
+    the same job can find it. What protects the repository is that the workflow
+    gives the job a read-only token and no secrets.
+    """
     env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "GH_TOKEN")}
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *tests],
@@ -293,7 +417,7 @@ def run_pytest(tests: list, tree: str) -> subprocess.CompletedProcess:
 
 def check_small_fix(base: str, head: str) -> list:
     """Gates for a fix the owner approved on its issue (way B in the module docstring)."""
-    changed = git("diff", "--name-only", f"{base}...{head}").splitlines()
+    changed = paths("diff", "--name-only", f"{base}...{head}")
     errors = []
     reserved = [
         path
@@ -311,15 +435,14 @@ def check_small_fix(base: str, head: str) -> list:
 
 
 def check_regression_test(base: str, head: str) -> list:
-    """The tests this fix adds or changes must fail on the code the branch started from."""
-    changed = git(
-        "diff", "--name-only", "--diff-filter=AM", f"{base}...{head}", "--", "tests/"
-    ).splitlines()
-    tests = [
-        path
-        for path in changed
-        if TEST_FILE_RE.search(path) and not path.startswith(ACCEPTANCE_DIR)
-    ]
+    """The tests this fix adds or changes must fail on the code the branch started from.
+
+    This shows a failing test exists, not that it covers the fix; the owner's
+    reading of the diff is what judges that.
+    """
+    changed = paths("diff", "--name-only", "--diff-filter=AM", f"{base}...{head}", "--", "tests/")
+    support = [path for path in changed if not path.startswith(ACCEPTANCE_DIR)]
+    tests = [path for path in support if TEST_FILE_RE.search(path)]
     if not tests:
         return [
             "A fix that changes backend/ needs a regression test: add or change a test_*.py "
@@ -329,7 +452,8 @@ def check_regression_test(base: str, head: str) -> list:
     with tempfile.TemporaryDirectory() as tree:
         git("worktree", "add", "--detach", tree, fork)
         try:
-            for path in tests:
+            # Everything the fix changed under tests/, so new fixtures and helpers are there.
+            for path in support:
                 content = subprocess.run(
                     ["git", "show", f"{head}:{path}"], check=True, capture_output=True
                 ).stdout
@@ -340,31 +464,23 @@ def check_regression_test(base: str, head: str) -> list:
         finally:
             git("worktree", "remove", "--force", tree)
     print(result.stdout[-2000:])
-    if result.returncode == 1:
-        return []
     if result.returncode == 0:
         return [
             "The fix's tests already pass without it (" + ", ".join(tests) + "); "
             "a regression test must fail on the code the branch started from."
         ]
-    return [
-        f"The fix's tests errored without it (pytest exit {result.returncode}) instead of "
-        "failing; test through the HTTP API so they fail on assertions."
-    ]
+    if result.returncode != 1 or failed_count(result.stdout) == 0:
+        return [
+            f"The fix's tests errored without it (pytest exit {result.returncode}) instead of "
+            "failing; test through the HTTP API so they fail on assertions."
+        ]
+    return []
 
 
-def check_tests_fail_first(commit: str) -> list[str]:
+def check_tests_fail_first(commit: str) -> list:
     """Run the acceptance tests added in `commit` against that commit's code."""
-    added = git(
-        "diff-tree",
-        "--no-commit-id",
-        "--name-only",
-        "-r",
-        "--diff-filter=AM",
-        commit,
-        "--",
-        ACCEPTANCE_DIR,
-    ).split()
+    listing = ("--no-commit-id", "--name-only", "-r", "--diff-filter=AM")
+    added = paths("diff-tree", *listing, commit, "--", ACCEPTANCE_DIR)
     tests = [path for path in added if TEST_FILE_RE.search(path)]
     if not tests:
         return [f"Commit {commit[:7]} adds no test_*.py files under {ACCEPTANCE_DIR}."]
@@ -375,14 +491,14 @@ def check_tests_fail_first(commit: str) -> list[str]:
         finally:
             git("worktree", "remove", "--force", tree)
     print(result.stdout[-2000:])
-    if result.returncode == 1:
-        return []
     if result.returncode == 0:
         return [f"Acceptance tests already pass at {commit[:7]}; they must fail before the build."]
-    return [
-        f"Acceptance tests at {commit[:7]} errored (pytest exit {result.returncode}) "
-        "instead of failing; test through the HTTP API so they fail on assertions."
-    ]
+    if result.returncode != 1 or failed_count(result.stdout) == 0:
+        return [
+            f"Acceptance tests at {commit[:7]} errored (pytest exit {result.returncode}) "
+            "instead of failing; test through the HTTP API so they fail on assertions."
+        ]
+    return []
 
 
 if __name__ == "__main__":

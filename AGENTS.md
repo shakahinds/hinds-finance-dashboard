@@ -55,7 +55,7 @@ Each role may touch only its own files:
 | `planner` | Its spec, `specs/NNN-name.md` |
 | `test-author` | `tests/acceptance/` |
 | `implementer` | Anything except `specs/`, `tests/acceptance/`, `.github/`, and `scripts/check_pipeline.py` |
-| `reviewer` | `tests/` outside `tests/acceptance/`; a review with no new tests is an empty commit (`--allow-empty`) |
+| `reviewer` | `tests/` outside `tests/acceptance/`. The commit goes in once nothing blocks, after the last implementer commit; a review with no new tests is an empty commit (`--allow-empty`) |
 | `verifier` | `specs/NNN-name.verification.md` (each criterion marked PASS or FAIL; a total such as `FAIL: 0` is fine, any other FAIL blocks the merge) and `specs/NNN-name.verification/` for screenshots |
 
 Rules the `pipeline-gate` check enforces:
@@ -63,23 +63,33 @@ Rules the `pipeline-gate` check enforces:
 - **The owner approves the spec** by adding the `spec-approved` label. No build
   work starts without it. The gate asks GitHub who added the label and counts
   it only when the owner did; the same goes for `no-spec`.
-- **Every commit has a valid role and stays inside that role's files.**
+- **Every commit has a valid role and stays inside that role's files.** A merge
+  commit has no role, so it must be exactly git's own merge of its parents:
+  bring a branch up to date with GitHub's "Update branch" or a plain
+  `git merge`, and settle a conflict in an ordinary commit first.
+- **One spec per pull request.** The gate takes the spec from the files the
+  pull request changes, and the description names it (`Spec: specs/NNN-name.md`).
 - **Exactly one commit touches `tests/acceptance/`**, and its tests must fail
   against the code at that commit. After that, nobody edits them. If a test is
   wrong, the owner sends the work back to stage 3.
 - **The spec is frozen once the acceptance tests exist.** A wrong spec goes back
   to the owner, who restarts at stage 2.
 - **Only the owner changes the gate** (`.github/`, `scripts/check_pipeline.py`),
-  in a `no-spec` pull request.
+  in a pull request that carries the owner's `no-spec` label.
 - **No merge before review and verification:** the branch needs a reviewer
-  commit and a verifier commit, and the verification file must record no FAIL.
+  commit and a verifier commit after its last implementer commit, so both
+  stages have seen the code that merges. The verification report must be
+  written in that pull request and record no FAIL.
 - **Small fixes skip the pipeline with the owner's `no-spec` label**, in one of
   two places. On the **issue**, at intake: the pull request that closes it
-  (`Closes #N`) skips the spec and stage gates, but it may not change the gate,
-  `specs/`, or `tests/acceptance/`, and if it changes `backend/` it must change
-  a test under `tests/` that fails on the code it branched from. On the **pull
-  request** itself: every gate is skipped. That is the only way to change the
-  gate, and it suits anything else the owner has read, such as a typo.
+  (`Closes #N` in the description, so GitHub lists the issue under
+  "Development") skips the spec and stage gates, but it may not change the
+  gate, `specs/`, or `tests/acceptance/`, and if it changes `backend/` it must
+  change a test under `tests/` that fails on the code it branched from. The
+  gate checks that such a test exists and fails first, not that it covers the
+  fix; the owner's reading of the diff judges that. On the **pull request**
+  itself: every gate is skipped. That is the only way to change the gate, and
+  it suits anything else the owner has read, such as a typo.
 
 Not checked by a machine: **the implementer and the reviewer never come from
 the same model family.** The orchestrator picks the models and records them on
@@ -96,7 +106,7 @@ The pipeline needs the owner at three points and nowhere else:
 |---|---|
 | Intake | Opens the issue. Moving a feature's card to **Spec** starts it; adding `no-spec` to a small fix's issue starts that. |
 | Spec | Reads the spec and adds `spec-approved` to the pull request. |
-| Merge | Reads the verification report, or a small fix's diff, and approves the pull request. Auto-merge then merges it once the checks pass. |
+| Merge | Reads the verification report, or a small fix's diff, and approves the pull request. Where the repository allows auto-merge, that merges it once the checks pass; otherwise the owner merges. |
 
 So that those three are enough:
 
