@@ -135,7 +135,7 @@ the households the criteria name.
    `kind` and `category` returns a `total` equal to the entry's `amount` and
    exactly `count` transactions, and the `counted` values add up to `total`
    (to the cent).
-7. **Given** the March household with the three "edge months" transactions
+7. **Given** the March household with the four "edge months" transactions
    added, **when** `GET /api/cashflow?month=2026-03` is requested, **then** the
    entries for:
    - `2025-11` is `{"income": 0.0, "spending": 0.0, "net": 0.0, "savings_rate": null, "has_transactions": false}`
