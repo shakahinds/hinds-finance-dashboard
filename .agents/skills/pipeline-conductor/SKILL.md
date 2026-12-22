@@ -30,13 +30,16 @@ points: **Intake**, **`spec-approved`**, and **PR Approval**.
      ```sh
      ln -s ../hinds-finance-dashboard/.venv /Users/<user>/bot-repos/wt-NNN-<slug>/.venv
      ```
-4. **Cross-family model discipline:**
-   - Stage 2 Planner: Anthropic
-   - Stage 3 Test Author: OpenAI
-   - Stage 4 Implementer: Anthropic
-   - Stage 5 Adversarial Reviewer: OpenAI (**different model** from Test Author,
-     and **never** the same model family as Implementer)
-   - Stage 6 Verifier: Google (e.g., Antigravity `Gemini 4 Neon`)
+4. **Cross-family model discipline (Antigravity-only: Anthropic + Google):**
+   - Stage 2 Planner: Anthropic (`claude-opus-5-5-high`)
+   - Stage 3 Test Author: Google (`gemini-4-carbon-high`, different family from
+     Planner and Implementer)
+   - Stage 4 Implementer: Anthropic (`claude-opus-5-5-high` or
+     `claude-sonnet-5-5-high`)
+   - Stage 5 Adversarial Reviewer: Google (`gemini-4-neon-xhigh`, **different
+     model** from Test Author, and **never** the same model family as
+     Implementer)
+   - Stage 6 Verifier: Google (`gemini-4-neon-high`)
    - Record the model used for every stage in a comment on the issue.
 5. **Never make owner decisions:** Never add `spec-approved` or `no-spec`, never
    approve a PR, and never manually merge a PR.
@@ -63,18 +66,20 @@ Stop immediately and notify the owner (`shakahinds`) whenever:
 3. Any step would touch `~/hinds-finance-dashboard`, live data, or the `:8010`
    server.
 
-## Dispatching Fresh Stage Threads on Mac Mini
+## Dispatching Fresh Stage Threads on Mac Mini (Antigravity-only)
 
-- **Antigravity stages (especially Stage 6 Verifier):** Run in the worktree's
-  absolute directory with sandbox and explicit timeout:
+- **All stages (`agy` CLI):** Dispatch each stage as a fresh headless
+  Antigravity thread targeting the worktree's absolute path via `--add-dir`,
+  with the stage's model, sandbox, and explicit timeout, passing only that
+  stage's allowed inputs and the `pipeline-stage` (or `pipeline-verifier`)
+  skill rules:
   ```sh
-  agy -p "Use the pipeline-verifier skill to verify specs/NNN-<slug>.md for PR #<PR> in /Users/<user>/bot-repos/wt-NNN-<slug>." \
-    --sandbox --print-timeout 20m
+  agy --model <stage-model> \
+    --add-dir /Users/<user>/bot-repos/wt-NNN-<slug> \
+    --mode auto --sandbox --print-timeout 20m \
+    -p "Use the pipeline-stage skill for role <role> on specs/NNN-<slug>.md for PR #<PR> strictly in /Users/<user>/bot-repos/wt-NNN-<slug>."
   ```
   Inspect `stderr` after headless runs because soft-denied tools still exit `0`.
-- **AMP stages (Anthropic / OpenAI):** Start a fresh AMP thread in the same
-  absolute worktree path, passing only that stage's allowed inputs and the
-  `pipeline-stage` skill rules.
 - **Keep branch updates clean:** Plain `git merge origin/main` requires no
   `Pipeline-Role:` trailer; if a conflict occurs, resolve it inside the proper
   stage role so `pipeline-gate` accepts the touched files.
