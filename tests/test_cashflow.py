@@ -186,3 +186,104 @@ def test_classify_transaction_rules():
         "spending", "Rental Property Expenses", 300
     )
     assert classify("checking", -300, "Rental Property Expenses", count_rental_costs=False) is None
+
+
+def test_totals_sum_rounded_months_and_tiny_income_rounding_to_zero_gives_null_rate(client):
+    checking = _account(client, "Checking", "checking")
+    card = _account(client, "Card", "credit")
+    # 0.004 rounds to 0.00: savings_rate must be None, not computed against 0.004.
+    _txn(client, checking, "2026-01-05", "ROUNDING DUST", 0.004, "Income")
+    _txn(client, checking, "2026-01-06", "COFFEE", -10.0, "Dining")
+    jan = client.get("/api/cashflow", params={"month": "2026-01"}).json()["months"][-1]
+    assert jan["income"] == 0.0
+    assert jan["spending"] == 10.0
+    assert jan["net"] == -10.0
+    assert jan["savings_rate"] is None
+
+    # 3 * 0.004 = 0.012 -> 0.01 per month; 12 rounded months total 0.12 (unrounded would be 0.14).
+    for month in range(1, 13):
+        for day in (1, 2, 3):
+            _txn(client, card, f"2025-{month:02d}-{day:02d}", "FEE", 0.004, "Fees/Interest")
+    window = client.get("/api/cashflow", params={"month": "2025-12"}).json()
+    assert all(entry["spending"] == 0.01 for entry in window["months"])
+    assert window["totals"]["spending"] == 0.12
+
+
+def test_negative_income_gives_null_savings_rate(client):
+    checking = _account(client, "Checking", "checking")
+    _txn(client, checking, "2026-05-02", "PAYROLL REVERSAL", -500, "Income")
+    _txn(client, checking, "2026-05-03", "DINER", -100, "Dining")
+
+    data = client.get("/api/cashflow", params={"month": "2026-05"}).json()
+    assert data["months"][-1] == {
+        "month": "2026-05",
+        "income": -500.0,
+        "spending": 100.0,
+        "net": -600.0,
+        "savings_rate": None,
+        "has_transactions": True,
+    }
+    assert data["totals"]["savings_rate"] is None
+
+
+def test_category_netting_to_zero_remains_listed_and_clickable(client):
+    card = _account(client, "Card", "credit")
+    _txn(client, card, "2026-06-01", "STORE PURCHASE", 50, "Shopping")
+    _txn(client, card, "2026-06-02", "STORE RETURN", -50, "Shopping")
+
+    data = client.get("/api/cashflow", params={"month": "2026-06"}).json()
+    assert data["categories"]["spending"] == [{"category": "Shopping", "amount": 0.0, "count": 2}]
+    detail = _detail(client, "2026-06", "spending", "Shopping")
+    assert detail["total"] == 0.0
+    assert [(t["description"], t["counted"]) for t in detail["transactions"]] == [
+        ("STORE RETURN", -50.0),
+        ("STORE PURCHASE", 50.0),
+    ]
+
+
+def test_special_characters_in_category_and_description_round_trip(client):
+    card = _account(client, "Card", "credit")
+    category = "O'Brien\"s <Food> & Drink / 100%+More"
+    description = '<b>Cafe & "Grill"</b>'
+    client.post("/api/categories", json={"name": category, "is_income": False})
+    _txn(client, card, "2026-07-01", description, 12.34, category)
+
+    data = client.get("/api/cashflow", params={"month": "2026-07"}).json()
+    assert data["categories"]["spending"] == [{"category": category, "amount": 12.34, "count": 1}]
+    detail = _detail(client, "2026-07", "spending", category)
+    assert detail["total"] == 12.34
+    assert detail["category"] == category
+    assert detail["transactions"][0]["description"] == description
+
+
+def test_excluded_only_bank_month_sets_has_transactions_while_non_bank_accounts_do_not(client):
+    checking = _account(client, "Checking", "checking")
+    savings = _account(client, "Savings", "savings")
+    _txn(client, checking, "2026-08-01", "TRANSFER TO SAVINGS", -500, "Transfer")
+    _txn(client, checking, "2026-08-02", "MYSTERY DEPOSIT", 75)
+    _txn(client, savings, "2026-08-03", "ATM WITHDRAWAL", -50, "Shopping")
+
+    for account_type in ("investment", "retirement", "loan", "real_estate", "insurance", "529"):
+        acct = _account(client, f"Acct-{account_type}", account_type)
+        _txn(client, acct, "2026-07-10", "INFLOW", 100, "Income")
+        _txn(client, acct, "2026-07-11", "OUTFLOW", -100, "Dining")
+
+    data = client.get("/api/cashflow", params={"month": "2026-08"}).json()
+    by_month = {entry["month"]: entry for entry in data["months"]}
+    assert by_month["2026-07"] == {
+        "month": "2026-07",
+        "income": 0.0,
+        "spending": 0.0,
+        "net": 0.0,
+        "savings_rate": None,
+        "has_transactions": False,
+    }
+    assert by_month["2026-08"] == {
+        "month": "2026-08",
+        "income": 0.0,
+        "spending": 0.0,
+        "net": 0.0,
+        "savings_rate": None,
+        "has_transactions": True,
+    }
+    assert data["categories"] == {"income": [], "spending": []}
