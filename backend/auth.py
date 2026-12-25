@@ -8,12 +8,17 @@ import hashlib
 import os
 import secrets
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 PBKDF2_ITERATIONS = 260_000
 SESSION_TTL_HOURS = 24 * 14  # 2 weeks — absolute outer bound on any session
 IDLE_TIMEOUT_MINUTES = 5  # sliding inactivity window — real financial data lives here
+
+
+def _utcnow() -> datetime:
+    """Naive UTC timestamp matching SQLite datetime('now') and existing DB rows."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def hash_password(password: str, salt: Optional[str] = None) -> tuple[str, str]:
@@ -45,7 +50,7 @@ def authenticate(conn: sqlite3.Connection, username: str, password: str) -> bool
 def create_session(conn: sqlite3.Connection, username: str) -> str:
     """Create a new session token for an authenticated user. Returns the token."""
     token = secrets.token_urlsafe(32)
-    now = datetime.utcnow()
+    now = _utcnow()
     expires_at = (now + timedelta(hours=SESSION_TTL_HOURS)).isoformat()
     conn.execute(
         "INSERT INTO sessions (token, username, created_at, expires_at, last_active_at) "
@@ -73,7 +78,7 @@ def get_session_user(conn: sqlite3.Connection, token: Optional[str]) -> Optional
     ).fetchone()
     if row is None:
         return None
-    now = datetime.utcnow()
+    now = _utcnow()
     expired_absolute = datetime.fromisoformat(row["expires_at"]) < now
     expired_idle = now - datetime.fromisoformat(row["last_active_at"]) > timedelta(
         minutes=IDLE_TIMEOUT_MINUTES

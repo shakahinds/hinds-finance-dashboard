@@ -10,10 +10,14 @@ in the test DB to simulate time passing (no real sleeping).
 """
 
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import backend.database as database
 from backend.auth import IDLE_TIMEOUT_MINUTES, SESSION_TTL_HOURS
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def _get_session_row(db_path: str, token: str = None) -> sqlite3.Row:
@@ -29,7 +33,7 @@ def _get_session_row(db_path: str, token: str = None) -> sqlite3.Row:
 
 def _set_last_active(db_path: str, delta: timedelta) -> None:
     """Rewind every session's last_active_at by `delta` (simulates idle time)."""
-    past = (datetime.utcnow() - delta).isoformat()
+    past = (_utcnow() - delta).isoformat()
     conn = sqlite3.connect(db_path)
     try:
         conn.execute("UPDATE sessions SET last_active_at = ?", (past,))
@@ -117,7 +121,7 @@ def test_authenticated_request_bumps_last_active_at(client, test_db):
     assert after != before
     assert datetime.fromisoformat(after) > datetime.fromisoformat(before)
     # Bumped to (roughly) now — resets the idle clock.
-    assert datetime.utcnow() - datetime.fromisoformat(after) < timedelta(seconds=30)
+    assert _utcnow() - datetime.fromisoformat(after) < timedelta(seconds=30)
 
 
 def test_idle_clock_reset_allows_continued_use(client, test_db):
@@ -130,7 +134,7 @@ def test_idle_clock_reset_allows_continued_use(client, test_db):
 
 def test_absolute_ttl_expiry_still_enforced(client, test_db):
     """Regression guard: expired expires_at rejects even with recent activity."""
-    past = (datetime.utcnow() - timedelta(hours=1)).isoformat()
+    past = (_utcnow() - timedelta(hours=1)).isoformat()
     conn = sqlite3.connect(test_db)
     try:
         conn.execute("UPDATE sessions SET expires_at = ?", (past,))
@@ -146,14 +150,14 @@ def test_absolute_ttl_is_14_days(client, test_db):
     """Fresh session expires_at is ~14 days out — the outer bound is unchanged."""
     row = _get_session_row(test_db)
     expires = datetime.fromisoformat(row["expires_at"])
-    delta = expires - datetime.utcnow()
+    delta = expires - _utcnow()
     assert timedelta(days=13, hours=23) < delta <= timedelta(days=14, minutes=1)
 
 
 def test_login_sets_last_active_at_to_now(client, test_db):
     row = _get_session_row(test_db)
     last_active = datetime.fromisoformat(row["last_active_at"])
-    assert datetime.utcnow() - last_active < timedelta(seconds=30)
+    assert _utcnow() - last_active < timedelta(seconds=30)
 
 
 def test_expired_idle_session_is_deleted(client, test_db):
