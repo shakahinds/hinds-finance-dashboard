@@ -10,7 +10,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Optional
+from typing import Literal, NamedTuple, Optional
 
 import openpyxl
 import pdfplumber
@@ -2474,6 +2474,8 @@ _CARD_PAYMENT_RE = re.compile(
     r"payment to metro card|card ending|payment thank you|autopay|automatic payment", re.I
 )
 _PERSON_PAYMENT_RE = re.compile(r"payment to |zelle|apple cash sent|cash app|venmo", re.I)
+# Accounts whose transactions are the household's own money in and out.
+_BANK_TYPES_SQL = "('checking', 'savings', 'credit')"
 MORTGAGE_CATEGORY = "Rent/Mortgage"
 # Income-flagged reimbursement categories, netted against the spending
 # category they pay back.
@@ -2483,59 +2485,125 @@ REIMBURSEMENT_CATEGORIES = {"Medical Claim Reimbursement": "Healthcare"}
 RENTAL_COST_CATEGORY = "Rental Property Expenses"
 
 
+UNCATEGORIZED = "Uncategorized"
+# What a transaction counts toward under `classify_transaction`. A transfer is
+# a card payment or a move between the household's own accounts: it counts
+# toward neither, but the baseline reports how much was left out that way.
+INCOME, SPENDING, TRANSFER = "income", "spending", "transfer"
+
+
+class Counted(NamedTuple):
+    """How one transaction counts: toward `kind`, under `category`, adding
+    `amount` to that category's figure."""
+
+    kind: str
+    category: str
+    amount: float
+
+
 def _income_categories(conn: sqlite3.Connection) -> set[str]:
     return {r["name"] for r in conn.execute("SELECT name FROM categories WHERE is_income = 1")}
+
+
+def classify_transaction(
+    account_type: str,
+    amount: float,
+    category: Optional[str],
+    description: Optional[str],
+    income_categories: set[str],
+    count_rental_costs: bool = True,
+) -> Optional[Counted]:
+    """The one place that decides whether a transaction is income, spending,
+    or a transfer, under which category, and the amount it counts.
+    `income_categories` holds every income-flagged category, reimbursements
+    included. Returns None for a transaction that counts toward nothing.
+
+    Income is money landing in checking or savings under an income category
+    that is not a reimbursement. Spending counts checking outflows and credit
+    card charges, net of card refunds and of reimbursements such as medical
+    claims, which reduce the category they pay back. It leaves out other
+    income categories, checking deposits, card payments, and Transfer-category
+    moves that aren't payments to people. Savings, brokerage, loan, and
+    property accounts count toward neither: their flows are transfers,
+    interest, and principal. The rental property's costs count only with
+    `count_rental_costs`: Home counts them, the baseline does not."""
+    if (
+        account_type in ("checking", "savings")
+        and category in income_categories
+        and category not in REIMBURSEMENT_CATEGORIES
+    ):
+        return Counted(INCOME, category, amount)
+    if account_type not in ("checking", "credit"):
+        return None
+    category = category or UNCATEGORIZED
+    # A purchase is negative on checking and positive on a card.
+    spent = -amount if account_type == "checking" else amount
+    if category in REIMBURSEMENT_CATEGORIES:
+        return Counted(SPENDING, REIMBURSEMENT_CATEGORIES[category], spent)
+    if category in income_categories:
+        return None
+    if not count_rental_costs and category == RENTAL_COST_CATEGORY:
+        return None
+    if account_type == "checking" and amount > 0:
+        return None
+    description = description or ""
+    if _CARD_PAYMENT_RE.search(description) or (
+        category == "Transfer" and not _PERSON_PAYMENT_RE.search(description)
+    ):
+        return Counted(TRANSFER, category, spent)
+    return Counted(SPENDING, category, spent)
+
+
+def counted_transactions(
+    conn: sqlite3.Connection, start: str, end: str, count_rental_costs: bool = True
+) -> list[tuple[sqlite3.Row, Optional[Counted]]]:
+    """Every transaction on a checking, savings, or credit account dated from
+    `start` up to `end` (ISO dates, end exclusive), oldest id first, each with
+    how `classify_transaction` counts it."""
+    income_categories = _income_categories(conn)
+    rows = conn.execute(
+        f"""
+        SELECT t.id, t.date, t.description, t.amount, t.category,
+               a.type AS account_type, a.name AS account_name
+        FROM transactions t JOIN accounts a ON a.id = t.account_id
+        WHERE a.type IN {_BANK_TYPES_SQL} AND t.date >= ? AND t.date < ?
+        ORDER BY t.id
+        """,
+        (start, end),
+    ).fetchall()
+    return [
+        (
+            r,
+            classify_transaction(
+                r["account_type"],
+                r["amount"],
+                r["category"],
+                r["description"],
+                income_categories,
+                count_rental_costs,
+            ),
+        )
+        for r in rows
+    ]
 
 
 def spending_by_month(
     conn: sqlite3.Connection, start: str, end: str, count_rental_costs: bool
 ) -> tuple[dict[str, dict[str, float]], float]:
     """Spending per month and category for transactions dated from `start` up
-    to `end` (ISO dates, end exclusive), and the total left out as card
-    payments and transfers.
-
-    Counts checking outflows and credit card charges, net of card refunds and
-    of reimbursements such as medical claims, which reduce their category.
-    Leaves out other income categories, card payments, and Transfer-category
-    moves that aren't payments to people. Savings, brokerage, and loan
-    accounts are left out: their flows are transfers, interest, and principal.
-    Checking deposits never reduce spending. The rental property's costs count
-    only with `count_rental_costs`: Home counts them, the baseline does not."""
-    skipped = _income_categories(conn)
-    if not count_rental_costs:
-        skipped.add(RENTAL_COST_CATEGORY)
-    rows = conn.execute(
-        """
-        SELECT t.date, t.description, t.amount, t.category, a.type
-        FROM transactions t JOIN accounts a ON a.id = t.account_id
-        WHERE a.type IN ('checking', 'credit') AND t.date >= ? AND t.date < ?
-        """,
-        (start, end),
-    ).fetchall()
-
+    to `end` (ISO dates, end exclusive), by the rules in
+    `classify_transaction`, and the total left out as card payments and
+    transfers."""
     by_month: dict[str, dict[str, float]] = {}
     excluded_transfers = 0.0
-    for r in rows:
-        category = r["category"] or "Uncategorized"
-        if category in REIMBURSEMENT_CATEGORIES:
-            refund = r["amount"] if r["type"] == "checking" else -r["amount"]
-            month = by_month.setdefault(r["date"][:7], {})
-            target = REIMBURSEMENT_CATEGORIES[category]
-            month[target] = month.get(target, 0.0) - refund
+    for r, counted in counted_transactions(conn, start, end, count_rental_costs):
+        if counted is None or counted.kind == INCOME:
             continue
-        if category in skipped:
-            continue
-        if r["type"] == "checking" and r["amount"] > 0:
-            continue
-        spent = -r["amount"] if r["type"] == "checking" else r["amount"]
-        description = r["description"] or ""
-        if _CARD_PAYMENT_RE.search(description) or (
-            category == "Transfer" and not _PERSON_PAYMENT_RE.search(description)
-        ):
-            excluded_transfers += abs(spent)
+        if counted.kind == TRANSFER:
+            excluded_transfers += abs(counted.amount)
             continue
         month = by_month.setdefault(r["date"][:7], {})
-        month[category] = month.get(category, 0.0) + spent
+        month[counted.category] = month.get(counted.category, 0.0) + counted.amount
     return by_month, excluded_transfers
 
 
@@ -3537,9 +3605,6 @@ def create_retirement(
 # Home overview
 # ---------------------------------------------------------------------------
 
-# Accounts whose transactions are the household's own money in and out.
-_BANK_TYPES_SQL = "('checking', 'savings', 'credit')"
-
 
 def _shift_month(month: str, delta: int) -> str:
     """The YYYY-MM `delta` months after `month` (before, when negative)."""
@@ -3603,20 +3668,59 @@ def _has_bank_transactions(conn: sqlite3.Connection, month: str) -> bool:
     )
 
 
+class _MonthFlow:
+    """One month's income, spending per category, and whether any bank
+    account has a transaction in it, added up by Home's rules."""
+
+    def __init__(self) -> None:
+        self.income = 0.0
+        self.spending: dict[str, float] = {}
+        self.has_transactions = False
+        # Per kind, each category's counted sum and number of transactions.
+        self.by_category: dict[str, dict[str, float]] = {INCOME: {}, SPENDING: self.spending}
+        self.counts: dict[str, dict[str, int]] = {INCOME: {}, SPENDING: {}}
+
+
+def _cash_flow_by_month(
+    conn: sqlite3.Connection, last: str, count: int = 1
+) -> dict[str, _MonthFlow]:
+    """The `count` months ending with `last` (YYYY-MM), oldest first, by
+    Home's rules, with the rental property's costs counted."""
+    months = [_shift_month(last, i - count + 1) for i in range(count)]
+    flows = {m: _MonthFlow() for m in months}
+    for r, counted in counted_transactions(conn, f"{months[0]}-01", f"{last}-32"):
+        flow = flows.setdefault(r["date"][:7], _MonthFlow())
+        flow.has_transactions = True
+        if counted is None or counted.kind == TRANSFER:
+            continue
+        if counted.kind == INCOME:
+            flow.income += counted.amount
+        sums, counts = flow.by_category[counted.kind], flow.counts[counted.kind]
+        sums[counted.category] = sums.get(counted.category, 0.0) + counted.amount
+        counts[counted.category] = counts.get(counted.category, 0) + 1
+    return flows
+
+
 def _month_cash_flow(conn: sqlite3.Connection, month: str) -> tuple[float, dict[str, float]]:
     """Income for `month` and its spending per category, by Home's rules."""
-    start, end = _month_range(month)
-    income_categories = _income_categories(conn) - set(REIMBURSEMENT_CATEGORIES)
-    rows = conn.execute(
-        """
-        SELECT t.amount, t.category FROM transactions t JOIN accounts a ON a.id = t.account_id
-        WHERE a.type IN ('checking', 'savings') AND t.date >= ? AND t.date < ?
+    flow = _cash_flow_by_month(conn, month)[month]
+    return flow.income, flow.spending
+
+
+def _default_report_month(conn: sqlite3.Connection) -> Optional[str]:
+    """The latest month before the current one with a transaction on a
+    checking, savings, or credit account, so a month still in progress never
+    sets it; None when there is none."""
+    today = date.today()
+    current = f"{today.year:04d}-{today.month:02d}"
+    return conn.execute(
+        f"""
+        SELECT MAX(SUBSTR(t.date, 1, 7)) FROM transactions t
+        JOIN accounts a ON a.id = t.account_id
+        WHERE a.type IN {_BANK_TYPES_SQL} AND t.date < ?
         """,
-        (start, end),
-    ).fetchall()
-    income = sum(r["amount"] for r in rows if r["category"] in income_categories)
-    by_month, _ = spending_by_month(conn, start, end, count_rental_costs=True)
-    return income, by_month.get(month, {})
+        (f"{current}-01",),
+    ).fetchone()[0]
 
 
 def _home_budget(conn: sqlite3.Connection, month: str, spending: dict[str, float]) -> dict:
@@ -3701,14 +3805,7 @@ def home_overview(
     current = f"{today.year:04d}-{today.month:02d}"
     last_full_month = _shift_month(current, -1)
     if month is None:
-        month = conn.execute(
-            f"""
-            SELECT MAX(SUBSTR(t.date, 1, 7)) FROM transactions t
-            JOIN accounts a ON a.id = t.account_id
-            WHERE a.type IN {_BANK_TYPES_SQL} AND t.date < ?
-            """,
-            (f"{current}-01",),
-        ).fetchone()[0]
+        month = _default_report_month(conn)
 
     cash_flow = budget = None
     if month is not None:
@@ -3747,4 +3844,109 @@ def home_overview(
         "attention": _home_attention(
             conn, last_full_month, net_worth and net_worth["as_of_month"], month
         ),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Cash flow (Spending tab)
+# ---------------------------------------------------------------------------
+
+_MONTH_PATTERN = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
+
+
+def _cents(value: float) -> float:
+    """`value` rounded to cents, never -0.0."""
+    return round(value, 2) + 0.0
+
+
+def _flow_figures(income: float, spending: float) -> dict:
+    """Income and spending rounded to cents, and the net and savings rate that
+    follow from the rounded values."""
+    income, spending = _cents(income), _cents(spending)
+    net = _cents(income - spending)
+    return {
+        "income": income,
+        "spending": spending,
+        "net": net,
+        "savings_rate": round(100 * net / income, 1) + 0.0 if income > 0 else None,
+    }
+
+
+def _category_list(flow: _MonthFlow, kind: str) -> list[dict]:
+    """Each category counted toward `kind` in the month, largest first."""
+    sums, counts = flow.by_category[kind], flow.counts[kind]
+    rows = [{"category": c, "amount": _cents(sums[c]), "count": counts[c]} for c in sums]
+    rows.sort(key=lambda row: (-row["amount"], row["category"]))
+    return rows
+
+
+@app.get("/api/cashflow")
+def cash_flow(
+    month: Optional[str] = Query(
+        None, pattern=_MONTH_PATTERN, description="Last month of the window, YYYY-MM"
+    ),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """Income, spending, net, and savings rate for each of the 12 months
+    ending with `month`, by Home's rules, with their totals and the chosen
+    month's income and spending by category. `month` defaults to Home's
+    report month."""
+    if month is None:
+        month = _default_report_month(conn)
+    if month is None:
+        return {"month": None, "months": [], "totals": None, "categories": None}
+    flows = _cash_flow_by_month(conn, month, 12)
+    months = [
+        {
+            "month": m,
+            **_flow_figures(flow.income, sum(flow.spending.values())),
+            "has_transactions": flow.has_transactions,
+        }
+        for m, flow in list(flows.items())[:12]
+    ]
+    totals = _flow_figures(sum(e["income"] for e in months), sum(e["spending"] for e in months))
+    return {
+        "month": month,
+        "months": months,
+        "totals": totals,
+        "categories": {kind: _category_list(flows[month], kind) for kind in (INCOME, SPENDING)},
+    }
+
+
+@app.get("/api/cashflow/transactions")
+def cash_flow_transactions(
+    month: str = Query(..., pattern=_MONTH_PATTERN, description="YYYY-MM"),
+    kind: Literal["income", "spending"] = Query(...),
+    category: str = Query(..., min_length=1),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """The transactions behind one category's figure in GET /api/cashflow,
+    newest first, each with the amount it counts. `Uncategorized` includes
+    transactions saved without a category."""
+    start, end = _month_range(month)
+    matches = [
+        (r, counted)
+        for r, counted in counted_transactions(conn, start, end)
+        if counted is not None and counted.kind == kind and counted.category == category
+    ]
+    # Added in id order, as GET /api/cashflow adds them, so the totals match.
+    total = _cents(sum(counted.amount for _, counted in matches))
+    matches.sort(key=lambda match: (match[0]["date"], match[0]["id"]), reverse=True)
+    return {
+        "month": month,
+        "kind": kind,
+        "category": category,
+        "total": total,
+        "transactions": [
+            {
+                "id": r["id"],
+                "date": r["date"],
+                "description": r["description"],
+                "account_name": r["account_name"],
+                "amount": r["amount"],
+                "category": r["category"],
+                "counted": counted.amount + 0.0,
+            }
+            for r, counted in matches
+        ],
     }
