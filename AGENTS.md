@@ -39,10 +39,10 @@ used for each stage in a comment on the issue.
 | # | Stage | Board column | Role and model family | Inputs | Output |
 |---|---|---|---|---|---|
 | 1 | Intake | Backlog | Owner | ROADMAP.md | Issue; for a small fix, `no-spec` on the issue |
-| 2 | Spec | Spec | Planner (Anthropic) | Issue, code | `specs/NNN-name.md` from `specs/000-template.md`, committed first on branch `feat/NNN-name`; draft PR saying `Spec: specs/NNN-name.md` |
-| 3 | Tests | Ready | Test author (Google) | Spec only | One commit adding `tests/acceptance/test_NNN_*.py`; the tests must fail |
-| 4 | Build | In progress | Implementer (Anthropic) | Spec, tests | Code commits; the PR leaves draft |
-| 5 | Review | Review | Adversarial reviewer (Google, different model from the test author) | Spec, diff | PR review whose first line is `Blocking findings: N` or `No blocking findings`; any new tests go in `tests/`, outside `tests/acceptance/` |
+| 2 | Spec | Spec | Planner (Google) | Issue, code | `specs/NNN-name.md` from `specs/000-template.md`, committed first on branch `feat/NNN-name`; draft PR saying `Spec: specs/NNN-name.md` |
+| 3 | Tests | Ready | Test author (Google, different model from planner) | Spec only | One commit adding `tests/acceptance/test_NNN_*.py`; the tests must fail |
+| 4 | Build | In progress | Implementer (Google — Orchestrator / Helium) | Spec, tests | Code commits; the PR leaves draft |
+| 5 | Review | Review | Adversarial reviewer (Anthropic, or OpenRouter cross-family fallback) | Spec, diff | PR review whose first line is `Blocking findings: N` or `No blocking findings`; any new tests go in `tests/`, outside `tests/acceptance/` |
 | 6 | Verify | Verify | Verifier (Google) | Spec, running app on demo data | `specs/NNN-name.verification.md`: each acceptance criterion with pass or fail and a screenshot or response |
 | 7 | Merge | Done | Owner | All of the above | Approve the pull request, which merges it; then restart the :8010 server |
 
