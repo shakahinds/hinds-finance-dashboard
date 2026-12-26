@@ -8,11 +8,11 @@ Ages are calendar-year ages: projection row i is year THIS_YEAR + i, and a
 person is (year - birth_year) in it.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import backend.database as database
 
-THIS_YEAR = datetime.utcnow().year
+THIS_YEAR = datetime.now(timezone.utc).year
 
 
 def _account(client, name, type_, tax_treatment, owner, balance):

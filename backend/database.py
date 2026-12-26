@@ -3,7 +3,7 @@
 import os
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 
 # Database file lives in the top-level /data directory (kept out of backend/ so it's
 # easy to gitignore / back up independently of the code).
@@ -527,7 +527,7 @@ def _migrate_retirement_people(conn: sqlite3.Connection) -> None:
     if row is None:
         return
     birth_year = datetime.now().year - row["current_age"]
-    now = datetime.utcnow().isoformat()
+    now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
     for name, contrib, reviewed in [
         ("Shaka", row["monthly_contribution"], 1),
         ("Candy", 0.0, 0),

@@ -2,6 +2,7 @@
 # Tests
 pytest==8.4.2
 pytest-cov==7.1.0
+pytest-xdist==3.6.1
 httpx==0.28.1
 fpdf2==2.8.4
 # Gates (see .pre-commit-config.yaml and .github/workflows/ci.yml)

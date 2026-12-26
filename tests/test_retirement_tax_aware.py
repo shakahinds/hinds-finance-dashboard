@@ -10,7 +10,7 @@
   the per-year split and an after-tax pretax figure, and surfaces RMD timing.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 def _create_account(client, name, type_, tax_treatment=None, owner=None):
@@ -87,7 +87,7 @@ def test_retirement_accounts_uses_latest_snapshot(client):
 # Derived current_balance in /api/retirement
 # ---------------------------------------------------------------------------
 
-THIS_YEAR = datetime.utcnow().year
+THIS_YEAR = datetime.now(timezone.utc).year
 
 ASSUMPTIONS = {
     "annual_return_pct": 6.0,

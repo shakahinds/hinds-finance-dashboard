@@ -8,7 +8,8 @@ import re
 import sqlite3
 import uuid
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal, NamedTuple, Optional
 
@@ -20,8 +21,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import backend.database as database
 from backend.auth import authenticate, create_session, delete_session, get_session_user
-from backend.database import get_connection, init_db
+from backend.database import init_db
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -98,7 +100,7 @@ _AUTH_EXEMPT_PATHS = {"/", "/api/auth/login", "/docs", "/openapi.json", "/redoc"
 async def require_session(request: Request, call_next):
     if request.url.path not in _AUTH_EXEMPT_PATHS and request.url.path.startswith("/api/"):
         token = request.cookies.get("session_token")
-        conn = get_connection()
+        conn = database.get_connection()
         try:
             username = get_session_user(conn, token)
             conn.commit()  # persists a lazily-expired session cleanup, if any
@@ -112,7 +114,7 @@ async def require_session(request: Request, call_next):
 
 def get_db():
     """FastAPI dependency: yields a sqlite3 connection, commits on success, always closes."""
-    conn = get_connection()
+    conn = database.get_connection()
     try:
         yield conn
         conn.commit()
@@ -728,13 +730,14 @@ def spending_smile_change(age: float, annual_spending: float) -> float:
     return max(-0.01, min(0.01, change))
 
 
-def _ordinary_segments(status: str, scale: float) -> list[tuple[float, float]]:
+@lru_cache(maxsize=512)
+def _ordinary_segments(status: str, scale: float) -> tuple[tuple[float, float], ...]:
     """(top of segment in ordinary income, federal marginal rate): 0% up to
     the standard deduction, then each bracket, all scaled for inflation."""
     deduction = STANDARD_DEDUCTION[status] * scale
-    return [(deduction, 0.0)] + [
+    return ((deduction, 0.0),) + tuple(
         (deduction + top * scale, rate) for top, rate in FEDERAL_BRACKETS[status]
-    ]
+    )
 
 
 def federal_tax(ordinary_income: float, status: str, scale: float) -> float:
@@ -834,7 +837,8 @@ def compute_projection(
     rsu_vest_tax_rate_pct: float = 40.0,
     annual_returns: Optional[list[float]] = None,
     this_year: Optional[int] = None,
-) -> list[dict]:
+    mc_only: bool = False,
+) -> list:
     """Deterministic year-by-year household projection from today until the
     last person reaches their life expectancy.
 
@@ -895,7 +899,7 @@ def compute_projection(
     annual_returns (one % per projected year) lets Monte Carlo reuse this
     function; by default every year earns annual_return_pct.
     """
-    this_year = this_year or datetime.utcnow().year
+    this_year = this_year or datetime.now(timezone.utc).year
     names = [p["name"] for p in people]
     n = len(people)
     cur_age = [this_year - p["birth_year"] for p in people]
@@ -939,7 +943,10 @@ def compute_projection(
         return out
 
     pending_rsus = [[max(year, this_year + 1), float(value)] for year, value in (rsu_vests or [])]
-    rows = [row(0, cur_age, "accumulation", {})]
+    if mc_only:
+        rows: list = [(this_year, round(sum(pretax) + sum(roth) + taxable, 2), False)]
+    else:
+        rows = [row(0, cur_age, "accumulation", {})]
     smile = 1.0  # real spending multiplier, starting at the first drawdown year
     guardrail_start: Optional[float] = None  # real portfolio at household retirement
     for i in range(1, years + 1):
@@ -1133,6 +1140,11 @@ def compute_projection(
         for pending in pending_rsus:
             pending[1] *= growth
 
+        if mc_only:
+            total = sum(pretax) + sum(roth) + taxable
+            rows.append((this_year + i, round(total / infl**i, 2), round(shortfall, 2) > 0))
+            continue
+
         rows.append(
             row(
                 i,
@@ -1233,6 +1245,67 @@ MONTE_CARLO_RUNS = 1000
 MONTE_CARLO_SEED = 20261206
 
 
+def _freeze_projection_value(val):
+    if isinstance(val, dict):
+        return tuple(sorted((k, _freeze_projection_value(v)) for k, v in val.items()))
+    if isinstance(val, (list, tuple)):
+        return tuple(_freeze_projection_value(v) for v in val)
+    return val
+
+
+@lru_cache(maxsize=128)
+def _run_monte_carlo_cached(
+    frozen_kwargs: tuple,
+    years: int,
+    mean_return_pct: float,
+    volatility_pct: float,
+    runs: int,
+) -> tuple[float, tuple[tuple[int, float, float, float], ...]]:
+    kwargs: dict = {}
+    for k, v in frozen_kwargs:
+        if k == "people":
+            kwargs[k] = [dict(person) for person in v]
+        elif k in ("pretax_by_person", "roth_by_person"):
+            kwargs[k] = dict(v)
+        elif k == "rsu_vests" and v is not None:
+            kwargs[k] = [tuple(item) for item in v]
+        else:
+            kwargs[k] = v
+
+    # With 0% volatility, every Gaussian draw equals mean_return_pct identically.
+    if volatility_pct == 0.0:
+        mc_rows = compute_projection(
+            **kwargs, annual_returns=[mean_return_pct] * years, mc_only=True
+        )
+        success_pct = 0.0 if any(sf for _, _, sf in mc_rows) else 100.0
+        bands = tuple((year, bal, bal, bal) for year, bal, _ in mc_rows)
+        return success_pct, bands
+
+    rng = random.Random(MONTE_CARLO_SEED)
+    successes = 0
+    by_year: list[list[float]] = []
+    years_out: list[int] = []
+    for _ in range(runs):
+        returns = [rng.gauss(mean_return_pct, volatility_pct) for _ in range(years)]
+        mc_rows = compute_projection(**kwargs, annual_returns=returns, mc_only=True)
+        if not any(sf for _, _, sf in mc_rows):
+            successes += 1
+        if not by_year:
+            by_year = [[] for _ in mc_rows]
+            years_out = [y for y, _, _ in mc_rows]
+        for col, (_, bal, _) in zip(by_year, mc_rows):
+            col.append(bal)
+
+    def pct(sorted_col: list[float], q: float) -> float:
+        return round(sorted_col[int(q * (len(sorted_col) - 1))], 2)
+
+    bands_list = []
+    for year, col in zip(years_out, by_year):
+        col.sort()
+        bands_list.append((year, pct(col, 0.1), pct(col, 0.5), pct(col, 0.9)))
+    return round(100.0 * successes / runs, 1), tuple(bands_list)
+
+
 def run_monte_carlo(
     projection_kwargs: dict,
     years: int,
@@ -1244,35 +1317,17 @@ def run_monte_carlo(
     annual returns, mean_return_pct ± volatility_pct). A run succeeds when it
     never has a shortfall. Returns the success rate and 10th/50th/90th
     percentile balances per year in today's dollars."""
-    rng = random.Random(MONTE_CARLO_SEED)
-    successes = 0
-    by_year: list[list[float]] = []
-    years_out: list[int] = []
-    for _ in range(runs):
-        returns = [rng.gauss(mean_return_pct, volatility_pct) for _ in range(years)]
-        rows = compute_projection(**projection_kwargs, annual_returns=returns)
-        if not any(r["shortfall"] > 0 for r in rows):
-            successes += 1
-        if not by_year:
-            by_year = [[] for _ in rows]
-            years_out = [r["year"] for r in rows]
-        for col, r in zip(by_year, rows):
-            col.append(r["balance_real"])
-
-    def pct(sorted_col: list[float], q: float) -> float:
-        return round(sorted_col[int(q * (len(sorted_col) - 1))], 2)
-
-    bands = []
-    for year, col in zip(years_out, by_year):
-        col.sort()
-        bands.append(
-            {"year": year, "p10": pct(col, 0.1), "p50": pct(col, 0.5), "p90": pct(col, 0.9)}
-        )
+    frozen = _freeze_projection_value(projection_kwargs)
+    success_pct, bands = _run_monte_carlo_cached(
+        frozen, years, mean_return_pct, volatility_pct, runs
+    )
     return {
         "runs": runs,
-        "success_pct": round(100.0 * successes / runs, 1),
+        "success_pct": success_pct,
         "volatility_pct": volatility_pct,
-        "bands_real": bands,
+        "bands_real": [
+            {"year": year, "p10": p10, "p50": p50, "p90": p90} for year, p10, p50, p90 in bands
+        ],
     }
 
 
@@ -3377,7 +3432,7 @@ def _build_retirement_out(
     conversions on, the same plan is also run without them for comparison,
     and with a spending goal, with the other spending pattern; `comparisons`
     False skips both runs (Home needs only the plan itself)."""
-    this_year = datetime.utcnow().year
+    this_year = datetime.now(timezone.utc).year
     names = [p["name"] for p in people]
     buckets = _retirement_buckets(conn)
     pretax_by, roth_by = _assign_owners(buckets, names)
@@ -3498,7 +3553,7 @@ def get_retirement(conn: sqlite3.Connection = Depends(get_db)):
 
 
 def _validate_retirement(assumptions: RetirementAssumptionsIn) -> None:
-    this_year = datetime.utcnow().year
+    this_year = datetime.now(timezone.utc).year
 
     def bad(detail: str):
         raise HTTPException(status_code=400, detail=detail)
@@ -3557,7 +3612,8 @@ def create_retirement(
     """Save the household assumptions (a new versioned row, as before) and
     replace the set of people with the ones posted."""
     _validate_retirement(assumptions)
-    updated_at = datetime.utcnow().isoformat()
+    now_utc = datetime.now(timezone.utc)
+    updated_at = now_utc.replace(tzinfo=None).isoformat()
 
     names = [p.name.strip() for p in assumptions.people]
     conn.execute(
@@ -3585,7 +3641,7 @@ def create_retirement(
         "monthly_contribution": first.contrib_pretax_monthly
         + first.contrib_roth_monthly
         + first.contrib_taxable_monthly,
-        "current_age": datetime.utcnow().year - first.birth_year,
+        "current_age": now_utc.year - first.birth_year,
         "retirement_age": first.retirement_age,
         **{f: getattr(assumptions, f) for f in _HOUSEHOLD_FIELDS},
         "updated_at": updated_at,
