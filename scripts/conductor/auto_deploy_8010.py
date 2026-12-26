@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Owner-side zero-touch post-merge auto-deployer for live :8010 dashboard.
 
-IMPORTANT: Run ONLY under the owner account (`shakahinds`) via LaunchAgent on
-the Mac Mini—NEVER under `shakahinds-bot` or any Antigravity agent session.
+IMPORTANT: Run ONLY under the live dashboard macOS account (e.g. `candacehinds`)
+via LaunchAgent on the Mac Mini—NEVER under `shakahinds-bot` or any Antigravity
+agent session.
 
 When a new commit lands on `origin/main`:
   1. Verifies ~/hinds-finance-dashboard is on `main` with a clean working tree.
@@ -10,8 +11,8 @@ When a new commit lands on `origin/main`:
      `data/backups/pre-deploy-<UTC-ts>-<old-sha>.db` (retaining last 20).
   3. Runs `git pull --ff-only origin main`.
   4. If `requirements.txt` changed, installs updated packages into `.venv`.
-  5. Restarts the live :8010 LaunchAgent (or custom restart command).
-  6. Probes http://127.0.0.1:8010/api/auth/status (with retries).
+  5. Restarts the live :8010 LaunchAgent (`com.hinds.financedashboard`).
+  6. Probes http://127.0.0.1:8010/ (auth-exempt GET returning HTTP 200).
   7. If health check fails, automatically rolls back git to <old-sha>, restarts
      the server, and exits non-zero so launchd logs the alert.
 """
@@ -30,8 +31,8 @@ import urllib.request
 from pathlib import Path
 
 LIVE_REPO = Path(os.environ.get("HINDS_LIVE_REPO", str(Path.home() / "hinds-finance-dashboard")))
-HEALTH_URL = os.environ.get("HINDS_HEALTH_URL", "http://127.0.0.1:8010/api/auth/status")
-LAUNCHD_LABEL = os.environ.get("HINDS_SERVER_LAUNCHD_LABEL", "com.hinds.finance-dashboard")
+HEALTH_URL = os.environ.get("HINDS_HEALTH_URL", "http://127.0.0.1:8010/")
+LAUNCHD_LABEL = os.environ.get("HINDS_SERVER_LAUNCHD_LABEL", "com.hinds.financedashboard")
 BACKUP_KEEP = int(os.environ.get("HINDS_BACKUP_KEEP", "20"))
 HEALTH_RETRIES = int(os.environ.get("HINDS_HEALTH_RETRIES", "15"))
 HEALTH_DELAY_SEC = float(os.environ.get("HINDS_HEALTH_DELAY_SEC", "1.0"))
