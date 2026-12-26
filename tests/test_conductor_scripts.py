@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 import sys
 from pathlib import Path
@@ -215,8 +216,11 @@ def test_pre_review_gate_js_syntax_and_live_guard(tmp_path):
         encoding="utf-8",
     )
     ok2, detail2 = gate.check_js_syntax(tmp_path)
-    assert not ok2
-    assert "index.html" in detail2
+    if shutil.which("node"):
+        assert not ok2
+        assert "index.html" in detail2
+    else:
+        assert ok2 and "skipped" in detail2
 
     with pytest.raises(ValueError):
         gate.validate_worktree_safety(
