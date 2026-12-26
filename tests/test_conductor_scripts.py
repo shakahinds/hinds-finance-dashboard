@@ -247,3 +247,57 @@ def test_auto_deploy_atomic_backup_and_retention(tmp_path):
     row = c2.execute("SELECT name FROM items").fetchone()
     c2.close()
     assert row == ("checking",)
+
+
+def test_gh_rest_etag_caches_and_reuses_304(monkeypatch):
+    import subprocess
+
+    calls = []
+
+    def fake_run(cmd, cwd=None, timeout=45):
+        calls.append(cmd)
+        if any("If-None-Match" in arg for arg in cmd):
+            return subprocess.CompletedProcess(
+                cmd, 1, stdout="HTTP/2.0 304 Not Modified\r\n\r\n", stderr="gh: HTTP 304"
+            )
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout='HTTP/2.0 200 OK\r\nETag: "abc123"\r\n\r\n[{"number": 23}]',
+            stderr="",
+        )
+
+    monkeypatch.setattr(cw, "run_cmd", fake_run)
+    state: dict = {}
+    first = cw.gh_rest_etag("repos/o/r/issues", "open_issues", state)
+    assert first == [{"number": 23}]
+    assert state["etag_cache"]["open_issues"]["etag"] == '"abc123"'
+
+    second = cw.gh_rest_etag("repos/o/r/issues", "open_issues", state)
+    assert second == [{"number": 23}]
+    assert any('If-None-Match: "abc123"' in arg for arg in calls[1])
+
+
+def test_normalize_rest_pr():
+    pr = {
+        "number": 41,
+        "title": "Cash flow",
+        "body": "Spec: specs/015-cash-flow.md",
+        "head": {"ref": "feat/015-cash-flow", "sha": "deadbeef1234"},
+        "labels": [{"name": "spec-approved"}],
+    }
+    commits = [
+        {
+            "commit": {
+                "message": "Implement feature\n\nPipeline-Role: implementer",
+                "committer": {"date": "2026-12-25T12:00:00Z"},
+            }
+        }
+    ]
+    reviews = [{"id": 99, "body": "No blocking findings", "submitted_at": "2026-12-25T13:00:00Z"}]
+    checks = {"check_runs": [{"name": "test", "conclusion": "success", "status": "completed"}]}
+    norm = cw._normalize_rest_pr(pr, commits, reviews, checks)
+    assert norm["headRefName"] == "feat/015-cash-flow"
+    assert norm["commits"][0]["messageBody"] == "Pipeline-Role: implementer"
+    assert norm["reviews"][0]["id"] == "99"
+    assert cw.ci_checks_status(norm["statusCheckRollup"]) == {"test": "SUCCESS"}
