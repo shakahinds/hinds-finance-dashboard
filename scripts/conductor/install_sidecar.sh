@@ -30,9 +30,9 @@ export HINDS_PRE_REVIEW_GATE="1"
 # export HINDS_LOCAL_LLM_URL="http://mac-studio.local:11434/v1/chat/completions"
 # export HINDS_LOCAL_LLM_MODEL="qwen2.5-coder:32b"
 EOF
-  chmod 600 "$ENV_FILE"
   echo "Created template $ENV_FILE (edit it to add your OpenRouter key)."
 fi
+chmod 600 "$ENV_FILE"
 
 cat > "$SIDECAR_DIR/run_watcher.sh" <<'EOF'
 #!/usr/bin/env bash

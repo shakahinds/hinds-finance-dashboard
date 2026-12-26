@@ -106,8 +106,161 @@ def gh_json(args: list[str]) -> Any:
     return json.loads(proc.stdout or "null")
 
 
+def gh_rest_etag(endpoint: str, cache_key: str, state: dict[str, Any]) -> Any:
+    """Fetch a GitHub REST endpoint with If-None-Match ETag caching.
+
+    HTTP 304 Not Modified responses cost 0 GitHub rate-limit points and return
+    the cached payload stored in state['etag_cache'].
+    """
+    cache = state.setdefault("etag_cache", {})
+    entry = cache.get(cache_key) or {}
+    cmd = ["gh", "api", "-i"]
+    if entry.get("etag") and "data" in entry:
+        cmd.extend(["-H", f"If-None-Match: {entry['etag']}"])
+    cmd.append(endpoint)
+
+    proc = run_cmd(cmd)
+    first_line = (proc.stdout.splitlines() or [""])[0]
+    if " 304 " in first_line or "HTTP 304" in proc.stderr:
+        return entry.get("data")
+    if proc.returncode != 0:
+        raise RuntimeError(f"gh api {endpoint} failed: {proc.stderr.strip()}")
+
+    headers_part, sep, body = proc.stdout.partition("\r\n\r\n")
+    if not sep:
+        headers_part, sep, body = proc.stdout.partition("\n\n")
+    etag = ""
+    for line in headers_part.splitlines():
+        if line.lower().startswith("etag:"):
+            etag = line.split(":", 1)[1].strip()
+            break
+    data = json.loads(body or "null")
+    if etag:
+        cache[cache_key] = {"etag": etag, "data": data}
+    return data
+
+
+def fetch_open_issues_rest(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """List open repo issues via REST + ETag (0 GraphQL points, 0 REST points on 304)."""
+    raw = gh_rest_etag(f"repos/{REPO}/issues?state=open&per_page=100", "open_issues", state) or []
+    return [
+        {
+            "number": int(item["number"]),
+            "title": item.get("title") or "",
+            "labels": [{"name": lbl.get("name", "")} for lbl in (item.get("labels") or [])],
+        }
+        for item in raw
+        if "pull_request" not in item
+    ]
+
+
+def _normalize_rest_pr(
+    pr: dict[str, Any],
+    commits_raw: list[dict[str, Any]],
+    reviews_raw: list[dict[str, Any]],
+    checks_raw: dict[str, Any],
+) -> dict[str, Any]:
+    """Convert GitHub REST PR + commits/reviews/check-runs payloads to evaluate_triggers() shape."""
+    commits = []
+    for c in commits_raw or []:
+        msg = ((c.get("commit") or {}).get("message") or "").strip()
+        lines = msg.splitlines()
+        headline = lines[0] if lines else ""
+        body = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
+        committed_date = (
+            ((c.get("commit") or {}).get("committer") or {}).get("date")
+            or ((c.get("commit") or {}).get("author") or {}).get("date")
+            or ""
+        )
+        commits.append(
+            {
+                "messageHeadline": headline,
+                "messageBody": body,
+                "committedDate": committed_date,
+            }
+        )
+
+    reviews = [
+        {
+            "id": str(r.get("id") or ""),
+            "body": r.get("body") or "",
+            "submittedAt": r.get("submitted_at") or "",
+        }
+        for r in (reviews_raw or [])
+    ]
+
+    rollup = [
+        {
+            "name": run.get("name") or "",
+            "conclusion": run.get("conclusion") or "",
+            "status": run.get("status") or "",
+        }
+        for run in ((checks_raw or {}).get("check_runs") or [])
+    ]
+
+    head = pr.get("head") or {}
+    return {
+        "number": int(pr["number"]),
+        "title": pr.get("title") or "",
+        "body": pr.get("body") or "",
+        "headRefName": head.get("ref") or "",
+        "headRefOid": head.get("sha") or "",
+        "labels": [{"name": lbl.get("name", "")} for lbl in (pr.get("labels") or [])],
+        "commits": commits,
+        "reviews": reviews,
+        "statusCheckRollup": rollup,
+    }
+
+
+def fetch_open_prs_rest(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """List open PRs via REST + ETag and fetch details ONLY for spec-driven pipeline PRs."""
+    raw_prs = gh_rest_etag(f"repos/{REPO}/pulls?state=open&per_page=30", "open_prs", state) or []
+    results: list[dict[str, Any]] = []
+    for pr in raw_prs:
+        pr_num = int(pr["number"])
+        body = pr.get("body") or ""
+        head = pr.get("head") or {}
+        sha = head.get("sha") or ""
+        if not SPEC_LINK_RE.search(body):
+            results.append(_normalize_rest_pr(pr, [], [], {}))
+            continue
+        commits_raw = (
+            gh_rest_etag(
+                f"repos/{REPO}/pulls/{pr_num}/commits?per_page=100",
+                f"pr:{pr_num}:commits",
+                state,
+            )
+            or []
+        )
+        reviews_raw = (
+            gh_rest_etag(
+                f"repos/{REPO}/pulls/{pr_num}/reviews?per_page=100",
+                f"pr:{pr_num}:reviews",
+                state,
+            )
+            or []
+        )
+        checks_raw = (
+            gh_rest_etag(
+                f"repos/{REPO}/commits/{sha}/check-runs?per_page=100",
+                f"pr:{pr_num}:checks:{sha[:12]}",
+                state,
+            )
+            if sha
+            else {}
+        )
+        results.append(_normalize_rest_pr(pr, commits_raw, reviews_raw, checks_raw))
+    return results
+
+
 def load_state(path: Path = STATE_FILE) -> dict[str, Any]:
-    default: dict[str, Any] = {"dispatched": {}, "active": {}, "project_number": None}
+    default: dict[str, Any] = {
+        "dispatched": {},
+        "active": {},
+        "etag_cache": {},
+        "spec_issues_cache": {},
+        "project_number": None,
+    }
     if not path.exists():
         return default
     try:
@@ -116,6 +269,8 @@ def load_state(path: Path = STATE_FILE) -> dict[str, Any]:
             return default
         data.setdefault("dispatched", {})
         data.setdefault("active", {})
+        data.setdefault("etag_cache", {})
+        data.setdefault("spec_issues_cache", {})
         data.setdefault("project_number", None)
         return data
     except (OSError, ValueError):
@@ -331,11 +486,48 @@ def find_project_number(state: dict[str, Any]) -> int | None:
     return None
 
 
+def graphql_rate_limit_remaining() -> tuple[int | None, int | None]:
+    """Return (remaining, reset_epoch) for GitHub GraphQL via REST /rate_limit (0 cost)."""
+    proc = run_cmd(["gh", "api", "rate_limit"], timeout=15)
+    if proc.returncode != 0:
+        return (None, None)
+    try:
+        data = json.loads(proc.stdout or "{}")
+        gql = (data.get("resources") or {}).get("graphql") or {}
+        rem = gql.get("remaining")
+        reset = gql.get("reset")
+        return (int(rem) if rem is not None else None, int(reset) if reset is not None else None)
+    except (ValueError, TypeError):
+        return (None, None)
+
+
 def fetch_spec_column_issues(state: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return open repo issues sitting in the 'Spec' column of Hinds Dashboard SDLC."""
+    """Return open repo issues sitting in the 'Spec' column of Hinds Dashboard SDLC.
+
+    Throttled to at most once every HINDS_PROJECT_POLL_SECONDS (default 90s) and
+    automatically pauses when GraphQL remaining quota < 200 so REST PR transitions
+    keep running without exhausting GitHub's hourly GraphQL limit.
+    """
+    cache = state.setdefault("spec_issues_cache", {})
+    now = time.time()
+    project_interval = int(os.environ.get("HINDS_PROJECT_POLL_SECONDS", "90"))
+    last_checked = float(cache.get("checked_epoch") or 0)
+    if last_checked and (now - last_checked) < project_interval:
+        return list(cache.get("items") or [])
+
+    gql_rem, gql_reset = graphql_rate_limit_remaining()
+    if gql_rem is not None and gql_rem < 200:
+        reset_str = time.strftime("%H:%M:%S UTC", time.gmtime(gql_reset)) if gql_reset else "soon"
+        print(
+            f"[warn] GitHub GraphQL quota low ({gql_rem} remaining; resets at {reset_str}); "
+            "skipping Project board poll this cycle (REST PR/issue polling continues).",
+            file=sys.stderr,
+        )
+        return list(cache.get("items") or [])
+
     proj_num = find_project_number(state)
     if not proj_num:
-        return []
+        return list(cache.get("items") or [])
     proc = run_cmd(
         [
             "gh",
@@ -352,7 +544,7 @@ def fetch_spec_column_issues(state: dict[str, Any]) -> list[dict[str, Any]]:
     )
     if proc.returncode != 0:
         print(f"[warn] gh project item-list failed: {proc.stderr.strip()}", file=sys.stderr)
-        return []
+        return list(cache.get("items") or [])
     data = json.loads(proc.stdout or "{}")
     results: list[dict[str, Any]] = []
     for item in data.get("items", []):
@@ -370,6 +562,8 @@ def fetch_spec_column_issues(state: dict[str, Any]) -> list[dict[str, Any]]:
                 "url": content.get("url") or "",
             }
         )
+    cache["checked_epoch"] = now
+    cache["items"] = results
     return results
 
 
@@ -905,34 +1099,8 @@ def poll_once(
     """Run one poll cycle. Returns (dispatched_count, should_fast_chain)."""
     state = load_state()
     spec_issues = fetch_spec_column_issues(state)
-    open_issues = gh_json(
-        [
-            "issue",
-            "list",
-            "--repo",
-            REPO,
-            "--state",
-            "open",
-            "--limit",
-            "50",
-            "--json",
-            "number,title,labels",
-        ]
-    )
-    open_prs = gh_json(
-        [
-            "pr",
-            "list",
-            "--repo",
-            REPO,
-            "--state",
-            "open",
-            "--limit",
-            "30",
-            "--json",
-            "number,title,body,headRefName,headRefOid,labels,commits,reviews,statusCheckRollup",
-        ]
-    )
+    open_issues = fetch_open_issues_rest(state)
+    open_prs = fetch_open_prs_rest(state)
 
     triggers = evaluate_triggers(
         spec_issues,
