@@ -1,0 +1,245 @@
+"""Unit tests for repo-tracked Mac Mini conductor & infra scripts under scripts/conductor/."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+CONDUCTOR_DIR = Path(__file__).resolve().parent.parent / "scripts" / "conductor"
+if str(CONDUCTOR_DIR) not in sys.path:
+    sys.path.insert(0, str(CONDUCTOR_DIR))
+
+import auto_deploy_8010 as deploy  # noqa: E402
+import conductor_watcher as cw  # noqa: E402
+import openrouter_reviewer as orr  # noqa: E402
+import pre_review_gate as gate  # noqa: E402
+
+
+def _owner_label_event(label: str, actor: str = "shakahinds") -> list[dict]:
+    return [{"event": "labeled", "label": {"name": label}, "actor": {"login": actor}}]
+
+
+def _make_pr(
+    number: int,
+    spec: str,
+    head: str,
+    sha: str = "abcdef123456",
+    labels: list[str] | None = None,
+    roles: list[str] | None = None,
+    ci_ok: bool = True,
+    gate_status: str = "SUCCESS",
+    reviews: list[dict] | None = None,
+) -> dict:
+    commits = [
+        {
+            "messageHeadline": f"commit {i}",
+            "messageBody": f"Pipeline-Role: {r}",
+            "committedDate": f"2026-12-25T0{i}:00:00Z",
+        }
+        for i, r in enumerate(roles or ["planner"], start=1)
+    ]
+    rollup = [
+        {"name": "lint", "conclusion": "SUCCESS" if ci_ok else "FAILURE"},
+        {"name": "test", "conclusion": "SUCCESS" if ci_ok else "FAILURE"},
+        {"name": "secrets", "conclusion": "SUCCESS"},
+        {"name": "pipeline-gate", "conclusion": gate_status},
+    ]
+    return {
+        "number": number,
+        "title": f"PR {number}",
+        "body": f"Spec: {spec}",
+        "headRefName": head,
+        "headRefOid": sha,
+        "labels": [{"name": lbl} for lbl in (labels or [])],
+        "commits": commits,
+        "reviews": reviews or [],
+        "statusCheckRollup": rollup,
+    }
+
+
+def test_parse_claude_quota_formats():
+    raw_list = json.dumps(
+        [
+            {"group": "Gemini Models", "remaining_pct": 92},
+            {"group": "Claude & GPT (5h)", "remaining_pct": 14},
+            {"group": "Claude & GPT (Weekly)", "remaining_pct": 48},
+        ]
+    )
+    assert cw.parse_claude_quota_pct(raw_list) == 14.0
+
+    raw_dict = json.dumps(
+        {
+            "quotas": {
+                "anthropic_5h": {"remainingFraction": 0.18},
+                "gemini_5h": {"remainingFraction": 0.85},
+            }
+        }
+    )
+    assert cw.parse_claude_quota_pct(raw_dict) == pytest.approx(18.0)
+
+    raw_text = "Gemini Pro: 88% remaining\nClaude / GPT 5h: 12% remaining\n"
+    assert cw.parse_claude_quota_pct(raw_text) == 12.0
+
+
+def test_stage5_three_tier_routing():
+    runner, reason = cw.select_stage5_runner(
+        stage5_mode="auto",
+        claude_quota_pct=12.0,
+        min_quota_pct=20.0,
+        has_openrouter_key=True,
+        has_local_llm=False,
+    )
+    assert runner == "openrouter"
+    assert "12.0%" in reason
+
+    runner, reason = cw.select_stage5_runner(
+        stage5_mode="auto",
+        claude_quota_pct=10.0,
+        min_quota_pct=20.0,
+        has_openrouter_key=True,
+        has_local_llm=True,
+    )
+    assert runner == "local"
+    assert "Mac Studio" in reason
+
+    runner, _ = cw.select_stage5_runner(
+        stage5_mode="auto",
+        claude_quota_pct=65.0,
+        min_quota_pct=20.0,
+        has_openrouter_key=True,
+        has_local_llm=True,
+    )
+    assert runner == "antigravity"
+
+    runner, reason = cw.select_stage5_runner(
+        stage5_mode="auto",
+        claude_quota_pct=5.0,
+        min_quota_pct=20.0,
+        has_openrouter_key=False,
+        has_local_llm=False,
+    )
+    assert runner == "antigravity"
+    assert "OPENROUTER_API_KEY" in reason
+
+    runner, _ = cw.select_stage5_runner(stage5_mode="local", has_local_llm=True)
+    assert runner == "local"
+
+    runner, _ = cw.select_stage5_runner(stage5_mode="openrouter", has_openrouter_key=True)
+    assert runner == "openrouter"
+
+
+def test_parallel_batch_and_active_slot_pruning():
+    triggers = [
+        {"key": "issue:23:spec", "work_unit": "issue:23"},
+        {"key": "issue:30:spec", "work_unit": "issue:30"},
+        {"key": "pr:41:stage3:aaa", "work_unit": "pr:41"},
+        {"key": "pr:41:stage4:bbb", "work_unit": "pr:41"},
+    ]
+    batch = cw.select_batch_for_dispatch(triggers, dispatched={}, active={}, max_concurrent=2)
+    assert [t["key"] for t in batch] == ["issue:23:spec", "issue:30:spec"]
+
+    active = {"pr:41": {"key": "pr:41:stage3:aaa", "started_epoch": 1000.0}}
+    batch2 = cw.select_batch_for_dispatch(
+        [triggers[2], triggers[0], triggers[1]], dispatched={}, active=active, max_concurrent=2
+    )
+    assert [t["key"] for t in batch2] == ["issue:23:spec"]
+
+    pruned = cw.prune_active_slots(
+        {
+            "pr:41": {"key": "pr:41:stage3:old", "started_epoch": 900.0},
+            "issue:23": {"key": "issue:23:spec", "started_epoch": 100.0},
+            "issue:30": {"key": "issue:30:spec", "started_epoch": 950.0},
+        },
+        current_trigger_keys={"pr:41:stage4:new", "issue:23:spec", "issue:30:spec"},
+        now=1000.0,
+        ttl_seconds=600,
+    )
+    assert list(pruned.keys()) == ["issue:30"]
+
+
+def test_stage5_trigger_routes_openrouter_on_low_quota():
+    pr = _make_pr(
+        41,
+        "specs/015-cash-flow.md",
+        "feat/015-cash-flow",
+        labels=["spec-approved"],
+        roles=["planner", "test-author", "implementer"],
+    )
+    triggers = cw.evaluate_triggers(
+        spec_issues=[],
+        open_issues=[],
+        open_prs=[pr],
+        events_fetcher=lambda _: _owner_label_event("spec-approved"),
+        quota_checker=lambda: 8.0,
+        stage5_mode="auto",
+        min_quota_pct=20.0,
+        has_openrouter_key=True,
+    )
+    assert len(triggers) == 1
+    assert triggers[0]["stage"] == "stage5"
+    assert triggers[0]["runner"] == "openrouter"
+    assert triggers[0]["worktree"].endswith("wt-015-cash-flow")
+
+
+def test_openrouter_reviewer_verdict_and_safety(tmp_path):
+    assert orr.validate_verdict("No blocking findings\n\nLooks solid.") == ("no-blocking", 0)
+    assert orr.validate_verdict("Blocking findings: 2\n\n1. Bug A\n2. Bug B") == ("blocking", 2)
+    with pytest.raises(ValueError):
+        orr.validate_verdict("Blocking findings: 0\nNothing wrong")
+    with pytest.raises(ValueError):
+        orr.validate_verdict("LGTM! Ship it.")
+
+    live = Path.home() / "hinds-finance-dashboard"
+    with pytest.raises(ValueError):
+        orr.validate_worktree_safety(str(live), allow_any_dir=True)
+    with pytest.raises(ValueError):
+        orr.validate_worktree_safety(str(tmp_path), allow_any_dir=False)
+    assert orr.validate_worktree_safety(str(tmp_path), allow_any_dir=True) == tmp_path.resolve()
+
+
+def test_pre_review_gate_js_syntax_and_live_guard(tmp_path):
+    (tmp_path / "frontend").mkdir()
+    (tmp_path / "frontend" / "index.html").write_text(
+        "<html><body><script>function ok() { return 1; }</script></body></html>",
+        encoding="utf-8",
+    )
+    ok, detail = gate.check_js_syntax(tmp_path)
+    assert ok, detail
+
+    (tmp_path / "frontend" / "index.html").write_text(
+        "<html><body><script>function broken( { return 1; }</script></body></html>",
+        encoding="utf-8",
+    )
+    ok2, detail2 = gate.check_js_syntax(tmp_path)
+    assert not ok2
+    assert "index.html" in detail2
+
+    with pytest.raises(ValueError):
+        gate.validate_worktree_safety(
+            str(Path.home() / "hinds-finance-dashboard"), allow_any_dir=True
+        )
+
+
+def test_auto_deploy_atomic_backup_and_retention(tmp_path):
+    db = tmp_path / "finance.db"
+    bdir = tmp_path / "backups"
+    conn = sqlite3.connect(str(db))
+    conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)")
+    conn.execute("INSERT INTO items (name) VALUES ('checking')")
+    conn.commit()
+    conn.close()
+
+    for i in range(4):
+        p = deploy.atomic_sqlite_backup(db, bdir, f"sha{i}", keep=2)
+        assert p is not None
+
+    remaining = sorted(bdir.glob("pre-deploy-*.db"))
+    assert len(remaining) == 2
+    c2 = sqlite3.connect(str(remaining[-1]))
+    row = c2.execute("SELECT name FROM items").fetchone()
+    c2.close()
+    assert row == ("checking",)

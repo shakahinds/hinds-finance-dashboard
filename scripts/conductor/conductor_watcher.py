@@ -1,0 +1,1057 @@
+#!/usr/bin/env python3
+"""Zero-token GitHub poller (v2) for the Hinds Finance Dashboard Conductor.
+
+Upgrades over v1:
+  - Parallel issue concurrency: runs up to HINDS_MAX_CONCURRENT (default 2)
+    distinct issues/PRs concurrently via ThreadPoolExecutor, while never
+    overlapping two dispatches for the same issue/PR.
+  - Quota-aware Stage 5 OpenRouter fallback: checks `agy usage --json` before
+    dispatching Stage 5 Adversarial Review on Anthropic; if remaining Claude
+    quota is below HINDS_CLAUDE_MIN_QUOTA_PCT (default 20%) and
+    OPENROUTER_API_KEY is set (or HINDS_STAGE5_MODE=openrouter), runs the
+    standalone `openrouter_reviewer.py` script directly.
+  - Faster transitions: default 30s poll interval + 5s immediate re-poll after
+    a completed CLI/OpenRouter dispatch to chain Stages 3 -> 4 -> 5 -> 6.
+  - Aligned with the flipped low-Claude-risk model matrix (Google Planner /
+    Test Author / Orchestrator-Helium Implementer / Verifier; Anthropic or
+    OpenRouter cross-family Stage 5 Reviewer).
+
+Supports two Antigravity dispatch backends:
+  - sidecar (default): calls `agentapi new-conversation -- <prompt>` inside an
+    Antigravity App Sidecar (~/.gemini/config/sidecars/hinds-conductor/).
+  - cli: calls `agy -p <prompt> --sandbox --print-timeout 20m` (for launchd).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any, Callable
+
+REPO = os.environ.get("HINDS_REPO", "shakahinds/hinds-finance-dashboard")
+OWNER = os.environ.get("HINDS_OWNER", "shakahinds")
+PROJECT_TITLE = os.environ.get("HINDS_PROJECT_TITLE", "Hinds Dashboard SDLC")
+BASE_REPO = os.environ.get(
+    "HINDS_BASE_REPO",
+    str(Path.home() / "bot-repos" / "hinds-finance-dashboard"),
+)
+POLL_INTERVAL = int(os.environ.get("HINDS_POLL_SECONDS", "30"))
+CHAIN_POLL_DELAY = int(os.environ.get("HINDS_CHAIN_DELAY_SECONDS", "5"))
+MAX_CONCURRENT = max(1, int(os.environ.get("HINDS_MAX_CONCURRENT", "2")))
+ACTIVE_TTL_SECONDS = int(os.environ.get("HINDS_ACTIVE_TTL_SECONDS", "1200"))
+CLAUDE_MIN_QUOTA_PCT = float(os.environ.get("HINDS_CLAUDE_MIN_QUOTA_PCT", "20"))
+STAGE5_MODE = os.environ.get("HINDS_STAGE5_MODE", "auto").strip().lower()
+OPENROUTER_MODEL = os.environ.get("HINDS_OPENROUTER_MODEL", "anthropic/claude-sonnet-4.6")
+LOCAL_LLM_URL = os.environ.get("HINDS_LOCAL_LLM_URL", "").strip()
+LOCAL_LLM_MODEL = os.environ.get("HINDS_LOCAL_LLM_MODEL", "qwen2.5-coder:32b")
+PRE_REVIEW_GATE_ENABLED = os.environ.get("HINDS_PRE_REVIEW_GATE", "1").strip() not in (
+    "0",
+    "false",
+    "no",
+)
+OPENROUTER_SCRIPT = os.environ.get(
+    "HINDS_OPENROUTER_SCRIPT",
+    str(Path(__file__).resolve().parent / "openrouter_reviewer.py"),
+)
+PRE_REVIEW_GATE_SCRIPT = os.environ.get(
+    "HINDS_PRE_REVIEW_GATE_SCRIPT",
+    str(Path(__file__).resolve().parent / "pre_review_gate.py"),
+)
+DATA_DIR = Path(
+    os.environ.get(
+        "ANTIGRAVITY_EXECUTABLE_DATA_DIR",
+        str(Path.home() / ".gemini" / "antigravity" / "hinds-conductor-state"),
+    )
+)
+STATE_FILE = DATA_DIR / "state.json"
+
+# macOS GUI apps (Antigravity Sidecars) and launchd often omit Homebrew & ~/.local/bin from PATH.
+_EXTRA_PATHS = [
+    str(Path.home() / ".local" / "bin"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+]
+os.environ["PATH"] = ":".join(p for p in [*_EXTRA_PATHS, os.environ.get("PATH", "")] if p)
+
+SPEC_LINK_RE = re.compile(r"Spec:\s*(specs/\d{3}-[\w-]+\.md)")
+ISSUE_NUM_FROM_SPEC_RE = re.compile(r"specs/(\d{3})-([\w-]+)\.md")
+BLOCKING_RE = re.compile(r"^\s*Blocking findings:\s*([1-9]\d*)\b", re.I)
+NO_BLOCKING_RE = re.compile(r"^\s*No blocking findings\b", re.I)
+CLAUDE_BUCKET_RE = re.compile(r"(claude|anthropic|third[_ -]?party|partner)", re.I)
+
+
+def run_cmd(
+    cmd: list[str], cwd: str | None = None, timeout: int = 45
+) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        cmd,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def gh_json(args: list[str]) -> Any:
+    proc = run_cmd(["gh", *args])
+    if proc.returncode != 0:
+        raise RuntimeError(f"gh {' '.join(args)} failed: {proc.stderr.strip()}")
+    return json.loads(proc.stdout or "null")
+
+
+def load_state(path: Path = STATE_FILE) -> dict[str, Any]:
+    default: dict[str, Any] = {"dispatched": {}, "active": {}, "project_number": None}
+    if not path.exists():
+        return default
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return default
+        data.setdefault("dispatched", {})
+        data.setdefault("active", {})
+        data.setdefault("project_number", None)
+        return data
+    except (OSError, ValueError):
+        return default
+
+
+def save_state(state: dict[str, Any], path: Path = STATE_FILE) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _extract_pct(obj: dict[str, Any]) -> float | None:
+    for key in (
+        "remaining_pct",
+        "remainingPct",
+        "remaining_percent",
+        "remainingPercent",
+        "percent_remaining",
+        "percentRemaining",
+        "remaining_fraction",
+        "remainingFraction",
+    ):
+        val = obj.get(key)
+        if isinstance(val, (int, float)):
+            return (
+                float(val) * 100.0
+                if (
+                    "fraction" in key.lower()
+                    or (
+                        0.0 <= val <= 1.0
+                        and "pct" not in key.lower()
+                        and "percent" not in key.lower()
+                    )
+                )
+                else float(val)
+            )
+    for key in ("used_pct", "usedPct", "used_percent", "usedPercent", "percent_used"):
+        val = obj.get(key)
+        if isinstance(val, (int, float)):
+            return max(0.0, 100.0 - float(val))
+    rem = obj.get("remaining")
+    lim = obj.get("limit") or obj.get("total")
+    if isinstance(rem, (int, float)) and isinstance(lim, (int, float)) and lim > 0:
+        return (float(rem) / float(lim)) * 100.0
+    if isinstance(rem, str):
+        m = re.search(r"(\d+(?:\.\d+)?)\s*%", rem)
+        if m:
+            return float(m.group(1))
+    return None
+
+
+def parse_claude_quota_pct(raw_output: str) -> float | None:
+    """Return the lowest remaining quota percentage across Claude/Anthropic buckets.
+
+    Handles both JSON output from `agy usage --json` (list or nested dict) and
+    plain-text fallback output. Returns None if no Claude quota bucket is found.
+    """
+    text = (raw_output or "").strip()
+    if not text:
+        return None
+
+    found: list[float] = []
+
+    def walk(node: Any, parent_key: str = "") -> None:
+        if isinstance(node, dict):
+            label = " ".join(
+                str(node.get(k, ""))
+                for k in (
+                    "model",
+                    "model_group",
+                    "modelGroup",
+                    "group",
+                    "name",
+                    "provider",
+                    "id",
+                    "label",
+                )
+            )
+            combined_label = f"{parent_key} {label}".strip()
+            if CLAUDE_BUCKET_RE.search(combined_label):
+                pct = _extract_pct(node)
+                if pct is not None:
+                    found.append(pct)
+            for k, v in node.items():
+                walk(v, str(k))
+        elif isinstance(node, list):
+            for item in node:
+                walk(item, parent_key)
+
+    try:
+        parsed = json.loads(text)
+        walk(parsed)
+    except ValueError:
+        for line in text.splitlines():
+            if CLAUDE_BUCKET_RE.search(line):
+                m = re.search(r"(\d+(?:\.\d+)?)\s*%", line)
+                if m:
+                    found.append(float(m.group(1)))
+
+    return min(found) if found else None
+
+
+def check_claude_quota_pct() -> float | None:
+    """Query `agy usage --json` for remaining Claude/Anthropic quota percentage."""
+    try:
+        proc = run_cmd(["agy", "usage", "--json"], timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return parse_claude_quota_pct(proc.stdout)
+
+
+def select_stage5_runner(
+    stage5_mode: str = STAGE5_MODE,
+    claude_quota_pct: float | None = None,
+    min_quota_pct: float = CLAUDE_MIN_QUOTA_PCT,
+    has_openrouter_key: bool | None = None,
+    has_local_llm: bool | None = None,
+) -> tuple[str, str]:
+    """Decide whether Stage 5 runs on 'antigravity', 'local', or 'openrouter'.
+
+    Returns (runner, reason).
+    """
+    key_present = (
+        bool(os.environ.get("OPENROUTER_API_KEY", "").strip())
+        if has_openrouter_key is None
+        else has_openrouter_key
+    )
+    local_present = (
+        bool(os.environ.get("HINDS_LOCAL_LLM_URL", LOCAL_LLM_URL).strip())
+        if has_local_llm is None
+        else has_local_llm
+    )
+    mode = (stage5_mode or "auto").strip().lower()
+    if mode == "local":
+        if local_present:
+            return ("local", "HINDS_STAGE5_MODE=local (Mac Studio LAN LLM)")
+        return ("antigravity", "HINDS_STAGE5_MODE=local requested but HINDS_LOCAL_LLM_URL unset")
+    if mode == "openrouter":
+        if key_present:
+            return ("openrouter", "HINDS_STAGE5_MODE=openrouter")
+        return (
+            "antigravity",
+            "HINDS_STAGE5_MODE=openrouter requested but OPENROUTER_API_KEY unset",
+        )
+    if mode == "antigravity":
+        return ("antigravity", "HINDS_STAGE5_MODE=antigravity")
+
+    # auto mode: Antigravity Claude -> Free Mac Studio local LLM -> OpenRouter cloud
+    if claude_quota_pct is not None and claude_quota_pct < min_quota_pct:
+        if local_present:
+            return (
+                "local",
+                f"Antigravity Claude quota {claude_quota_pct:.1f}% < {min_quota_pct:.0f}%; routing to Mac Studio local LLM",
+            )
+        if key_present:
+            return (
+                "openrouter",
+                f"Antigravity Claude quota {claude_quota_pct:.1f}% < {min_quota_pct:.0f}% threshold",
+            )
+        return (
+            "antigravity",
+            f"Claude quota low ({claude_quota_pct:.1f}%) but neither HINDS_LOCAL_LLM_URL nor OPENROUTER_API_KEY set",
+        )
+    quota_note = (
+        f"Claude quota {claude_quota_pct:.1f}% >= {min_quota_pct:.0f}%"
+        if claude_quota_pct is not None
+        else "Claude quota unavailable; defaulting to Antigravity"
+    )
+    return ("antigravity", quota_note)
+
+
+def owner_labels_for(number: int, events: list[dict[str, Any]], owner: str = OWNER) -> set[str]:
+    """Return labels currently on an issue/PR that were added by the repo owner."""
+    added_by: dict[str, str] = {}
+    for ev in events:
+        name = (ev.get("label") or {}).get("name")
+        if not name:
+            continue
+        if ev.get("event") == "labeled":
+            added_by[name] = (ev.get("actor") or {}).get("login") or ""
+        elif ev.get("event") == "unlabeled":
+            added_by.pop(name, None)
+    return {name for name, actor in added_by.items() if actor.lower() == owner.lower()}
+
+
+def fetch_issue_events(number: int) -> list[dict[str, Any]]:
+    return gh_json(["api", "--paginate", f"repos/{REPO}/issues/{number}/events"])
+
+
+def find_project_number(state: dict[str, Any]) -> int | None:
+    if state.get("project_number"):
+        return int(state["project_number"])
+    env_num = os.environ.get("HINDS_PROJECT_NUMBER")
+    if env_num:
+        state["project_number"] = int(env_num)
+        return int(env_num)
+    proc = run_cmd(["gh", "project", "list", "--owner", OWNER, "--format", "json"])
+    if proc.returncode != 0:
+        print(
+            f"[warn] Cannot list GitHub Projects (run `gh auth refresh -s read:project,project` as shakahinds-bot): {proc.stderr.strip()}",
+            file=sys.stderr,
+        )
+        return None
+    data = json.loads(proc.stdout or "{}")
+    for proj in data.get("projects", []):
+        if proj.get("title", "").strip().lower() == PROJECT_TITLE.lower():
+            state["project_number"] = int(proj["number"])
+            return int(proj["number"])
+    return None
+
+
+def fetch_spec_column_issues(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return open repo issues sitting in the 'Spec' column of Hinds Dashboard SDLC."""
+    proj_num = find_project_number(state)
+    if not proj_num:
+        return []
+    proc = run_cmd(
+        [
+            "gh",
+            "project",
+            "item-list",
+            str(proj_num),
+            "--owner",
+            OWNER,
+            "--limit",
+            "100",
+            "--format",
+            "json",
+        ]
+    )
+    if proc.returncode != 0:
+        print(f"[warn] gh project item-list failed: {proc.stderr.strip()}", file=sys.stderr)
+        return []
+    data = json.loads(proc.stdout or "{}")
+    results: list[dict[str, Any]] = []
+    for item in data.get("items", []):
+        if (item.get("status") or "").strip().lower() != "spec":
+            continue
+        content = item.get("content") or {}
+        if content.get("type") != "Issue":
+            continue
+        if (content.get("repository") or "").lower() != REPO.lower():
+            continue
+        results.append(
+            {
+                "number": int(content["number"]),
+                "title": content.get("title") or item.get("title") or "",
+                "url": content.get("url") or "",
+            }
+        )
+    return results
+
+
+def slugify(title: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    return slug[:32].rstrip("-") or "feature"
+
+
+def worktree_path_for(issue_num: int, slug: str) -> str:
+    return str(Path(BASE_REPO).parent / f"wt-{issue_num:03d}-{slug}")
+
+
+def worktree_path_from_branch(head_ref: str, spec_path: str = "") -> str:
+    m = ISSUE_NUM_FROM_SPEC_RE.search(spec_path)
+    if m:
+        return worktree_path_for(int(m.group(1)), m.group(2))
+    bm = re.match(r"^(?:feat|fix)/(\d{3})-([\w-]+)$", head_ref)
+    if bm:
+        return worktree_path_for(int(bm.group(1)), bm.group(2))
+    return str(Path(BASE_REPO).parent / f"wt-{slugify(head_ref)}")
+
+
+def ci_checks_status(rollup: list[dict[str, Any]]) -> dict[str, str]:
+    """Map check name -> uppercase conclusion/status."""
+    statuses: dict[str, str] = {}
+    for item in rollup or []:
+        name = item.get("name") or item.get("context") or ""
+        if not name:
+            continue
+        conclusion = (
+            item.get("conclusion") or item.get("state") or item.get("status") or ""
+        ).upper()
+        statuses[name] = conclusion
+    return statuses
+
+
+def latest_review_verdict(reviews: list[dict[str, Any]]) -> tuple[str | None, str | None, str]:
+    """Return (verdict, review_id, submitted_at) from the latest pipeline review."""
+    for review in reversed(reviews or []):
+        body = (review.get("body") or "").strip()
+        if not body:
+            continue
+        first_line = body.splitlines()[0]
+        rid = str(review.get("id") or review.get("submittedAt") or "")
+        submitted_at = str(review.get("submittedAt") or "")
+        if BLOCKING_RE.match(first_line):
+            return ("blocking", rid, submitted_at)
+        if NO_BLOCKING_RE.match(first_line):
+            return ("no-blocking", rid, submitted_at)
+    return (None, None, "")
+
+
+def evaluate_triggers(
+    spec_issues: list[dict[str, Any]],
+    open_issues: list[dict[str, Any]],
+    open_prs: list[dict[str, Any]],
+    events_fetcher: Callable[[int], list[dict[str, Any]]] = fetch_issue_events,
+    quota_checker: Callable[[], float | None] | None = None,
+    stage5_mode: str = STAGE5_MODE,
+    min_quota_pct: float = CLAUDE_MIN_QUOTA_PCT,
+    has_openrouter_key: bool | None = None,
+) -> list[dict[str, Any]]:
+    """Pure trigger evaluator returning list of trigger dicts.
+
+    Each trigger contains: key, work_unit, stage, runner ('antigravity' | 'openrouter'),
+    reason, prompt, and optional metadata (pr_number, spec_path, head_ref, worktree).
+    """
+    triggers: list[dict[str, Any]] = []
+    cached_quota: tuple[bool, float | None] = (False, None)
+
+    def get_quota() -> float | None:
+        nonlocal cached_quota
+        if not cached_quota[0]:
+            val = quota_checker() if quota_checker else None
+            cached_quota = (True, val)
+        return cached_quota[1]
+
+    # Index open PRs by referenced issue / spec number
+    pr_by_issue: dict[int, dict[str, Any]] = {}
+    for pr in open_prs:
+        body = pr.get("body") or ""
+        head = pr.get("headRefName") or ""
+        m = ISSUE_NUM_FROM_SPEC_RE.search(body) or re.search(r"^(?:feat|fix)/(\d{3})-", head)
+        if m:
+            pr_by_issue[int(m.group(1))] = pr
+        for closed in re.findall(r"(?:Closes|Fixes|Resolves)\s+#(\d+)", body, re.I):
+            pr_by_issue[int(closed)] = pr
+
+    # 1. Board card moved to 'Spec' with no PR yet -> Stage 2 Planner (Google)
+    for issue in spec_issues:
+        num = issue["number"]
+        if num in pr_by_issue:
+            continue
+        slug = slugify(issue["title"])
+        wt = worktree_path_for(num, slug)
+        triggers.append(
+            {
+                "key": f"issue:{num}:spec",
+                "work_unit": f"issue:{num}",
+                "stage": "stage2",
+                "runner": "antigravity",
+                "reason": f"Issue #{num} moved to Spec column with no PR yet",
+                "prompt": (
+                    f"Use the pipeline-conductor skill. Issue #{num} ({issue['title']}) "
+                    f"was moved to the Spec column on {PROJECT_TITLE}. "
+                    f"Create worktree {wt} on branch feat/{num:03d}-{slug} from origin/main "
+                    f"(base repo: {BASE_REPO}) and dispatch a fresh Stage 2 Planner (Google / "
+                    f"gemini-4-neon-high) thread to write specs/{num:03d}-{slug}.md and open a Draft PR."
+                ),
+            }
+        )
+
+    # 2. Open issue with owner's `no-spec` label and no PR yet -> Small-fix Implementer (Google)
+    for issue in open_issues:
+        num = int(issue["number"])
+        if num in pr_by_issue:
+            continue
+        labels = {lbl["name"] for lbl in issue.get("labels", [])}
+        if "no-spec" not in labels:
+            continue
+        if "no-spec" not in owner_labels_for(num, events_fetcher(num)):
+            continue
+        slug = slugify(issue.get("title") or "fix")
+        wt = worktree_path_for(num, slug)
+        triggers.append(
+            {
+                "key": f"issue:{num}:no-spec",
+                "work_unit": f"issue:{num}",
+                "stage": "no-spec",
+                "runner": "antigravity",
+                "reason": f"Owner added no-spec to issue #{num}",
+                "prompt": (
+                    f"Use the pipeline-conductor skill. The owner added `no-spec` to issue #{num} "
+                    f"({issue.get('title')}). Create worktree {wt} on branch fix/{num:03d}-{slug} "
+                    f"from origin/main (base repo: {BASE_REPO}) and dispatch one fresh Implementer "
+                    f"(Google Orchestrator / Helium) thread (PR body must include `Closes #{num}`; "
+                    f"backend changes need a failing-first test)."
+                ),
+            }
+        )
+
+    # 3. Inspect open bot PRs for stage transitions
+    for pr in open_prs:
+        pr_num = int(pr["number"])
+        body = pr.get("body") or ""
+        head_ref = pr.get("headRefName") or ""
+        head_sha = (pr.get("headRefOid") or "")[:12]
+        labels = {lbl["name"] for lbl in pr.get("labels", [])}
+        spec_match = SPEC_LINK_RE.search(body)
+        if not spec_match:
+            continue
+        spec_path = spec_match.group(1)
+        wt = worktree_path_from_branch(head_ref, spec_path)
+        work_unit = f"pr:{pr_num}"
+
+        checks = ci_checks_status(pr.get("statusCheckRollup") or [])
+        core_ci_green = all(checks.get(c) == "SUCCESS" for c in ("lint", "test", "secrets"))
+        gate_green = checks.get("pipeline-gate") == "SUCCESS"
+
+        commits = pr.get("commits") or []
+        roles: list[str] = []
+        last_commit_date = ""
+        for c in commits:
+            msg = f"{c.get('messageHeadline', '')}\n{c.get('messageBody', '')}"
+            rm = re.search(r"^Pipeline-Role:\s*([a-z-]+)\s*$", msg, re.M)
+            if rm:
+                roles.append(rm.group(1))
+            if c.get("committedDate"):
+                last_commit_date = str(c["committedDate"])
+        last_role = roles[-1] if roles else None
+        has_tests = "test-author" in roles
+        has_impl = "implementer" in roles
+
+        owner_pr_labels = set()
+        if "spec-approved" in labels:
+            owner_pr_labels = owner_labels_for(pr_num, events_fetcher(pr_num))
+
+        # 3a. Owner added spec-approved, no acceptance tests yet -> Stage 3 Test Author (Google Carbon)
+        if "spec-approved" in owner_pr_labels and not has_tests:
+            triggers.append(
+                {
+                    "key": f"pr:{pr_num}:stage3:{head_sha}",
+                    "work_unit": work_unit,
+                    "stage": "stage3",
+                    "runner": "antigravity",
+                    "pr_number": pr_num,
+                    "spec_path": spec_path,
+                    "head_ref": head_ref,
+                    "worktree": wt,
+                    "reason": f"PR #{pr_num} has owner spec-approved; ready for Stage 3 Test Author",
+                    "prompt": (
+                        f"Use the pipeline-conductor skill. PR #{pr_num} ({head_ref}, {spec_path}) "
+                        f"received owner `spec-approved`. Plain-merge origin/main into worktree {wt}, "
+                        f"move board card to Ready, and dispatch a fresh Stage 3 Test Author "
+                        f"(Google / gemini-4-carbon-high) thread using the spec only."
+                    ),
+                }
+            )
+            continue
+
+        # 3b. Acceptance tests pushed, no implementer yet -> Stage 4 Implementer (Google Orchestrator / Helium)
+        if "spec-approved" in owner_pr_labels and has_tests and not has_impl:
+            triggers.append(
+                {
+                    "key": f"pr:{pr_num}:stage4:{head_sha}",
+                    "work_unit": work_unit,
+                    "stage": "stage4",
+                    "runner": "antigravity",
+                    "pr_number": pr_num,
+                    "spec_path": spec_path,
+                    "head_ref": head_ref,
+                    "worktree": wt,
+                    "reason": f"PR #{pr_num} acceptance tests pushed; ready for Stage 4 Implementer",
+                    "prompt": (
+                        f"Use the pipeline-conductor skill. PR #{pr_num} ({head_ref}, {spec_path}) "
+                        f"has its acceptance tests commit at {head_sha}. Confirm the acceptance tests fail "
+                        f"as required, move card to In progress, and dispatch a fresh Stage 4 Implementer "
+                        f"(Google Orchestrator / gemini-4-helium executor) thread in {wt}."
+                    ),
+                }
+            )
+            continue
+
+        verdict, rid, review_submitted_at = latest_review_verdict(pr.get("reviews") or [])
+        review_is_for_latest_code = bool(
+            review_submitted_at
+            and (not last_commit_date or review_submitted_at >= last_commit_date)
+        )
+
+        # 3c. Review posted after latest implementer commit with Blocking findings -> back to Implementer
+        if (
+            has_impl
+            and last_role == "implementer"
+            and verdict == "blocking"
+            and review_is_for_latest_code
+        ):
+            triggers.append(
+                {
+                    "key": f"pr:{pr_num}:review-fix:{rid}:{head_sha}",
+                    "work_unit": work_unit,
+                    "stage": "stage4-fix",
+                    "runner": "antigravity",
+                    "pr_number": pr_num,
+                    "spec_path": spec_path,
+                    "head_ref": head_ref,
+                    "worktree": wt,
+                    "reason": f"PR #{pr_num} review {rid} reported blocking findings on {head_sha}",
+                    "prompt": (
+                        f"Use the pipeline-conductor skill. PR #{pr_num} ({head_ref}) received blocking "
+                        f"review findings on {head_sha}. Check the 2-round escalation cap; if under the cap, "
+                        f"send the findings to the Implementer (Google Orchestrator / Helium) in {wt}, "
+                        f"then return fixes to the same Reviewer model."
+                    ),
+                }
+            )
+            continue
+
+        # 3d. Implementer pushed & core CI green -> Stage 5 Adversarial Reviewer (Anthropic or OpenRouter fallback)
+        if has_impl and last_role == "implementer" and core_ci_green:
+            runner, route_reason = select_stage5_runner(
+                stage5_mode=stage5_mode,
+                claude_quota_pct=get_quota(),
+                min_quota_pct=min_quota_pct,
+                has_openrouter_key=has_openrouter_key,
+            )
+            triggers.append(
+                {
+                    "key": f"pr:{pr_num}:stage5:{head_sha}",
+                    "work_unit": work_unit,
+                    "stage": "stage5",
+                    "runner": runner,
+                    "pr_number": pr_num,
+                    "spec_path": spec_path,
+                    "head_ref": head_ref,
+                    "worktree": wt,
+                    "reason": (
+                        f"PR #{pr_num} build green at {head_sha}; ready for Stage 5 Reviewer "
+                        f"via {runner} ({route_reason})"
+                    ),
+                    "prompt": (
+                        f"Use the pipeline-conductor skill. PR #{pr_num} ({head_ref}, {spec_path}) "
+                        f"passed lint, test, and secrets at {head_sha}. Move card to Review and dispatch "
+                        f"a fresh Stage 5 Adversarial Reviewer (Anthropic / claude-sonnet-5-5-high or "
+                        f"claude-opus-5-5-high — different family from Google Implementer) thread in {wt}."
+                    ),
+                }
+            )
+            continue
+
+        # 3e. Reviewer commit landed after implementer & not blocked -> Stage 6 Verifier (Google)
+        if (
+            has_impl
+            and last_role == "reviewer"
+            and core_ci_green
+            and not (verdict == "blocking" and review_is_for_latest_code)
+        ):
+            triggers.append(
+                {
+                    "key": f"pr:{pr_num}:stage6:{head_sha}",
+                    "work_unit": work_unit,
+                    "stage": "stage6",
+                    "runner": "antigravity",
+                    "pr_number": pr_num,
+                    "spec_path": spec_path,
+                    "head_ref": head_ref,
+                    "worktree": wt,
+                    "reason": f"PR #{pr_num} cleared review at {head_sha}; ready for Stage 6 Verifier (Google)",
+                    "prompt": (
+                        f"Use the pipeline-conductor skill. PR #{pr_num} ({head_ref}, {spec_path}) "
+                        f"cleared review at {head_sha}. Move card to Verify and dispatch a fresh Stage 6 "
+                        f"Verifier (Google / gemini-4-neon-high) thread in {wt} using pipeline-verifier."
+                    ),
+                }
+            )
+            continue
+
+        # 3f. Verifier commit landed -> ready to approve OR failed verification
+        if has_impl and last_role == "verifier":
+            if core_ci_green and gate_green:
+                triggers.append(
+                    {
+                        "key": f"pr:{pr_num}:ready-to-approve:{head_sha}",
+                        "work_unit": work_unit,
+                        "stage": "stage7-ready",
+                        "runner": "antigravity",
+                        "pr_number": pr_num,
+                        "spec_path": spec_path,
+                        "head_ref": head_ref,
+                        "worktree": wt,
+                        "reason": f"PR #{pr_num} verified and all checks green at {head_sha}",
+                        "prompt": (
+                            f"Use the pipeline-conductor skill. PR #{pr_num} ({head_ref}, {spec_path}) "
+                            f"passed Stage 6 verification and all CI + pipeline-gate checks at {head_sha}. "
+                            f"Ensure branch is up to date with origin/main, enable auto-merge if not already "
+                            f"enabled, and notify the owner ({OWNER}) that it is ready for final approval."
+                        ),
+                    }
+                )
+            elif checks.get("pipeline-gate") == "FAILURE":
+                triggers.append(
+                    {
+                        "key": f"pr:{pr_num}:verify-failed:{head_sha}",
+                        "work_unit": work_unit,
+                        "stage": "stage6-failed",
+                        "runner": "antigravity",
+                        "pr_number": pr_num,
+                        "spec_path": spec_path,
+                        "head_ref": head_ref,
+                        "worktree": wt,
+                        "reason": f"PR #{pr_num} verification or pipeline-gate failed at {head_sha}",
+                        "prompt": (
+                            f"Use the pipeline-conductor skill. PR #{pr_num} ({head_ref}, {spec_path}) "
+                            f"failed pipeline-gate after Stage 6 verification at {head_sha}. Inspect the "
+                            f"verification report; if a criterion is FAIL, send it to the Implementer (subject "
+                            f"to the 2-round escalation cap) and then back through Stage 5 and Stage 6."
+                        ),
+                    }
+                )
+
+    return triggers
+
+
+def prune_active_slots(
+    active: dict[str, dict[str, Any]],
+    current_trigger_keys: set[str],
+    now: float | None = None,
+    ttl_seconds: int = ACTIVE_TTL_SECONDS,
+) -> dict[str, dict[str, Any]]:
+    """Remove active slots whose work unit has moved to a new stage key or expired TTL."""
+    ts = time.time() if now is None else now
+    kept: dict[str, dict[str, Any]] = {}
+    for unit, info in (active or {}).items():
+        started = float(info.get("started_epoch") or 0)
+        key = str(info.get("key") or "")
+        # If the trigger key is no longer pending (PR advanced!) or TTL elapsed, free the slot.
+        if key not in current_trigger_keys:
+            continue
+        if (ts - started) >= ttl_seconds:
+            continue
+        kept[unit] = info
+    return kept
+
+
+def select_batch_for_dispatch(
+    triggers: list[dict[str, Any]],
+    dispatched: dict[str, Any],
+    active: dict[str, dict[str, Any]],
+    max_concurrent: int = MAX_CONCURRENT,
+) -> list[dict[str, Any]]:
+    """Pick up to `max_concurrent` triggers across distinct work units."""
+    selected: list[dict[str, Any]] = []
+    busy_units = set(active.keys())
+    available_slots = max(0, max_concurrent - len(busy_units))
+    if available_slots == 0:
+        return selected
+
+    for trig in triggers:
+        if len(selected) >= available_slots:
+            break
+        if trig["key"] in dispatched:
+            continue
+        unit = trig["work_unit"]
+        if unit in busy_units:
+            continue
+        busy_units.add(unit)
+        selected.append(trig)
+    return selected
+
+
+def ensure_worktree_synced(wt: str, head_ref: str) -> None:
+    """Ensure the issue worktree exists and matches origin/<head_ref> for OpenRouter review."""
+    wt_path = Path(wt)
+    if wt_path.is_dir():
+        run_cmd(["git", "fetch", "origin", head_ref], cwd=wt)
+        run_cmd(["git", "checkout", head_ref], cwd=wt)
+        run_cmd(["git", "pull", "--ff-only", "origin", head_ref], cwd=wt)
+        return
+    run_cmd(["git", "fetch", "origin", head_ref], cwd=BASE_REPO)
+    proc = run_cmd(
+        ["git", "worktree", "add", "-B", head_ref, wt, f"origin/{head_ref}"],
+        cwd=BASE_REPO,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"git worktree add failed for {wt}: {proc.stderr.strip()}")
+
+
+def dispatch_trigger(trigger: dict[str, Any], backend: str, dry_run: bool) -> bool:
+    runner = trigger.get("runner", "antigravity")
+    if dry_run:
+        print(
+            f"[dry-run] WOULD DISPATCH ({trigger['key']}, runner={runner}, unit={trigger['work_unit']}): "
+            f"{trigger['reason']}"
+        )
+        if runner in ("openrouter", "local"):
+            model = LOCAL_LLM_MODEL if runner == "local" else OPENROUTER_MODEL
+            print(
+                f"          cmd: python3 {OPENROUTER_SCRIPT} --provider {runner} --pr {trigger['pr_number']} "
+                f"--worktree {trigger['worktree']} --spec {trigger['spec_path']} --model {model}"
+            )
+        else:
+            print(f"          prompt: {trigger['prompt']}")
+        return True
+
+    # Run fast deterministic pre-review gate (JS syntax + ruff + mypy) before Stage 5 LLM spend
+    if (
+        trigger.get("stage") == "stage5"
+        and PRE_REVIEW_GATE_ENABLED
+        and Path(PRE_REVIEW_GATE_SCRIPT).is_file()
+        and trigger.get("worktree")
+    ):
+        ensure_worktree_synced(trigger["worktree"], trigger["head_ref"])
+        gproc = run_cmd(
+            [
+                sys.executable,
+                PRE_REVIEW_GATE_SCRIPT,
+                "--worktree",
+                trigger["worktree"],
+                "--spec",
+                trigger["spec_path"],
+                "--skip-pytest",
+            ],
+            cwd=trigger["worktree"],
+            timeout=90,
+        )
+        if gproc.returncode != 0:
+            print(
+                f"[pre-review-gate] BLOCKED Stage 5 for PR #{trigger['pr_number']}:\n{gproc.stdout.strip()}",
+                file=sys.stderr,
+            )
+            return False
+
+    if runner in ("openrouter", "local"):
+        ensure_worktree_synced(trigger["worktree"], trigger["head_ref"])
+        model = LOCAL_LLM_MODEL if runner == "local" else OPENROUTER_MODEL
+        cmd = [
+            sys.executable,
+            OPENROUTER_SCRIPT,
+            "--provider",
+            runner,
+            "--pr",
+            str(trigger["pr_number"]),
+            "--worktree",
+            trigger["worktree"],
+            "--spec",
+            trigger["spec_path"],
+            "--model",
+            model,
+        ]
+        print(f"[dispatch:{runner}] {trigger['key']} — {trigger['reason']}", flush=True)
+        proc = run_cmd(cmd, cwd=trigger["worktree"], timeout=300)
+        if proc.stdout.strip():
+            print(proc.stdout.strip(), flush=True)
+        if proc.returncode != 0:
+            print(
+                f"[error] {runner} reviewer failed ({proc.returncode}): {proc.stderr.strip()}",
+                file=sys.stderr,
+            )
+            return False
+        return True
+
+    if backend == "sidecar":
+        cmd = ["agentapi", "new-conversation", "--", trigger["prompt"]]
+    elif backend == "cli":
+        cmd = [
+            "agy",
+            "-p",
+            trigger["prompt"],
+            "--sandbox",
+            "--print-timeout",
+            "20m",
+        ]
+    else:
+        raise ValueError(f"Unknown backend: {backend}")
+
+    print(f"[dispatch:{backend}] {trigger['key']} — {trigger['reason']}", flush=True)
+    proc = run_cmd(cmd, cwd=BASE_REPO, timeout=1260 if backend == "cli" else 60)
+    if proc.returncode != 0:
+        print(
+            f"[error] dispatch failed ({proc.returncode}): {proc.stderr.strip()}", file=sys.stderr
+        )
+        return False
+    if proc.stderr.strip():
+        print(f"[stderr] {proc.stderr.strip()}", file=sys.stderr)
+    return True
+
+
+def poll_once(
+    backend: str,
+    dry_run: bool,
+    max_concurrent: int = MAX_CONCURRENT,
+    stage5_mode: str = STAGE5_MODE,
+) -> tuple[int, bool]:
+    """Run one poll cycle. Returns (dispatched_count, should_fast_chain)."""
+    state = load_state()
+    spec_issues = fetch_spec_column_issues(state)
+    open_issues = gh_json(
+        [
+            "issue",
+            "list",
+            "--repo",
+            REPO,
+            "--state",
+            "open",
+            "--limit",
+            "50",
+            "--json",
+            "number,title,labels",
+        ]
+    )
+    open_prs = gh_json(
+        [
+            "pr",
+            "list",
+            "--repo",
+            REPO,
+            "--state",
+            "open",
+            "--limit",
+            "30",
+            "--json",
+            "number,title,body,headRefName,headRefOid,labels,commits,reviews,statusCheckRollup",
+        ]
+    )
+
+    triggers = evaluate_triggers(
+        spec_issues,
+        open_issues,
+        open_prs,
+        quota_checker=check_claude_quota_pct,
+        stage5_mode=stage5_mode,
+    )
+    current_keys = {t["key"] for t in triggers}
+    state["active"] = prune_active_slots(state.get("active") or {}, current_keys)
+
+    batch = select_batch_for_dispatch(
+        triggers,
+        dispatched=state["dispatched"],
+        active=state["active"],
+        max_concurrent=max_concurrent,
+    )
+    if not batch:
+        if not dry_run:
+            save_state(state)
+        return (0, False)
+
+    dispatched_count = 0
+    synchronous_completed = False
+
+    if dry_run or len(batch) == 1:
+        results = [
+            (trig, dispatch_trigger(trig, backend=backend, dry_run=dry_run)) for trig in batch
+        ]
+    else:
+        results = []
+        with ThreadPoolExecutor(max_workers=min(max_concurrent, len(batch))) as pool:
+            fut_map = {
+                pool.submit(dispatch_trigger, trig, backend, dry_run): trig for trig in batch
+            }
+            for fut in as_completed(fut_map):
+                trig = fut_map[fut]
+                try:
+                    ok = fut.result()
+                except Exception as exc:
+                    print(f"[error] worker exception for {trig['key']}: {exc}", file=sys.stderr)
+                    ok = False
+                results.append((trig, ok))
+
+    now_epoch = time.time()
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_epoch))
+    for trig, ok in results:
+        if not ok:
+            continue
+        dispatched_count += 1
+        if not dry_run:
+            state["dispatched"][trig["key"]] = {
+                "reason": trig["reason"],
+                "runner": trig.get("runner", "antigravity"),
+                "dispatched_at": now_iso,
+            }
+            # In sidecar mode, agentapi returns immediately so hold the active slot until PR advances/TTL.
+            # In cli/openrouter/local mode, the process already finished so release the slot and fast-chain.
+            if backend == "sidecar" and trig.get("runner") not in ("openrouter", "local"):
+                state["active"][trig["work_unit"]] = {
+                    "key": trig["key"],
+                    "started_epoch": now_epoch,
+                }
+            else:
+                state["active"].pop(trig["work_unit"], None)
+                synchronous_completed = True
+
+    if not dry_run:
+        save_state(state)
+    return (dispatched_count, synchronous_completed)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Hinds Finance Dashboard zero-token Conductor poller (v2: parallel + local/OpenRouter fallback)"
+    )
+    parser.add_argument("--backend", choices=("sidecar", "cli"), default="sidecar")
+    parser.add_argument("--max-concurrent", type=int, default=MAX_CONCURRENT)
+    parser.add_argument(
+        "--stage5-mode",
+        choices=("auto", "antigravity", "local", "openrouter"),
+        default=STAGE5_MODE
+        if STAGE5_MODE in ("auto", "antigravity", "local", "openrouter")
+        else "auto",
+    )
+    parser.add_argument("--once", action="store_true", help="Poll once and exit")
+    parser.add_argument("--dry-run", action="store_true", help="Print triggers without dispatching")
+    args = parser.parse_args()
+
+    if args.once:
+        poll_once(
+            backend=args.backend,
+            dry_run=args.dry_run,
+            max_concurrent=max(1, args.max_concurrent),
+            stage5_mode=args.stage5_mode,
+        )
+        return 0
+
+    print(
+        f"[hinds-conductor v2] Watching {REPO} every {POLL_INTERVAL}s "
+        f"(backend={args.backend}, max_concurrent={args.max_concurrent}, "
+        f"stage5_mode={args.stage5_mode}, claude_min_quota={CLAUDE_MIN_QUOTA_PCT:.0f}%, dry_run={args.dry_run})",
+        flush=True,
+    )
+    while True:
+        sleep_for = POLL_INTERVAL
+        try:
+            count, fast_chain = poll_once(
+                backend=args.backend,
+                dry_run=args.dry_run,
+                max_concurrent=max(1, args.max_concurrent),
+                stage5_mode=args.stage5_mode,
+            )
+            if count > 0 and fast_chain:
+                sleep_for = CHAIN_POLL_DELAY
+        except Exception as exc:
+            print(f"[error] poll cycle failed: {exc}", file=sys.stderr, flush=True)
+        time.sleep(sleep_for)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
