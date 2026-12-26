@@ -303,3 +303,56 @@ def test_normalize_rest_pr():
     assert norm["commits"][0]["messageBody"] == "Pipeline-Role: implementer"
     assert norm["reviews"][0]["id"] == "99"
     assert cw.ci_checks_status(norm["statusCheckRollup"]) == {"test": "SUCCESS"}
+
+
+def test_parse_project_spec_issues():
+    payload = {
+        "data": {
+            "user": {
+                "projectV2": {
+                    "items": {
+                        "nodes": [
+                            {
+                                "fieldValueByName": {"name": "Spec"},
+                                "content": {
+                                    "number": 23,
+                                    "title": "Lifetime income",
+                                    "url": "https://github.com/shakahinds/hinds-finance-dashboard/issues/23",
+                                    "state": "OPEN",
+                                    "repository": {
+                                        "nameWithOwner": "shakahinds/hinds-finance-dashboard"
+                                    },
+                                },
+                            },
+                            {
+                                "fieldValueByName": {"name": "Spec"},
+                                "content": {
+                                    "number": 15,
+                                    "title": "Closed issue",
+                                    "url": "https://github.com/shakahinds/hinds-finance-dashboard/issues/15",
+                                    "state": "CLOSED",
+                                    "repository": {
+                                        "nameWithOwner": "shakahinds/hinds-finance-dashboard"
+                                    },
+                                },
+                            },
+                            {
+                                "fieldValueByName": {"name": "Backlog"},
+                                "content": {
+                                    "number": 24,
+                                    "title": "Backlog item",
+                                    "url": "https://github.com/shakahinds/hinds-finance-dashboard/issues/24",
+                                    "state": "OPEN",
+                                    "repository": {
+                                        "nameWithOwner": "shakahinds/hinds-finance-dashboard"
+                                    },
+                                },
+                            },
+                        ]
+                    }
+                }
+            }
+        }
+    }
+    parsed = cw.parse_project_spec_issues(payload, repo="shakahinds/hinds-finance-dashboard")
+    assert [i["number"] for i in parsed] == [23]
