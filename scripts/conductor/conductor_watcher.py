@@ -35,6 +35,38 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable
 
+
+def _load_local_env_file(paths: list[Path] | None = None) -> None:
+    """Load `export KEY="VAL"` lines from local .env.openrouter without overwriting existing env."""
+    candidates = paths or [
+        Path.home() / ".gemini" / "config" / "sidecars" / "hinds-conductor" / ".env.openrouter",
+        Path(__file__).resolve().parent / ".env.openrouter",
+    ]
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            for raw_line in path.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("export "):
+                    line = line[len("export ") :].strip()
+                if "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                key = key.strip()
+                val = val.strip()
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                    val = val[1:-1]
+                if key and key not in os.environ:
+                    os.environ[key] = val
+        except OSError:
+            continue
+
+
+_load_local_env_file()
+
 REPO = os.environ.get("HINDS_REPO", "shakahinds/hinds-finance-dashboard")
 OWNER = os.environ.get("HINDS_OWNER", "shakahinds")
 PROJECT_TITLE = os.environ.get("HINDS_PROJECT_TITLE", "Hinds Dashboard SDLC")

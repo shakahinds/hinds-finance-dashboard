@@ -356,3 +356,16 @@ def test_parse_project_spec_issues():
     }
     parsed = cw.parse_project_spec_issues(payload, repo="shakahinds/hinds-finance-dashboard")
     assert [i["number"] for i in parsed] == [23]
+
+
+def test_load_local_env_file(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env.openrouter"
+    env_file.write_text(
+        '# comment\nexport TEST_HINDS_FOO="bar"\nTEST_HINDS_BAZ=qux\n',
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("TEST_HINDS_FOO", raising=False)
+    monkeypatch.setenv("TEST_HINDS_BAZ", "keep_existing")
+    cw._load_local_env_file([env_file])
+    assert cw.os.environ["TEST_HINDS_FOO"] == "bar"
+    assert cw.os.environ["TEST_HINDS_BAZ"] == "keep_existing"

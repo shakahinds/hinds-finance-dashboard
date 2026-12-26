@@ -48,10 +48,45 @@ chmod +x "$SIDECAR_DIR/run_watcher.sh"
 
 cat > "$SIDECAR_DIR/sidecar.json" <<'EOF'
 {
-  "name": "hinds-conductor",
-  "description": "Zero-token GitHub poller (v2: parallel worktrees + local/OpenRouter Stage 5 fallback)",
-  "command": "./run_watcher.sh",
-  "autoStart": true
+  "display_name": "Hinds Pipeline Conductor",
+  "description": "Zero-token GitHub poller (v2: parallel worktrees + 3-tier Stage 5 fallback + pre-review gate) that wakes Antigravity only when a Hinds Dashboard SDLC trigger fires.",
+  "command": "python3",
+  "args": ["conductor_watcher.py", "--backend", "sidecar"],
+  "restart_policy": "always",
+  "env": {
+    "HINDS_REPO": "shakahinds/hinds-finance-dashboard",
+    "HINDS_OWNER": "shakahinds",
+    "HINDS_PROJECT_TITLE": "Hinds Dashboard SDLC",
+    "HINDS_PROJECT_NUMBER": "1",
+    "HINDS_POLL_SECONDS": "30",
+    "HINDS_MAX_CONCURRENT": "2",
+    "HINDS_STAGE5_MODE": "auto",
+    "HINDS_PRE_REVIEW_GATE": "1"
+  },
+  "arguments": [
+    {
+      "key": "bot_repo_dir",
+      "description": "Bot clone directory (e.g. ~/bot-repos/hinds-finance-dashboard — NEVER the live ~/hinds-finance-dashboard)",
+      "workspace_arg": {}
+    }
+  ],
+  "agent_permissions": {
+    "workspace_uris": ["${bot_repo_dir}"],
+    "access_grants": [
+      "command(git)",
+      "command(gh api)",
+      "command(gh issue)",
+      "command(gh pr view)",
+      "command(gh pr list)",
+      "command(gh pr checks)",
+      "command(gh pr create)",
+      "command(gh pr edit)",
+      "command(gh pr ready)",
+      "command(gh pr review)",
+      "command(gh project)",
+      "command(agy)"
+    ]
+  }
 }
 EOF
 
