@@ -246,6 +246,8 @@ def test_auto_deploy_atomic_backup_and_retention(tmp_path):
     c2 = sqlite3.connect(str(remaining[-1]))
     row = c2.execute("SELECT name FROM items").fetchone()
     c2.close()
+    assert deploy.HEALTH_URL == "http://127.0.0.1:8010/"
+    assert deploy.LAUNCHD_LABEL == "com.hinds.financedashboard"
     assert row == ("checking",)
 
 
