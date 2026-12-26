@@ -464,26 +464,80 @@ def fetch_issue_events(number: int) -> list[dict[str, Any]]:
     return gh_json(["api", "--paginate", f"repos/{REPO}/issues/{number}/events"])
 
 
-def find_project_number(state: dict[str, Any]) -> int | None:
+DEFAULT_PROJECT_NUMBER = int(os.environ.get("HINDS_PROJECT_NUMBER", "1"))
+
+PROJECT_ITEMS_QUERY = """
+query($owner: String!, $number: Int!) {
+  user(login: $owner) {
+    projectV2(number: $number) {
+      items(first: 100) {
+        nodes {
+          fieldValueByName(name: "Status") {
+            ... on ProjectV2ItemFieldSingleSelectValue {
+              name
+            }
+          }
+          content {
+            ... on Issue {
+              number
+              title
+              url
+              state
+              repository {
+                nameWithOwner
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+
+def find_project_number(state: dict[str, Any]) -> int:
+    if os.environ.get("HINDS_PROJECT_NUMBER"):
+        num = int(os.environ["HINDS_PROJECT_NUMBER"])
+        state["project_number"] = num
+        return num
     if state.get("project_number"):
         return int(state["project_number"])
-    env_num = os.environ.get("HINDS_PROJECT_NUMBER")
-    if env_num:
-        state["project_number"] = int(env_num)
-        return int(env_num)
-    proc = run_cmd(["gh", "project", "list", "--owner", OWNER, "--format", "json"])
-    if proc.returncode != 0:
-        print(
-            f"[warn] Cannot list GitHub Projects (run `gh auth refresh -s read:project,project` as shakahinds-bot): {proc.stderr.strip()}",
-            file=sys.stderr,
+    state["project_number"] = DEFAULT_PROJECT_NUMBER
+    return DEFAULT_PROJECT_NUMBER
+
+
+def parse_project_spec_issues(payload: dict[str, Any], repo: str = REPO) -> list[dict[str, Any]]:
+    """Extract open repo issues currently in the 'Spec' column from GraphQL projectV2 payload."""
+    nodes = (
+        (((payload or {}).get("data") or {}).get("user") or {})
+        .get("projectV2", {})
+        .get("items", {})
+        .get("nodes", [])
+    )
+    results: list[dict[str, Any]] = []
+    for node in nodes or []:
+        if not isinstance(node, dict):
+            continue
+        status = ((node.get("fieldValueByName") or {}).get("name") or "").strip().lower()
+        if status != "spec":
+            continue
+        content = node.get("content") or {}
+        if not content.get("number"):
+            continue
+        if (content.get("state") or "OPEN").upper() != "OPEN":
+            continue
+        repo_name = ((content.get("repository") or {}).get("nameWithOwner") or "").lower()
+        if repo_name != repo.lower():
+            continue
+        results.append(
+            {
+                "number": int(content["number"]),
+                "title": content.get("title") or "",
+                "url": content.get("url") or "",
+            }
         )
-        return None
-    data = json.loads(proc.stdout or "{}")
-    for proj in data.get("projects", []):
-        if proj.get("title", "").strip().lower() == PROJECT_TITLE.lower():
-            state["project_number"] = int(proj["number"])
-            return int(proj["number"])
-    return None
+    return results
 
 
 def graphql_rate_limit_remaining() -> tuple[int | None, int | None]:
@@ -504,9 +558,9 @@ def graphql_rate_limit_remaining() -> tuple[int | None, int | None]:
 def fetch_spec_column_issues(state: dict[str, Any]) -> list[dict[str, Any]]:
     """Return open repo issues sitting in the 'Spec' column of Hinds Dashboard SDLC.
 
-    Throttled to at most once every HINDS_PROJECT_POLL_SECONDS (default 90s) and
-    automatically pauses when GraphQL remaining quota < 200 so REST PR transitions
-    keep running without exhausting GitHub's hourly GraphQL limit.
+    Uses a direct 1-point `gh api graphql` query against `user(login: $owner)`
+    (avoiding `gh project`'s flaky owner-type probe), throttled to once per
+    HINDS_PROJECT_POLL_SECONDS (default 90s) and paused if GraphQL quota < 200.
     """
     cache = state.setdefault("spec_issues_cache", {})
     now = time.time()
@@ -526,42 +580,24 @@ def fetch_spec_column_issues(state: dict[str, Any]) -> list[dict[str, Any]]:
         return list(cache.get("items") or [])
 
     proj_num = find_project_number(state)
-    if not proj_num:
-        return list(cache.get("items") or [])
     proc = run_cmd(
         [
             "gh",
-            "project",
-            "item-list",
-            str(proj_num),
-            "--owner",
-            OWNER,
-            "--limit",
-            "100",
-            "--format",
-            "json",
+            "api",
+            "graphql",
+            "-f",
+            f"query={PROJECT_ITEMS_QUERY}",
+            "-f",
+            f"owner={OWNER}",
+            "-F",
+            f"number={proj_num}",
         ]
     )
     if proc.returncode != 0:
-        print(f"[warn] gh project item-list failed: {proc.stderr.strip()}", file=sys.stderr)
+        print(f"[warn] Project GraphQL query failed: {proc.stderr.strip()}", file=sys.stderr)
         return list(cache.get("items") or [])
     data = json.loads(proc.stdout or "{}")
-    results: list[dict[str, Any]] = []
-    for item in data.get("items", []):
-        if (item.get("status") or "").strip().lower() != "spec":
-            continue
-        content = item.get("content") or {}
-        if content.get("type") != "Issue":
-            continue
-        if (content.get("repository") or "").lower() != REPO.lower():
-            continue
-        results.append(
-            {
-                "number": int(content["number"]),
-                "title": content.get("title") or item.get("title") or "",
-                "url": content.get("url") or "",
-            }
-        )
+    results = parse_project_spec_issues(data, repo=REPO)
     cache["checked_epoch"] = now
     cache["items"] = results
     return results
