@@ -1,5 +1,6 @@
 """FastAPI application for the Hinds Family Finance Dashboard backend."""
 
+import calendar
 import csv
 import io
 import math
@@ -3088,6 +3089,52 @@ def create_or_update_budget(budget: BudgetIn, conn: sqlite3.Connection = Depends
 
 
 LIABILITY_TYPES = {"credit", "loan"}
+_MONTH_PATTERN = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
+ASSET_GROUP_ORDER: tuple[tuple[str, str], ...] = (
+    ("cash", "Cash"),
+    ("investments", "Investments / Brokerage"),
+    ("retirement", "Retirement"),
+    ("property", "Property / Real Estate"),
+    ("other", "Other"),
+)
+ASSET_GROUP_BY_TYPE: dict[str, str] = {
+    "checking": "cash",
+    "savings": "cash",
+    "investment": "investments",
+    "retirement": "retirement",
+    "real_estate": "property",
+    "529": "other",
+    "insurance": "other",
+}
+
+
+def _month_end(month: str) -> date:
+    """Last calendar day of a YYYY-MM month."""
+    year = int(month[:4])
+    month_num = int(month[5:7])
+    return date(year, month_num, calendar.monthrange(year, month_num)[1])
+
+
+def _pct_change(delta: float, start: float) -> Optional[float]:
+    """Percent change using abs(start) so negative-to-less-negative is positive."""
+    if start == 0:
+        return None
+    return round((delta / abs(start)) * 100.0, 1) + 0.0
+
+
+def _display_balance(snap: Optional[dict], is_liability: bool) -> Optional[float]:
+    """Display balance rounded to cents; liabilities as positive amount owed."""
+    if snap is None:
+        return None
+    return _cents(abs(snap["balance"])) if is_liability else _cents(snap["balance"])
+
+
+def _snapshots_up_to(snapshots: list[dict], end_month: str) -> list[dict]:
+    """Filter snapshots to month <= end_month in (month, account_name) order."""
+    return sorted(
+        (s for s in snapshots if s["month"] <= end_month),
+        key=lambda s: (s["month"], s["account_name"]),
+    )
 
 
 def net_worth_value(s) -> float:
@@ -3121,73 +3168,222 @@ def net_worth_totals(latest: list) -> tuple[float, float, dict[str, float]]:
 
 @app.get("/api/networth")
 def list_networth(
-    month: Optional[str] = Query(None, description="Filter by a single YYYY-MM"),
-    start_month: Optional[str] = Query(None, description="Range start, YYYY-MM inclusive"),
-    end_month: Optional[str] = Query(None, description="Range end, YYYY-MM inclusive"),
+    month: Optional[str] = Query(
+        None, pattern=_MONTH_PATTERN, description="Filter by a single YYYY-MM"
+    ),
+    start_month: Optional[str] = Query(
+        None, pattern=_MONTH_PATTERN, description="Range start, YYYY-MM inclusive"
+    ),
+    end_month: Optional[str] = Query(
+        None, pattern=_MONTH_PATTERN, description="Range end, YYYY-MM inclusive"
+    ),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    query = """
-        SELECT n.*, a.name AS account_name, a.type AS account_type
-        FROM net_worth_snapshots n
-        JOIN accounts a ON a.id = n.account_id
-        WHERE 1=1
-    """
-    params: list = []
-    if month:
-        query += " AND n.month = ?"
-        params.append(month)
-    # YYYY-MM strings sort lexicographically in date order, so plain string
-    # comparison implements the inclusive range filter correctly.
-    if start_month:
-        query += " AND n.month >= ?"
-        params.append(start_month)
-    if end_month:
-        query += " AND n.month <= ?"
-        params.append(end_month)
-    query += " ORDER BY n.month, a.name"
-    rows = conn.execute(query, params).fetchall()
-    snapshots = [row_to_dict(r) for r in rows]
+    if month is not None and (start_month is not None or end_month is not None):
+        raise HTTPException(
+            status_code=422,
+            detail="month cannot be combined with start_month or end_month",
+        )
+    if start_month is not None and end_month is not None and start_month > end_month:
+        raise HTTPException(
+            status_code=422,
+            detail="start_month must be on or before end_month",
+        )
 
-    totals_by_month: dict[str, float] = {}
-    for s in snapshots:
-        totals_by_month[s["month"]] = totals_by_month.get(s["month"], 0.0) + net_worth_value(s)
+    today = date.today()
+    latest_at_end: dict[int, dict] = {}
+    latest_at_start: dict[int, dict] = {}
+    eff_start: Optional[str]
+    eff_end: Optional[str]
+    has_range = False
+    net_worth_by_month: list[dict] = []
 
-    net_worth_by_month = [
-        {"month": m, "net_worth": round(v, 2)} for m, v in sorted(totals_by_month.items())
-    ]
+    if month is not None:
+        # Legacy exact-month filter: no carry-forward and no change deltas.
+        rows = conn.execute(
+            """
+            SELECT n.*, a.name AS account_name, a.type AS account_type
+            FROM net_worth_snapshots n
+            JOIN accounts a ON a.id = n.account_id
+            WHERE n.month = ?
+            ORDER BY n.month, a.name
+            """,
+            (month,),
+        ).fetchall()
+        snapshots = [row_to_dict(r) for r in rows]
+        for s in snapshots:
+            latest_at_end[s["account_id"]] = s
+        eff_start = month
+        eff_end = month
+        ref_date = min(today, _month_end(month))
+        if latest_at_end:
+            a_m, l_m, _ = net_worth_totals(list(latest_at_end.values()))
+            net_worth_by_month.append({"month": month, "net_worth": _cents(a_m - l_m)})
+    else:
+        # Carry-forward mode: load all snapshots ordered by n.month, a.name so
+        # sums agree with _home_net_worth to the cent and skipped months never
+        # create artificial cliffs.
+        all_rows = conn.execute(
+            """
+            SELECT n.*, a.name AS account_name, a.type AS account_type
+            FROM net_worth_snapshots n
+            JOIN accounts a ON a.id = n.account_id
+            ORDER BY n.month, a.name
+            """
+        ).fetchall()
+        all_snapshots = [row_to_dict(r) for r in all_rows]
+        snapshots = [
+            s
+            for s in all_snapshots
+            if (start_month is None or s["month"] >= start_month)
+            and (end_month is None or s["month"] <= end_month)
+        ]
 
-    # Latest snapshot PER ACCOUNT within the queried range. Snapshots are
-    # ordered by month ASC, so later months overwrite earlier ones.
-    latest_by_account: dict[int, dict] = {}
-    for s in snapshots:
-        latest_by_account[s["account_id"]] = s
+        snapshots_up_to_end: list[dict] = []
+        if not all_snapshots:
+            eff_start = start_month
+            eff_end = end_month
+        else:
+            latest_db_month = max(s["month"] for s in all_snapshots)
+            if end_month is not None:
+                eff_end = end_month
+            elif start_month is not None and start_month > latest_db_month:
+                eff_end = start_month
+            else:
+                eff_end = latest_db_month
 
-    # Totals and per-type breakdown from each account's OWN most recent
-    # snapshot in the filtered result set. Previously this only summed
-    # snapshots matching one global latest month across all accounts, which
-    # silently dropped any account whose last snapshot was from an earlier
-    # month (e.g. a 401(k) last updated in 2026-11 vanished from totals
-    # because other accounts had 2026-12 snapshots).
+            snapshots_up_to_end = _snapshots_up_to(all_snapshots, eff_end)
+            if start_month is not None:
+                eff_start = start_month
+            elif snapshots_up_to_end:
+                eff_start = snapshots_up_to_end[0]["month"]
+            else:
+                eff_start = None
+
+        for s in snapshots_up_to_end:
+            latest_at_end[s["account_id"]] = s
+
+        has_range = eff_start is not None and eff_end is not None and eff_start < eff_end
+        if has_range and eff_start is not None:
+            for s in snapshots_up_to_end:
+                if s["month"] <= eff_start:
+                    latest_at_start[s["account_id"]] = s
+
+        series_months = {
+            s["month"] for s in snapshots_up_to_end if eff_start is None or s["month"] >= eff_start
+        }
+        if start_month is not None and any(s["month"] <= start_month for s in snapshots_up_to_end):
+            series_months.add(start_month)
+
+        running_latest: dict[int, dict] = {}
+        snap_idx = 0
+        total_snaps = len(snapshots_up_to_end)
+        for m in sorted(series_months):
+            while snap_idx < total_snaps and snapshots_up_to_end[snap_idx]["month"] <= m:
+                snap = snapshots_up_to_end[snap_idx]
+                running_latest[snap["account_id"]] = snap
+                snap_idx += 1
+            a_m, l_m, _ = net_worth_totals(list(running_latest.values()))
+            net_worth_by_month.append({"month": m, "net_worth": _cents(a_m - l_m)})
+
+        ref_date = today if end_month is None else min(today, _month_end(end_month))
+
+    # Totals and per-type breakdown from each account's carried-forward balance
+    # (or exact month in legacy `month=` mode).
     assets_total, liabilities_total, asset_totals_by_type = net_worth_totals(
-        list(latest_by_account.values())
+        list(latest_at_end.values())
     )
+    end_assets = _cents(assets_total)
+    end_liabilities = _cents(liabilities_total)
+    end_net_worth = _cents(assets_total - liabilities_total)
+    as_of_month = max(s["month"] for s in latest_at_end.values()) if latest_at_end else None
 
-    by_type = [{"type": t, "total": round(v, 2)} for t, v in sorted(asset_totals_by_type.items())]
+    change: dict[str, Optional[object]]
+    if has_range and latest_at_start:
+        sa, sl, _ = net_worth_totals(list(latest_at_start.values()))
+        start_assets = _cents(sa)
+        start_liabilities = _cents(sl)
+        start_net_worth = _cents(sa - sl)
+        assets_change = _cents(end_assets - start_assets)
+        liabilities_change = _cents(end_liabilities - start_liabilities)
+        net_worth_change = _cents(end_net_worth - start_net_worth)
+        change = {
+            "start_month": eff_start,
+            "end_month": eff_end,
+            "as_of_month": as_of_month,
+            "start_assets": start_assets,
+            "start_liabilities": start_liabilities,
+            "start_net_worth": start_net_worth,
+            "assets_change": assets_change,
+            "assets_change_pct": _pct_change(assets_change, start_assets),
+            "liabilities_change": liabilities_change,
+            "liabilities_change_pct": _pct_change(liabilities_change, start_liabilities),
+            "net_worth_change": net_worth_change,
+            "net_worth_change_pct": _pct_change(net_worth_change, start_net_worth),
+        }
+    else:
+        change = {
+            "start_month": eff_start,
+            "end_month": eff_end,
+            "as_of_month": as_of_month,
+            "start_assets": None,
+            "start_liabilities": None,
+            "start_net_worth": None,
+            "assets_change": None,
+            "assets_change_pct": None,
+            "liabilities_change": None,
+            "liabilities_change_pct": None,
+            "net_worth_change": None,
+            "net_worth_change_pct": None,
+        }
+
+    by_type = [{"type": t, "total": _cents(v)} for t, v in sorted(asset_totals_by_type.items())]
     if liabilities_total:
-        by_type.append({"type": "liabilities", "total": round(-liabilities_total, 2)})
+        by_type.append({"type": "liabilities", "total": _cents(-liabilities_total)})
+
+    group_end_totals = {key: 0.0 for key, _ in ASSET_GROUP_ORDER}
+    group_start_totals = {key: 0.0 for key, _ in ASSET_GROUP_ORDER}
+    group_has_start = {key: False for key, _ in ASSET_GROUP_ORDER}
+    group_counts = {key: 0 for key, _ in ASSET_GROUP_ORDER}
 
     # Per-account view covering EVERY account — including ones with zero
-    # snapshots in the queried range. Previously those were silently invisible
-    # on the Net Worth tab (the actual bug this fixes: checking, both credit
-    # cards, mortgage, brokerage, and all Harbor accounts had no snapshots and
-    # just vanished). Accounts without a snapshot get balance=null and
-    # needs_snapshot=true so the UI can show a "no balance on file" warning.
+    # snapshots in the queried range.
     account_rows = conn.execute(
         "SELECT id, name, type, owner, tax_treatment FROM accounts ORDER BY name"
     ).fetchall()
     accounts_view = []
     for a in account_rows:
-        snap = latest_by_account.get(a["id"])
+        is_liability = a["type"] in LIABILITY_TYPES
+        asset_group = None if is_liability else ASSET_GROUP_BY_TYPE[a["type"]]
+        end_snap = latest_at_end.get(a["id"])
+        balance = _display_balance(end_snap, is_liability)
+        needs_snapshot = end_snap is None
+        if end_snap is None:
+            snap_month = None
+            is_stale = False
+        else:
+            snap_month = end_snap["month"]
+            is_stale = (ref_date - _month_end(end_snap["month"])).days > 60
+
+        start_snap = latest_at_start.get(a["id"]) if has_range else None
+        start_balance = _display_balance(start_snap, is_liability)
+        snap_start_month = start_snap["month"] if start_snap is not None else None
+
+        if balance is not None and start_balance is not None:
+            change_amount: Optional[float] = _cents(balance - start_balance)
+            change_pct: Optional[float] = _pct_change(change_amount, start_balance)
+        else:
+            change_amount = None
+            change_pct = None
+
+        if asset_group is not None:
+            group_counts[asset_group] += 1
+            if balance is not None:
+                group_end_totals[asset_group] += balance
+            if has_range and start_balance is not None:
+                group_has_start[asset_group] = True
+                group_start_totals[asset_group] += start_balance
+
         accounts_view.append(
             {
                 "account_id": a["id"],
@@ -3195,9 +3391,41 @@ def list_networth(
                 "account_type": a["type"],
                 "owner": a["owner"],
                 "tax_treatment": a["tax_treatment"],
-                "balance": snap["balance"] if snap else None,
-                "month": snap["month"] if snap else None,
-                "needs_snapshot": snap is None,
+                "is_liability": is_liability,
+                "asset_group": asset_group,
+                "balance": balance,
+                "month": snap_month,
+                "needs_snapshot": needs_snapshot,
+                "is_stale": is_stale,
+                "start_balance": start_balance,
+                "start_month": snap_start_month,
+                "change_amount": change_amount,
+                "change_pct": change_pct,
+            }
+        )
+
+    asset_groups = []
+    for key, label in ASSET_GROUP_ORDER:
+        if group_counts[key] == 0:
+            continue
+        group_total = _cents(group_end_totals[key])
+        if has_range and group_has_start[key]:
+            group_start: Optional[float] = _cents(group_start_totals[key])
+            group_delta: Optional[float] = _cents(group_total - group_start)
+            group_pct: Optional[float] = _pct_change(group_delta, group_start)
+        else:
+            group_start = None
+            group_delta = None
+            group_pct = None
+        asset_groups.append(
+            {
+                "key": key,
+                "label": label,
+                "total": group_total,
+                "start_total": group_start,
+                "change_amount": group_delta,
+                "change_pct": group_pct,
+                "account_count": group_counts[key],
             }
         )
 
@@ -3211,12 +3439,14 @@ def list_networth(
     return {
         "snapshots": snapshots,
         "accounts": accounts_view,
+        "asset_groups": asset_groups,
         "net_worth_by_month": net_worth_by_month,
         "totals": {
-            "assets": round(assets_total, 2),
-            "liabilities": round(liabilities_total, 2),
-            "net_worth": round(assets_total - liabilities_total, 2),
+            "assets": end_assets,
+            "liabilities": end_liabilities,
+            "net_worth": end_net_worth,
         },
+        "change": change,
         "by_type": by_type,
         "unvested_equity_value": unvested_equity_value,
     }
