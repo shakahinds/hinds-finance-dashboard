@@ -4187,7 +4187,11 @@ def _validate_staged_sqlite(staged_path: Path) -> None:
 
 @app.get("/api/backup")
 def download_backup():
-    """Stream an atomic online SQLite snapshot of the active database."""
+    """Stream an atomic online SQLite snapshot of the active database.
+
+    Authentication is enforced by the global require_session HTTP middleware
+    ("/api/backup" is not in _AUTH_EXEMPT_PATHS).
+    """
     with tempfile.NamedTemporaryFile(prefix=".backup-", suffix=".db", delete=False) as tmp_file:
         tmp_path = Path(tmp_file.name)
     try:
@@ -4213,9 +4217,16 @@ def download_backup():
 async def restore_database(request: Request, response: Response):
     """Validate an uploaded SQLite backup and atomically replace the active DB.
 
+    Authentication is enforced by the global require_session HTTP middleware
+    ("/api/restore" is not in _AUTH_EXEMPT_PATHS), which populates
+    request.state.username.
+
     Parses request.form() directly instead of FastAPI's Form(...) so an empty
     PIN string ("") reaches authenticate() and returns 403 rather than 422.
     """
+    username = getattr(request.state, "username", None)
+    if not isinstance(username, str) or not username.strip():
+        raise HTTPException(status_code=401, detail="Authentication required")
     try:
         form = await request.form()
     except Exception:
@@ -4227,7 +4238,6 @@ async def restore_database(request: Request, response: Response):
         if not isinstance(upload, StarletteUploadFile) or not isinstance(pin, str):
             raise HTTPException(status_code=422, detail="Both file and pin are required")
 
-        username = request.state.username
         with closing(database.get_connection()) as auth_conn:
             pin_valid = authenticate(auth_conn, username, pin)
         if not pin_valid:
@@ -4327,7 +4337,11 @@ async def restore_database(request: Request, response: Response):
 
 @app.get("/api/report/plan")
 def get_plan_report(conn: sqlite3.Connection = Depends(get_db)):
-    """Single consistent snapshot for the printable Financial Plan Summary Report."""
+    """Single consistent snapshot for the printable Financial Plan Summary Report.
+
+    Authentication is enforced by the global require_session HTTP middleware
+    ("/api/report/plan" is not in _AUTH_EXEMPT_PATHS).
+    """
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     snap_rows = conn.execute(

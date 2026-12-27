@@ -1,11 +1,15 @@
 """Unit and integration tests for backup, restore, and printable plan report."""
 
+import asyncio
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
+from fastapi.responses import Response
 from starlette.datastructures import UploadFile as StarletteUploadFile
+from starlette.requests import Request
 
 import backend.database as database
 import backend.main as main_mod
@@ -446,3 +450,53 @@ def test_restore_rejects_malformed_multipart_with_422(client, test_db):
     assert resp.json()["detail"] == "Malformed multipart form data"
     assert not backups_dir.exists() or list(backups_dir.iterdir()) == []
     assert {p.name for p in db_dir.iterdir()} <= _allowed_db_files(db_path)
+
+
+def test_backup_restore_and_plan_report_require_authentication(client, test_db, tmp_path):
+    db_path = Path(test_db)
+    db_dir = db_path.parent
+    backups_dir = db_dir / "backups"
+
+    for path in ("/api/backup", "/api/restore", "/api/report/plan"):
+        assert path not in main_mod._AUTH_EXEMPT_PATHS
+
+    assert (
+        client.post(
+            "/api/accounts", json={"name": "Protected Checking", "type": "checking"}
+        ).status_code
+        == 200
+    )
+    valid_bytes = _snapshot_db(db_path, tmp_path / "valid.db")
+
+    client.cookies.clear()
+
+    r_backup = client.get("/api/backup")
+    assert r_backup.status_code == 401
+    assert r_backup.json()["detail"] == "Not authenticated"
+
+    r_restore = client.post(
+        "/api/restore",
+        files={"file": ("backup.db", valid_bytes, "application/x-sqlite3")},
+        data={"pin": TEST_PIN},
+    )
+    assert r_restore.status_code == 401
+    assert r_restore.json()["detail"] == "Not authenticated"
+
+    r_report = client.get("/api/report/plan")
+    assert r_report.status_code == 401
+    assert r_report.json()["detail"] == "Not authenticated"
+
+    assert not backups_dir.exists() or list(backups_dir.iterdir()) == []
+    assert {p.name for p in db_dir.iterdir()} <= _allowed_db_files(db_path)
+
+
+def test_restore_database_defensive_401_without_request_state_username():
+    sentinel = object()
+    for state_username in (sentinel, None, "", "   "):
+        req = Request({"type": "http", "method": "POST", "path": "/api/restore", "headers": []})
+        if state_username is not sentinel:
+            req.state.username = state_username
+        with pytest.raises(HTTPException) as exc_info:
+            asyncio.run(main_mod.restore_database(req, Response()))
+        assert exc_info.value.status_code == 401
+        assert exc_info.value.detail == "Authentication required"
