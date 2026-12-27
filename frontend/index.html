@@ -436,6 +436,24 @@
     .ret-seg-btn { padding: 0.35rem 0.55rem; font-size: 0.78rem; }
   }
 
+  /* ── Retirement: Stress Tests card ── */
+  .ret-stress-table-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
+  .ret-stress-table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 0.88rem; }
+  .ret-stress-table th, .ret-stress-table td { padding: 0.6rem 0.65rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  .ret-stress-table th.ret-stress-num, .ret-stress-table td.ret-stress-num { text-align: right; white-space: nowrap; }
+  .ret-stress-row-base { background: rgba(52, 152, 219, 0.08); }
+  .ret-stress-row { cursor: pointer; transition: background 0.15s; }
+  .ret-stress-row:hover { background: var(--bg); }
+  .ret-stress-row[aria-selected="true"] { background: rgba(52, 152, 219, 0.16); box-shadow: inset 3px 0 0 var(--accent); }
+  .ret-stress-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .ret-stress-status-funded { color: var(--good); font-weight: 600; }
+  .ret-stress-status-shortfall { color: var(--bad); font-weight: 600; }
+  .ret-stress-sub { font-size: 0.78rem; color: var(--muted); margin-top: 0.12rem; }
+  .ret-stress-guardrail-badge { display: inline-block; margin-top: 0.2rem; padding: 0.1rem 0.45rem; border-radius: 999px; font-size: 0.72rem; font-weight: 600; background: rgba(255, 159, 10, 0.18); color: #ff9f0a; border: 1px solid rgba(255, 159, 10, 0.45); }
+  .ret-stress-chart-title { font-size: 0.95rem; font-weight: 600; margin: 1.1rem 0 0.5rem; }
+  .ret-stress-chart-wrap { position: relative; width: 100%; overflow: hidden; }
+  .ret-stress-chart-wrap canvas { max-width: 100%; display: block; }
+
   /* ── Backup & Printable Plan Report ── */
   .report-card-header {
     display: flex; justify-content: space-between; align-items: center;
@@ -1430,6 +1448,30 @@
           <canvas id="retirement-income-tax-chart" height="300"></canvas>
         </div>
         <p class="file-hint" id="ret-income-chart-note" hidden></p>
+      </div>
+
+      <div class="card" id="ret-stress-card">
+        <h2 style="margin:0 0 0.35rem;">🧪 Stress Tests</h2>
+        <p class="file-hint" id="ret-stress-subtitle" style="margin:0 0 0.85rem;"></p>
+        <p id="ret-stress-empty" class="empty-state" hidden></p>
+        <div id="ret-stress-content" hidden>
+          <div class="ret-stress-table-wrap">
+            <table class="ret-stress-table">
+              <thead><tr>
+                <th>Scenario</th>
+                <th>Status / Shortfall Age</th>
+                <th class="ret-stress-num">Ending Balance (today's $)</th>
+                <th class="ret-stress-num">MC Success %</th>
+                <th class="ret-stress-num">Delta vs. Base Plan</th>
+              </tr></thead>
+              <tbody id="ret-stress-tbody"></tbody>
+            </table>
+          </div>
+          <div class="ret-stress-chart-title" id="ret-stress-chart-title"></div>
+          <div class="ret-stress-chart-wrap">
+            <canvas id="retirement-stress-chart" height="280"></canvas>
+          </div>
+        </div>
       </div>
 
       <div class="card">
@@ -3910,6 +3952,9 @@
   let retIncomeRange = 'all';       // 'all' | 'retirement'
   let retIncomeShowConv = true;
   let retIncomePrevHadConv = false;
+  let stressTestsData = null;
+  let selectedStressScenarioId = 'year1_crash';
+  let stressFetchSeq = 0;
   const RET_DEFAULT_PEOPLE = [{ name: 'Shaka' }, { name: 'Candy' }];
   const fmt0 = v => `$${Math.round(v).toLocaleString()}`;
   // Ages in a projection row, '—' once a person is past their plan-to age.
@@ -3951,9 +3996,13 @@
         document.getElementById('ret-conv-bracket').value = String(data.roth_conversion_bracket_pct);
         document.getElementById('ret-conv-stop').value = data.roth_conversion_stop_age ?? '';
         renderRetirementProjection(data);
+        loadRetirementStressTests();
       } else {
         retirementData = null;
         renderRetirementIncomeTaxChart(null);
+        stressFetchSeq++;
+        stressTestsData = null;
+        renderRetirementStressTests(null);
       }
     } catch (e) { /* toast already shown */ }
   }
@@ -4698,6 +4747,264 @@
     }).join('');
   }
 
+  function setRetirementStressEmpty(message) {
+    document.getElementById('ret-stress-content').hidden = true;
+    document.getElementById('ret-stress-subtitle').textContent = '';
+    const emptyEl = document.getElementById('ret-stress-empty');
+    emptyEl.textContent = message;
+    emptyEl.hidden = false;
+    destroyChart('retirement-stress-chart');
+  }
+
+  async function loadRetirementStressTests() {
+    const seq = ++stressFetchSeq;
+    setRetirementStressEmpty('Running stress tests…');
+    try {
+      const data = await apiFetch(`${API}/retirement/stress-tests`);
+      if (seq !== stressFetchSeq) return;
+      stressTestsData = data;
+      renderRetirementStressTests(data);
+    } catch (e) {
+      if (seq !== stressFetchSeq) return;
+      stressTestsData = null;
+      setRetirementStressEmpty('Unable to load stress tests.');
+    }
+  }
+
+  function stressAliveAgesList(agesObj, data, isLongevity) {
+    if (!agesObj) return [];
+    const names = (data && Array.isArray(data.people_names) && data.people_names.length)
+      ? data.people_names
+      : Object.keys(agesObj);
+    const lifeExpByName = {};
+    if (retirementData && Array.isArray(retirementData.people)) {
+      for (const p of retirementData.people) {
+        lifeExpByName[p.name] = p.life_expectancy + (isLongevity ? 5 : 0);
+      }
+    }
+    return names
+      .filter(name => agesObj[name] != null)
+      .map(name => {
+        const age = agesObj[name];
+        const maxAge = lifeExpByName[name];
+        return { name, age, alive: maxAge == null || age <= maxAge };
+      });
+  }
+
+  function formatStressAgesText(agesObj, data, isLongevity) {
+    return stressAliveAgesList(agesObj, data, isLongevity)
+      .filter(x => x.alive)
+      .map(x => `${x.name} ${x.age}`)
+      .join(' / ');
+  }
+
+  function formatStressAgesSlash(agesObj, data, isLongevity) {
+    return stressAliveAgesList(agesObj, data, isLongevity)
+      .map(x => x.alive ? String(x.age) : '—')
+      .join('/');
+  }
+
+  function formatGuardrailBadge(n) {
+    if (!n || n <= 0) return '';
+    return `<div class="ret-stress-guardrail-badge">Guardrail: ${n} ${n === 1 ? 'yr' : 'yrs'}</div>`;
+  }
+
+  function formatStressDelta(dollarDelta, mcDelta) {
+    const dollarHtml = Math.abs(dollarDelta) < 0.5
+      ? '<span style="color:var(--muted);">—</span>'
+      : `<span style="color:${dollarDelta > 0 ? 'var(--good)' : 'var(--bad)'};">${dollarDelta > 0 ? '+' : '−'}${fmt0(Math.abs(dollarDelta))}</span>`;
+    let mcHtml = '';
+    if (mcDelta != null) {
+      mcHtml = Math.abs(mcDelta) < 0.05
+        ? '<div class="ret-stress-sub">0.0 pp</div>'
+        : `<div class="ret-stress-sub">${mcDelta > 0 ? '+' : '−'}${Math.abs(mcDelta).toFixed(1)} pp</div>`;
+    }
+    return `${dollarHtml}${mcHtml}`;
+  }
+
+  function renderRetirementStressTests(data) {
+    if (!data) {
+      setRetirementStressEmpty('Save a retirement plan above to run stress tests.');
+      return;
+    }
+    if (!data.drawdown_configured || !Array.isArray(data.scenarios) || !data.scenarios.length) {
+      setRetirementStressEmpty('Set a monthly retirement spending goal above and save to run stress tests.');
+      return;
+    }
+    const existing = data.scenarios.find(s => s.id === selectedStressScenarioId);
+    if (!existing) {
+      const y1 = data.scenarios.find(s => s.id === 'year1_crash');
+      selectedStressScenarioId = y1 ? y1.id : data.scenarios[0].id;
+    }
+    const selected = data.scenarios.find(s => s.id === selectedStressScenarioId);
+
+    const subtitleEl = document.getElementById('ret-stress-subtitle');
+    const baseNote = "Click any scenario row to overlay its balance trajectory against the Base Plan in today's dollars.";
+    subtitleEl.textContent = data.guardrail_configured
+      ? `Guardrails active: ${data.guardrail_cut_pct}% spending cut if portfolio drops ${data.guardrail_trigger_pct}% below retirement value. ${baseNote}`
+      : baseNote;
+
+    document.getElementById('ret-stress-empty').hidden = true;
+    document.getElementById('ret-stress-content').hidden = false;
+
+    const base = data.base;
+    const baseAgesText = base.depletion_ages ? formatStressAgesText(base.depletion_ages, data, false) : '';
+    const baseStatusHtml = base.depletion_year != null
+      ? `<div class="ret-stress-status-shortfall">Shortfall ${base.depletion_year}</div>${baseAgesText ? `<div class="ret-stress-sub">${escapeHtml(baseAgesText)}</div>` : ''}`
+      : `<div class="ret-stress-status-funded">Funded through ${base.plan_end_year}</div>`;
+    const baseMcText = base.mc_success_pct == null ? '—' : `${base.mc_success_pct.toFixed(1)}%`;
+
+    const baseRowHtml = `<tr class="ret-stress-row-base">
+      <td><strong>Base Plan</strong><div class="ret-stress-sub">Current saved assumptions</div></td>
+      <td>${baseStatusHtml}${formatGuardrailBadge(base.guardrail_years)}</td>
+      <td class="ret-stress-num">${fmt0(base.ending_balance_real)}</td>
+      <td class="ret-stress-num">${baseMcText}</td>
+      <td class="ret-stress-num"><span style="color:var(--muted);">—</span></td>
+    </tr>`;
+
+    const scenarioRowsHtml = data.scenarios.map(s => {
+      const isLongevity = s.id === 'longevity_shock';
+      const isSelected = s.id === selectedStressScenarioId;
+      const agesText = s.depletion_ages ? formatStressAgesText(s.depletion_ages, data, isLongevity) : '';
+      const statusHtml = s.status === 'shortfall'
+        ? `<div class="ret-stress-status-shortfall">Shortfall ${s.depletion_year}</div>${agesText ? `<div class="ret-stress-sub">${escapeHtml(agesText)}</div>` : ''}`
+        : `<div class="ret-stress-status-funded">Funded through ${s.plan_end_year}</div>`;
+      const mcText = s.mc_success_pct == null ? '—' : `${s.mc_success_pct.toFixed(1)}%`;
+      const sid = escapeHtml(s.id);
+      return `<tr class="ret-stress-row" data-scenario-id="${sid}" tabindex="0" role="button" aria-selected="${isSelected ? 'true' : 'false'}" onclick="selectRetirementStressScenario('${sid}')" onkeydown="onStressRowKeydown(event, '${sid}')">
+        <td><strong>${escapeHtml(s.name)}</strong><div class="ret-stress-sub">${escapeHtml(s.description)}</div></td>
+        <td>${statusHtml}${formatGuardrailBadge(s.guardrail_years)}</td>
+        <td class="ret-stress-num">${fmt0(s.ending_balance_real)}</td>
+        <td class="ret-stress-num">${mcText}</td>
+        <td class="ret-stress-num">${formatStressDelta(s.ending_balance_delta_real, s.mc_success_delta_pct)}</td>
+      </tr>`;
+    }).join('');
+
+    document.getElementById('ret-stress-tbody').innerHTML = baseRowHtml + scenarioRowsHtml;
+    renderRetirementStressChart(data, selected);
+  }
+
+  function selectRetirementStressScenario(scenarioId) {
+    selectedStressScenarioId = scenarioId;
+    if (!stressTestsData || !Array.isArray(stressTestsData.scenarios)) return;
+    document.querySelectorAll('#ret-stress-tbody .ret-stress-row').forEach(tr => {
+      tr.setAttribute('aria-selected', tr.getAttribute('data-scenario-id') === scenarioId ? 'true' : 'false');
+    });
+    const selected = stressTestsData.scenarios.find(s => s.id === scenarioId);
+    renderRetirementStressChart(stressTestsData, selected);
+  }
+
+  function onStressRowKeydown(event, scenarioId) {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      selectRetirementStressScenario(scenarioId);
+    }
+  }
+
+  function renderRetirementStressChart(data, scenario) {
+    if (!data || !scenario) {
+      destroyChart('retirement-stress-chart');
+      return;
+    }
+    document.getElementById('ret-stress-chart-title').textContent =
+      `Balance trajectory (today's $): Base Plan vs. ${scenario.name}`;
+    const baseByYear = new Map(data.base.trajectory.map(pt => [pt.year, pt]));
+    const scenByYear = new Map(scenario.trajectory.map(pt => [pt.year, pt]));
+    const years = [...new Set([...baseByYear.keys(), ...scenByYear.keys()])].sort((a, b) => a - b);
+    const isLongevity = scenario.id === 'longevity_shock';
+
+    const labels = years.map(y => {
+      const pt = scenByYear.get(y) || baseByYear.get(y);
+      const agesSlash = pt ? formatStressAgesSlash(pt.ages, data, isLongevity) : '';
+      return agesSlash ? `${y} (${agesSlash})` : String(y);
+    });
+
+    const datasets = [
+      {
+        label: 'Base Plan',
+        data: years.map(y => baseByYear.has(y) ? baseByYear.get(y).balance_real : null),
+        borderColor: '#3498db',
+        backgroundColor: 'rgba(52, 152, 219, 0.12)',
+        borderWidth: 2.5,
+        fill: true,
+        pointRadius: 0,
+        tension: 0.2,
+        spanGaps: false,
+      },
+      {
+        label: scenario.name,
+        data: years.map(y => scenByYear.has(y) ? scenByYear.get(y).balance_real : null),
+        borderColor: scenario.status === 'shortfall' ? '#ff453a' : '#ff9f0a',
+        borderDash: [6, 4],
+        borderWidth: 2.5,
+        fill: false,
+        pointRadius: 0,
+        tension: 0.2,
+        spanGaps: false,
+      },
+    ];
+
+    const markers = [];
+    if (scenario.depletion_year != null) {
+      const idx = years.indexOf(scenario.depletion_year);
+      if (idx >= 0) {
+        markers.push({ index: idx, label: `Shortfall (${scenario.depletion_year})`, color: '#ff453a' });
+      }
+    }
+    if (data.base.depletion_year != null && data.base.depletion_year !== scenario.depletion_year) {
+      const idx = years.indexOf(data.base.depletion_year);
+      if (idx >= 0) {
+        markers.push({ index: idx, label: `Base shortfall (${data.base.depletion_year})`, color: '#3498db' });
+      }
+    }
+
+    renderChart('retirement-stress-chart', {
+      type: 'line',
+      data: { labels, datasets },
+      options: {
+        responsive: true,
+        aspectRatio: 2.4,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          y: { ticks: { callback: v => fmtShort(v) } },
+          x: { ticks: { maxTicksLimit: 12 } },
+        },
+        plugins: {
+          legend: { display: true },
+          retMarkers: { markers },
+          tooltip: {
+            callbacks: {
+              title: items => {
+                const idx = items[0].dataIndex;
+                const y = years[idx];
+                const pt = scenByYear.get(y) || baseByYear.get(y);
+                const agesStr = pt ? formatStressAgesText(pt.ages, data, isLongevity) : '';
+                return agesStr ? `${y} (${agesStr})` : String(y);
+              },
+              label: c => c.raw == null ? null : `${c.dataset.label}: ${fmt0(c.raw)}`,
+              afterBody: items => {
+                const idx = items[0].dataIndex;
+                const y = years[idx];
+                const bPt = baseByYear.get(y);
+                const sPt = scenByYear.get(y);
+                const lines = [];
+                if (bPt && sPt) {
+                  const diff = sPt.balance_real - bPt.balance_real;
+                  const sign = diff > 0 ? '+' : diff < 0 ? '−' : '';
+                  lines.push(`Difference: ${sign}${fmt0(Math.abs(diff))} (today's $)`);
+                }
+                if (sPt && sPt.guardrail_triggered) lines.push('Guardrail active');
+                if (sPt && sPt.shortfall > 0) lines.push(`Shortfall: ${fmt0(sPt.shortfall)}`);
+                return lines;
+              },
+            },
+          },
+        },
+      },
+      plugins: [retMarkersPlugin],
+    });
+  }
+
   async function submitRetirement(event) {
     event.preventDefault();
     const statusEl = document.getElementById('ret-status');
@@ -4741,6 +5048,7 @@
       statusEl.className = 'status-msg success';
       renderPeopleForm(data.people);
       renderRetirementProjection(data);
+      loadRetirementStressTests();
       const accountsData = await apiFetch(`${API}/retirement/accounts`);
       renderRetirementAccounts(accountsData, data);
     } catch (e) {
