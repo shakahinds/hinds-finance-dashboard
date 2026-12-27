@@ -2430,11 +2430,11 @@ def list_holdings(
 _MONTH_PATTERN = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
 _ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _TRANSACTION_SORT_COLUMNS = {
-    "date": "t.date",
-    "description": "t.description COLLATE NOCASE",
-    "account": "a.name COLLATE NOCASE",
-    "category": "COALESCE(NULLIF(t.category, ''), 'Uncategorized') COLLATE NOCASE",
-    "amount": "t.amount",
+    "date": "date",
+    "description": "description COLLATE NOCASE",
+    "account": "account_name COLLATE NOCASE",
+    "category": "COALESCE(NULLIF(category, ''), 'Uncategorized') COLLATE NOCASE",
+    "amount": "amount",
 }
 _TRANSACTION_SORT_DIRS = {"asc": "ASC", "desc": "DESC"}
 _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@")
@@ -2495,26 +2495,48 @@ def _validate_iso_date(value: str, field: str) -> str:
     return value
 
 
-def _derive_transaction_type(
-    account_type: str,
-    amount: float,
-    category: Optional[str],
-    description: Optional[str],
-    income_categories: set[str],
-) -> Optional[str]:
-    counted = classify_transaction(
-        account_type, amount, category, description, income_categories, count_rental_costs=True
+def _derived_type_sql() -> tuple[str, list[str]]:
+    """Build a parameterized SQL CASE expression matching classify_transaction
+    (with count_rental_costs=True) plus the category == 'Transfer' fallback
+    for receiving transfer legs."""
+    reimb_keys = tuple(REIMBURSEMENT_CATEGORIES)
+    reimb_placeholders = ", ".join("?" for _ in reimb_keys)
+    card_pred = " OR ".join(
+        "INSTR(LOWER(COALESCE(t.description, '')), ?) > 0" for _ in _CARD_PAYMENT_TERMS
     )
-    if counted is not None:
-        return counted.kind
-    if category == "Transfer":
-        return TRANSFER
-    return None
+    person_pred = " OR ".join(
+        "INSTR(LOWER(COALESCE(t.description, '')), ?) > 0" for _ in _PERSON_PAYMENT_TERMS
+    )
+    eff_cat = f"COALESCE(NULLIF(t.category, ''), '{UNCATEGORIZED}')"
+    sql = f"""CASE
+        WHEN a.type IN ('checking', 'savings')
+             AND t.category IN (SELECT name FROM categories WHERE is_income = 1)
+             AND COALESCE(t.category, '') NOT IN ({reimb_placeholders})
+          THEN '{INCOME}'
+        WHEN a.type NOT IN ('checking', 'credit')
+          THEN CASE WHEN t.category = 'Transfer' THEN '{TRANSFER}' ELSE NULL END
+        WHEN {eff_cat} IN ({reimb_placeholders})
+          THEN '{SPENDING}'
+        WHEN {eff_cat} IN (SELECT name FROM categories WHERE is_income = 1)
+          THEN CASE WHEN t.category = 'Transfer' THEN '{TRANSFER}' ELSE NULL END
+        WHEN a.type = 'checking' AND t.amount > 0
+          THEN CASE WHEN t.category = 'Transfer' THEN '{TRANSFER}' ELSE NULL END
+        WHEN ({card_pred}) OR (t.category = 'Transfer' AND NOT ({person_pred}))
+          THEN '{TRANSFER}'
+        ELSE '{SPENDING}'
+    END"""
+    params = [
+        *reimb_keys,
+        *reimb_keys,
+        *_CARD_PAYMENT_TERMS,
+        *_PERSON_PAYMENT_TERMS,
+    ]
+    return sql, params
 
 
 def _query_transactions(
     conn: sqlite3.Connection, params: _TransactionQueryParams
-) -> list[tuple[sqlite3.Row, Optional[str]]]:
+) -> list[sqlite3.Row]:
     start_date = (
         _validate_iso_date(params.start_date, "start_date")
         if params.start_date is not None
@@ -2543,66 +2565,67 @@ def _query_transactions(
             status_code=422, detail="min_amount must be less than or equal to max_amount"
         )
 
-    query = (
-        "SELECT t.id, t.account_id, a.name AS account_name, a.type AS account_type, "
-        "t.date, t.description, t.amount, t.category, t.import_batch_id "
-        "FROM transactions t "
-        "JOIN accounts a ON a.id = t.account_id "
-        "WHERE 1=1"
-    )
-    sql_params: list = []
+    where_clauses: list[str] = []
+    where_params: list = []
 
     if params.month is not None:
         m_start, m_end = _month_range(params.month)
-        query += " AND t.date >= ? AND t.date < ?"
-        sql_params.extend([m_start, m_end])
+        where_clauses.append("t.date >= ? AND t.date < ?")
+        where_params.extend([m_start, m_end])
     if start_date is not None:
-        query += " AND t.date >= ?"
-        sql_params.append(start_date)
+        where_clauses.append("t.date >= ?")
+        where_params.append(start_date)
     if end_date is not None:
-        query += " AND t.date <= ?"
-        sql_params.append(end_date)
+        where_clauses.append("t.date <= ?")
+        where_params.append(end_date)
     if params.account_id is not None:
-        query += " AND t.account_id = ?"
-        sql_params.append(params.account_id)
+        where_clauses.append("t.account_id = ?")
+        where_params.append(params.account_id)
     if params.category:
         if params.category == UNCATEGORIZED:
-            query += " AND (t.category = ? OR t.category IS NULL OR t.category = '')"
-            sql_params.append(UNCATEGORIZED)
+            where_clauses.append("(t.category = ? OR t.category IS NULL OR t.category = '')")
+            where_params.append(UNCATEGORIZED)
         else:
-            query += " AND t.category = ?"
-            sql_params.append(params.category)
+            where_clauses.append("t.category = ?")
+            where_params.append(params.category)
     q_clean = params.q.strip() if params.q is not None else ""
     if q_clean:
         escaped = q_clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        query += " AND LOWER(t.description) LIKE LOWER(?) ESCAPE '\\'"
-        sql_params.append(f"%{escaped}%")
+        where_clauses.append("LOWER(t.description) LIKE LOWER(?) ESCAPE '\\'")
+        where_params.append(f"%{escaped}%")
     if params.min_amount is not None:
-        query += " AND ABS(t.amount) >= ?"
-        sql_params.append(params.min_amount)
+        where_clauses.append("ABS(t.amount) >= ?")
+        where_params.append(params.min_amount)
     if params.max_amount is not None:
-        query += " AND ABS(t.amount) <= ?"
-        sql_params.append(params.max_amount)
+        where_clauses.append("ABS(t.amount) <= ?")
+        where_params.append(params.max_amount)
 
+    derived_sql, derived_params = _derived_type_sql()
+    where_sql = f" WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+    outer_where = ""
+    outer_params: list = []
+    if params.tx_type != "all":
+        outer_where = " WHERE derived_type = ?"
+        outer_params.append(params.tx_type)
     sort_expr = _TRANSACTION_SORT_COLUMNS[params.sort_by]
     sort_dir_sql = _TRANSACTION_SORT_DIRS[params.sort_dir]
-    query += f" ORDER BY {sort_expr} {sort_dir_sql}, t.id {sort_dir_sql}"
-
-    rows = conn.execute(query, sql_params).fetchall()
-    income_categories = _income_categories(conn)
-    results: list[tuple[sqlite3.Row, Optional[str]]] = []
-    for row in rows:
-        derived = _derive_transaction_type(
-            row["account_type"],
-            row["amount"],
-            row["category"],
-            row["description"],
-            income_categories,
-        )
-        if params.tx_type != "all" and derived != params.tx_type:
-            continue
-        results.append((row, derived))
-    return results
+    query = (
+        "WITH classified AS ("
+        "SELECT t.id, t.account_id, a.name AS account_name, a.type AS account_type, "
+        "t.date, t.description, t.amount, t.category, t.import_batch_id, "
+        f"{derived_sql} AS derived_type "
+        "FROM transactions t "
+        "JOIN accounts a ON a.id = t.account_id"
+        f"{where_sql}"
+        ") "
+        "SELECT id, account_id, account_name, account_type, "
+        "date, description, amount, category, import_batch_id, derived_type "
+        "FROM classified"
+        f"{outer_where} "
+        f"ORDER BY {sort_expr} {sort_dir_sql}, id {sort_dir_sql}"
+    )
+    sql_params = [*derived_params, *where_params, *outer_params]
+    return conn.execute(query, sql_params).fetchall()
 
 
 def _sanitize_csv_cell(value: Optional[str]) -> str:
@@ -2617,9 +2640,15 @@ def _sanitize_csv_cell(value: Optional[str]) -> str:
 def _export_filename(
     month: Optional[str], start_date: Optional[str], end_date: Optional[str]
 ) -> str:
-    if month is not None:
+    """Return the Spec 019 CSV export filename.
+
+    Uses ``month`` when present, ``start_date`` and ``end_date`` when both are
+    provided without ``month``, and falls back to ``transactions.csv`` for
+    unbounded or partial date ranges (only one of ``start_date`` / ``end_date``).
+    """
+    if month:
         return f"transactions-{month}.csv"
-    if start_date is not None and end_date is not None:
+    if start_date and end_date:
         return f"transactions-{start_date}-to-{end_date}.csv"
     return "transactions.csv"
 
@@ -2653,7 +2682,7 @@ def list_transactions(
             category=r["category"],
             import_batch_id=r["import_batch_id"],
         )
-        for r, _ in rows
+        for r in rows
     ]
 
 
@@ -2668,7 +2697,7 @@ def export_transactions(
     writer.writerow(
         ["date", "description", "account_name", "account_type", "category", "type", "amount"]
     )
-    for r, derived_type in rows:
+    for r in rows:
         writer.writerow(
             [
                 _sanitize_csv_cell(r["date"]),
@@ -2676,7 +2705,7 @@ def export_transactions(
                 _sanitize_csv_cell(r["account_name"]),
                 _sanitize_csv_cell(r["account_type"]),
                 _sanitize_csv_cell(r["category"]),
-                _sanitize_csv_cell(derived_type),
+                _sanitize_csv_cell(r["derived_type"]),
                 f"{_cents(r['amount']):.2f}",
             ]
         )
@@ -2779,10 +2808,22 @@ def spending_summary(
 # Card payments and moves between the household's own accounts are not
 # spending; person-to-person payments (Zelle "Payment To …", Apple Cash,
 # Cash App, Venmo) are, even when categorized Transfer.
-_CARD_PAYMENT_RE = re.compile(
-    r"payment to metro card|card ending|payment thank you|autopay|automatic payment", re.I
+_CARD_PAYMENT_TERMS = (
+    "payment to metro card",
+    "card ending",
+    "payment thank you",
+    "autopay",
+    "automatic payment",
 )
-_PERSON_PAYMENT_RE = re.compile(r"payment to |zelle|apple cash sent|cash app|venmo", re.I)
+_PERSON_PAYMENT_TERMS = (
+    "payment to ",
+    "zelle",
+    "apple cash sent",
+    "cash app",
+    "venmo",
+)
+_CARD_PAYMENT_RE = re.compile("|".join(re.escape(t) for t in _CARD_PAYMENT_TERMS), re.I)
+_PERSON_PAYMENT_RE = re.compile("|".join(re.escape(t) for t in _PERSON_PAYMENT_TERMS), re.I)
 # Accounts whose transactions are the household's own money in and out.
 _BANK_TYPES_SQL = "('checking', 'savings', 'credit')"
 MORTGAGE_CATEGORY = "Rent/Mortgage"

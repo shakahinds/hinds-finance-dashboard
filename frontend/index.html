@@ -1510,8 +1510,18 @@
     const txAcct = document.getElementById('tx-account');
     if (txAcct) {
       const prev = txAcct.value;
-      txAcct.innerHTML = '<option value="">All accounts</option>' +
-        accounts.map(a => `<option value="${a.id}">${escapeHtml(accountDisplayName(a))}</option>`).join('');
+      const frag = document.createDocumentFragment();
+      const allOpt = document.createElement('option');
+      allOpt.value = '';
+      allOpt.textContent = 'All accounts';
+      frag.appendChild(allOpt);
+      for (const a of accounts) {
+        const opt = document.createElement('option');
+        opt.value = String(a.id);
+        opt.textContent = accountDisplayName(a);
+        frag.appendChild(opt);
+      }
+      txAcct.replaceChildren(frag);
       if (accounts.some(a => String(a.id) === prev)) txAcct.value = prev;
     }
   }
@@ -1520,8 +1530,18 @@
     const txCat = document.getElementById('tx-category');
     if (!txCat) return;
     const prev = txCat.value;
-    txCat.innerHTML = '<option value="">All categories</option>' +
-      categories.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join('');
+    const frag = document.createDocumentFragment();
+    const allOpt = document.createElement('option');
+    allOpt.value = '';
+    allOpt.textContent = 'All categories';
+    frag.appendChild(allOpt);
+    for (const c of categories) {
+      const opt = document.createElement('option');
+      opt.value = c.name;
+      opt.textContent = c.name;
+      frag.appendChild(opt);
+    }
+    txCat.replaceChildren(frag);
     if (categories.some(c => c.name === prev)) txCat.value = prev;
   }
 
@@ -1905,14 +1925,21 @@
     return cents / 100;
   }
 
-  function buildRowCategoryOptions(rawCategory) {
-    const selected = rawCategory ? rawCategory : 'Uncategorized';
+  function buildRowCategorySelect(txn) {
+    const selected = txn.category ? txn.category : 'Uncategorized';
     const names = categories.map(c => c.name);
     if (!names.includes(selected)) names.push(selected);
-    return names.map(name => {
-      const esc = escapeHtml(name);
-      return `<option value="${esc}"${name === selected ? ' selected' : ''}>${esc}</option>`;
-    }).join('');
+    const select = document.createElement('select');
+    for (const name of names) {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      opt.selected = name === selected;
+      select.appendChild(opt);
+    }
+    select.value = selected;
+    select.addEventListener('change', () => patchTransactionCategory(txn.id, select.value));
+    return select;
   }
 
   function updateTransactionSortHeaders() {
@@ -1988,25 +2015,37 @@
     const start = (txPage - 1) * TX_PAGE_SIZE;
     const slice = txAllRows.slice(start, start + TX_PAGE_SIZE);
 
-    tbody.innerHTML = slice.map(t => {
+    const frag = document.createDocumentFragment();
+    for (const t of slice) {
       const acctName = t.account_name != null
         ? t.account_name
         : ((accounts.find(a => a.id === t.account_id) || {}).name || t.account_id);
-      const amountClass = t.amount < 0 ? 'amount-neg' : 'amount-pos';
-      return `
-        <tr>
-          <td>${escapeHtml(t.date)}</td>
-          <td>${escapeHtml(t.description)}</td>
-          <td>${escapeHtml(acctName)}</td>
-          <td class="${amountClass}">${cfMoney(t.amount)}</td>
-          <td>
-            <select onchange="patchTransactionCategory(${t.id}, this.value)">
-              ${buildRowCategoryOptions(t.category)}
-            </select>
-          </td>
-        </tr>
-      `;
-    }).join('');
+      const tr = document.createElement('tr');
+
+      const dateTd = document.createElement('td');
+      dateTd.textContent = t.date;
+      tr.appendChild(dateTd);
+
+      const descTd = document.createElement('td');
+      descTd.textContent = t.description;
+      tr.appendChild(descTd);
+
+      const acctTd = document.createElement('td');
+      acctTd.textContent = String(acctName);
+      tr.appendChild(acctTd);
+
+      const amtTd = document.createElement('td');
+      amtTd.className = t.amount < 0 ? 'amount-neg' : 'amount-pos';
+      amtTd.textContent = cfMoney(t.amount);
+      tr.appendChild(amtTd);
+
+      const catTd = document.createElement('td');
+      catTd.appendChild(buildRowCategorySelect(t));
+      tr.appendChild(catTd);
+
+      frag.appendChild(tr);
+    }
+    tbody.replaceChildren(frag);
 
     if (totalPages > 1) {
       paginationEl.hidden = false;
@@ -2105,7 +2144,7 @@
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(objUrl);
+      setTimeout(() => URL.revokeObjectURL(objUrl), 0);
     } catch (e) {
       console.error('CSV export error:', e);
       showToast('⚠️ Could not export transactions.');
