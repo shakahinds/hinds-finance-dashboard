@@ -492,6 +492,57 @@ class RetirementAccountsOut(BaseModel):
     has_linked_accounts: bool
 
 
+class StressTestTrajectoryPoint(BaseModel):
+    year: int
+    ages: dict[str, int]
+    balance_real: float
+    balance: float
+    shortfall: float
+    guardrail_triggered: bool
+
+
+class StressTestBaseOut(BaseModel):
+    ending_balance_real: float
+    ending_balance: float
+    plan_end_year: int
+    first_drawdown_year: Optional[int] = None
+    depletion_year: Optional[int] = None
+    depletion_ages: Optional[dict[str, int]] = None
+    guardrail_years: int
+    mc_success_pct: Optional[float] = None
+    mc_runs: Optional[int] = None
+    trajectory: list[StressTestTrajectoryPoint]
+
+
+class StressTestScenarioOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    status: str
+    plan_end_year: int
+    depletion_year: Optional[int] = None
+    depletion_ages: Optional[dict[str, int]] = None
+    ending_balance_real: float
+    ending_balance: float
+    ending_balance_delta_real: float
+    guardrail_years: int
+    mc_success_pct: Optional[float] = None
+    mc_success_delta_pct: Optional[float] = None
+    trajectory: list[StressTestTrajectoryPoint]
+
+
+class RetirementStressTestsOut(BaseModel):
+    drawdown_configured: bool
+    guardrail_configured: bool
+    guardrail_cut_pct: float
+    guardrail_trigger_pct: float
+    inflation_pct: float
+    annual_return_pct: float
+    people_names: list[str]
+    base: StressTestBaseOut
+    scenarios: list[StressTestScenarioOut]
+
+
 class EquityGrantEntry(BaseModel):
     id: int
     award_year: int
@@ -827,6 +878,21 @@ _FLOW_KEYS = (
 )
 
 
+def _cumulative_inflation(
+    years: int,
+    inflation_pct: float,
+    annual_inflations: Optional[list[float]] = None,
+) -> list[float]:
+    infl = 1 + inflation_pct / 100.0
+    if annual_inflations is None:
+        return [infl**i for i in range(years + 1)]
+    cum = [1.0]
+    for idx in range(years):
+        rate = annual_inflations[idx] if idx < len(annual_inflations) else inflation_pct
+        cum.append(cum[-1] * (1 + rate / 100.0))
+    return cum
+
+
 def compute_projection(
     people: list[dict],
     pretax_by_person: dict[str, float],
@@ -854,6 +920,9 @@ def compute_projection(
     annual_returns: Optional[list[float]] = None,
     this_year: Optional[int] = None,
     mc_only: bool = False,
+    annual_inflations: Optional[list[float]] = None,
+    ss_cut_pct: float = 0.0,
+    ss_cut_start_year: Optional[int] = None,
 ) -> list:
     """Deterministic year-by-year household projection from today until the
     last person reaches their life expectancy.
@@ -935,6 +1004,8 @@ def compute_projection(
     health_infl = 1 + healthcare_inflation_pct / 100.0
     years = max(max(p["life_expectancy"] - a for p, a in zip(people, cur_age)), 0)
     returns = annual_returns if annual_returns is not None else [annual_return_pct] * years
+    cum_infl = _cumulative_inflation(years, inflation_pct, annual_inflations)
+    base_tax_scale = infl ** max(this_year - TAX_BASE_YEAR, 0)
 
     def row(i: int, ages: list[int], phase: str, flows: dict) -> dict:
         total = sum(pretax) + sum(roth) + taxable
@@ -944,7 +1015,7 @@ def compute_projection(
             "ages": dict(zip(names, ages)),
             "phase": phase,
             "balance": round(total, 2),
-            "balance_real": round(total / infl**i, 2),
+            "balance_real": round(total / cum_infl[i], 2),
             "pretax_balance": round(sum(pretax), 2),
             "roth_balance": round(sum(roth), 2),
             "taxable_balance": round(taxable, 2),
@@ -976,12 +1047,19 @@ def compute_projection(
                 roth[s] += roth[k]
                 pretax[k] = roth[k] = 0.0
         status = "mfj" if len(survivors) >= 2 else "single"
-        scale = infl ** max(this_year + i - TAX_BASE_YEAR, 0)
+        if annual_inflations is None:
+            scale = infl ** max(this_year + i - TAX_BASE_YEAR, 0)
+        elif this_year + i <= TAX_BASE_YEAR:
+            scale = 1.0
+        elif this_year >= TAX_BASE_YEAR:
+            scale = base_tax_scale * cum_infl[i]
+        else:
+            scale = cum_infl[i] / cum_infl[TAX_BASE_YEAR - this_year]
         working = [alive[k] and ages[k] <= people[k]["retirement_age"] for k in range(n)]
         retired = [alive[k] and not working[k] for k in range(n)]
         retired_year = all(retired[k] for k in survivors) if survivors else False
         in_drawdown = retired_year and retirement_spending_monthly is not None
-        t = infl ** (i - 1)  # flows happen at the start of the year
+        t = cum_infl[i - 1]  # flows happen at the start of the year
         flags: list[str] = []
 
         healthcare = sum(
@@ -991,7 +1069,7 @@ def compute_projection(
         )
         guardrail = False
         if in_drawdown and guardrail_cut_pct > 0:
-            start_real = (sum(pretax) + sum(roth) + taxable) / infl ** (i - 1)
+            start_real = (sum(pretax) + sum(roth) + taxable) / t
             if guardrail_start is None:
                 guardrail_start = start_real
             guardrail = start_real < guardrail_start * (1 - guardrail_trigger_pct / 100.0)
@@ -1012,6 +1090,8 @@ def compute_projection(
             and people[k].get("ss_monthly_benefit")
             and ages[k] >= people[k]["ss_claim_age"]
         )
+        if ss_cut_pct > 0 and (ss_cut_start_year is None or this_year + i >= ss_cut_start_year):
+            ss *= 1.0 - ss_cut_pct / 100.0
 
         rmd_total = 0.0
         for k in range(n):
@@ -1157,7 +1237,7 @@ def compute_projection(
 
         if mc_only:
             total = sum(pretax) + sum(roth) + taxable
-            rows.append((this_year + i, round(total / infl**i, 2), round(shortfall, 2) > 0))
+            rows.append((this_year + i, round(total / cum_infl[i], 2), round(shortfall, 2) > 0))
             continue
 
         total_spendable_income = (
@@ -1225,10 +1305,11 @@ def summarize_projection(
     inflation_pct: float,
     capital_gains_tax_rate_pct: float,
     heir_tax_rate_pct: float,
+    annual_inflations: Optional[list[float]] = None,
 ) -> dict:
-    """Headline results; totals are in today's dollars (row i ÷ inflation^i)."""
-    infl = 1 + inflation_pct / 100.0
-    real = lambda key: [r[key] / infl**i for i, r in enumerate(rows)]
+    """Headline results; totals are in today's dollars (row i ÷ cum_infl[i])."""
+    cum_infl = _cumulative_inflation(max(len(rows) - 1, 0), inflation_pct, annual_inflations)
+    real = lambda key: [r[key] / cum_infl[i] for i, r in enumerate(rows)]
     first_dd = next((i for i, r in enumerate(rows) if r["phase"] == "drawdown"), None)
     at_retirement = rows[first_dd - 1] if first_dd else None
     depleted = next((r for r in rows if r["shortfall"] > 0), None)
@@ -1258,7 +1339,7 @@ def summarize_projection(
         "guardrail_years": sum(any(f.startswith("Guardrail") for f in r["flags"]) for r in rows),
         "after_tax_wealth_at_plan_end_real": round(
             after_tax_wealth(end, capital_gains_tax_rate_pct, heir_tax_rate_pct)
-            / infl ** (len(rows) - 1),
+            / cum_infl[len(rows) - 1],
             2,
         ),
     }
@@ -1278,13 +1359,15 @@ def _freeze_projection_value(val):
     return val
 
 
-@lru_cache(maxsize=128)
+@lru_cache(maxsize=256)
 def _run_monte_carlo_cached(
     frozen_kwargs: tuple,
     years: int,
     mean_return_pct: float,
     volatility_pct: float,
     runs: int,
+    return_overrides: Optional[tuple[tuple[int, float], ...]] = None,
+    base_years: Optional[int] = None,
 ) -> tuple[float, tuple[tuple[int, float, float, float], ...]]:
     kwargs: dict = {}
     for k, v in frozen_kwargs:
@@ -1294,24 +1377,42 @@ def _run_monte_carlo_cached(
             kwargs[k] = dict(v)
         elif k == "rsu_vests" and v is not None:
             kwargs[k] = [tuple(item) for item in v]
+        elif k == "annual_inflations" and v is not None:
+            kwargs[k] = list(v)
         else:
             kwargs[k] = v
 
+    overrides = dict(return_overrides) if return_overrides else {}
+
     # With 0% volatility, every Gaussian draw equals mean_return_pct identically.
     if volatility_pct == 0.0:
-        mc_rows = compute_projection(
-            **kwargs, annual_returns=[mean_return_pct] * years, mc_only=True
-        )
+        returns = [mean_return_pct] * years
+        for idx, val in overrides.items():
+            if 0 <= idx < years:
+                returns[idx] = val
+        mc_rows = compute_projection(**kwargs, annual_returns=returns, mc_only=True)
         success_pct = 0.0 if any(sf for _, _, sf in mc_rows) else 100.0
         bands = tuple((year, bal, bal, bal) for year, bal, _ in mc_rows)
         return success_pct, bands
 
     rng = random.Random(MONTE_CARLO_SEED)
+    draw_base = years if base_years is None else min(base_years, years)
+    paths = [
+        [rng.gauss(mean_return_pct, volatility_pct) for _ in range(draw_base)] for _ in range(runs)
+    ]
+    if years > draw_base:
+        extra = years - draw_base
+        for path in paths:
+            path.extend(rng.gauss(mean_return_pct, volatility_pct) for _ in range(extra))
+    if overrides:
+        for path in paths:
+            for idx, val in overrides.items():
+                if 0 <= idx < years:
+                    path[idx] = val
     successes = 0
     by_year: list[list[float]] = []
     years_out: list[int] = []
-    for _ in range(runs):
-        returns = [rng.gauss(mean_return_pct, volatility_pct) for _ in range(years)]
+    for returns in paths:
         mc_rows = compute_projection(**kwargs, annual_returns=returns, mc_only=True)
         if not any(sf for _, _, sf in mc_rows):
             successes += 1
@@ -1337,14 +1438,18 @@ def run_monte_carlo(
     mean_return_pct: float,
     volatility_pct: float,
     runs: int = MONTE_CARLO_RUNS,
+    return_overrides: Optional[tuple[tuple[int, float], ...]] = None,
+    base_years: Optional[int] = None,
 ) -> dict:
     """Run compute_projection over `runs` random return sequences (normal
     annual returns, mean_return_pct ± volatility_pct). A run succeeds when it
     never has a shortfall. Returns the success rate and 10th/50th/90th
     percentile balances per year in today's dollars."""
     frozen = _freeze_projection_value(projection_kwargs)
+    norm_overrides = tuple(sorted(return_overrides)) if return_overrides else None
+    norm_base_years = None if (base_years is None or base_years == years) else base_years
     success_pct, bands = _run_monte_carlo_cached(
-        frozen, years, mean_return_pct, volatility_pct, runs
+        frozen, years, mean_return_pct, volatility_pct, runs, norm_overrides, norm_base_years
     )
     return {
         "runs": runs,
@@ -3951,16 +4056,9 @@ _HOUSEHOLD_FIELDS = [
 ]
 
 
-def _build_retirement_out(
-    data: dict, people: list[dict], conn: sqlite3.Connection, comparisons: bool = True
-) -> RetirementAssumptionsOut:
-    """Map account balances onto people, run the household projection (and
-    Monte Carlo when a spending goal is set), and assemble the response.
-    With zero retirement/investment accounts, the manual current_balance is
-    used as the first person's pretax money (conservative). With Roth
-    conversions on, the same plan is also run without them for comparison,
-    and with a spending goal, with the other spending pattern; `comparisons`
-    False skips both runs (Home needs only the plan itself)."""
+def _prepare_retirement_projection_inputs(
+    data: dict, people: list[dict], conn: sqlite3.Connection
+) -> dict:
     this_year = datetime.now(timezone.utc).year
     names = [p["name"] for p in people]
     buckets = _retirement_buckets(conn)
@@ -3993,6 +4091,42 @@ def _build_retirement_out(
         rsu_vests=rsu_vests,
         **{f: v for f, v in household.items() if f != "return_volatility_pct"},
     )
+    return {
+        "this_year": this_year,
+        "buckets": buckets,
+        "pretax_by": pretax_by,
+        "roth_by": roth_by,
+        "taxable": taxable,
+        "current_balance": current_balance,
+        "balance_derived": balance_derived,
+        "household": household,
+        "spending": spending,
+        "rsu_vests": rsu_vests,
+        "projection_kwargs": projection_kwargs,
+    }
+
+
+def _build_retirement_out(
+    data: dict, people: list[dict], conn: sqlite3.Connection, comparisons: bool = True
+) -> RetirementAssumptionsOut:
+    """Map account balances onto people, run the household projection (and
+    Monte Carlo when a spending goal is set), and assemble the response.
+    With zero retirement/investment accounts, the manual current_balance is
+    used as the first person's pretax money (conservative). With Roth
+    conversions on, the same plan is also run without them for comparison,
+    and with a spending goal, with the other spending pattern; `comparisons`
+    False skips both runs (Home needs only the plan itself)."""
+    inputs = _prepare_retirement_projection_inputs(data, people, conn)
+    this_year = inputs["this_year"]
+    buckets = inputs["buckets"]
+    pretax_by = inputs["pretax_by"]
+    roth_by = inputs["roth_by"]
+    current_balance = inputs["current_balance"]
+    balance_derived = inputs["balance_derived"]
+    household = inputs["household"]
+    spending = inputs["spending"]
+    rsu_vests = inputs["rsu_vests"]
+    projection_kwargs = inputs["projection_kwargs"]
 
     def run(kwargs: dict) -> tuple[list[dict], dict, Optional[dict]]:
         rows = compute_projection(**kwargs)
@@ -4079,6 +4213,237 @@ def _saved_retirement(
 @app.get("/api/retirement", response_model=Optional[RetirementAssumptionsOut])
 def get_retirement(conn: sqlite3.Connection = Depends(get_db)):
     return _saved_retirement(conn)
+
+
+def _to_stress_trajectory(rows: list[dict]) -> list[StressTestTrajectoryPoint]:
+    return [
+        StressTestTrajectoryPoint(
+            year=r["year"],
+            ages=r["ages"],
+            balance_real=r["balance_real"],
+            balance=r["balance"],
+            shortfall=r["shortfall"],
+            guardrail_triggered=any(f.startswith("Guardrail") for f in r["flags"]),
+        )
+        for r in rows
+    ]
+
+
+@app.get("/api/retirement/stress-tests", response_model=Optional[RetirementStressTestsOut])
+def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
+    row = conn.execute("SELECT * FROM retirement_assumptions ORDER BY id DESC LIMIT 1").fetchone()
+    people = _load_people(conn)
+    if row is None or not people:
+        return None
+
+    inputs = _prepare_retirement_projection_inputs(row_to_dict(row), people, conn)
+    household = inputs["household"]
+    spending = inputs["spending"]
+    projection_kwargs = inputs["projection_kwargs"]
+
+    base_rows = compute_projection(**projection_kwargs)
+    base_summary = summarize_projection(
+        base_rows,
+        spending is not None,
+        household["inflation_pct"],
+        household["capital_gains_tax_rate_pct"],
+        household["heir_tax_rate_pct"],
+    )
+    first_dd = next((i for i, r in enumerate(base_rows) if r["phase"] == "drawdown"), None)
+    base_years = len(base_rows) - 1
+    people_names = [p["name"] for p in people]
+
+    if spending is None:
+        return RetirementStressTestsOut(
+            drawdown_configured=False,
+            guardrail_configured=household["guardrail_cut_pct"] > 0,
+            guardrail_cut_pct=household["guardrail_cut_pct"],
+            guardrail_trigger_pct=household["guardrail_trigger_pct"],
+            inflation_pct=household["inflation_pct"],
+            annual_return_pct=household["annual_return_pct"],
+            people_names=people_names,
+            base=StressTestBaseOut(
+                ending_balance_real=base_summary["balance_at_plan_end_real"],
+                ending_balance=base_summary["balance_at_plan_end"],
+                plan_end_year=base_summary["plan_end_year"],
+                first_drawdown_year=base_rows[first_dd]["year"] if first_dd is not None else None,
+                depletion_year=base_summary["depletion_year"],
+                depletion_ages=base_summary["depletion_ages"],
+                guardrail_years=base_summary["guardrail_years"],
+                mc_success_pct=None,
+                mc_runs=None,
+                trajectory=_to_stress_trajectory(base_rows),
+            ),
+            scenarios=[],
+        )
+
+    base_mc = run_monte_carlo(
+        projection_kwargs,
+        years=base_years,
+        mean_return_pct=household["annual_return_pct"],
+        volatility_pct=household["return_volatility_pct"],
+    )
+    ret_idx = first_dd - 1 if first_dd is not None else None
+    mean_ret = household["annual_return_pct"]
+    vol = household["return_volatility_pct"]
+
+    def build_scenario(
+        scen_id: str,
+        name: str,
+        description: str,
+        scen_kwargs: dict,
+        annual_returns: Optional[list[float]] = None,
+        return_overrides: Optional[tuple[tuple[int, float], ...]] = None,
+        mc_base_years: Optional[int] = None,
+        annual_inflations: Optional[list[float]] = None,
+    ) -> StressTestScenarioOut:
+        det_kwargs = dict(scen_kwargs)
+        if annual_returns is not None:
+            det_kwargs["annual_returns"] = annual_returns
+        scen_rows = compute_projection(**det_kwargs)
+        scen_years = len(scen_rows) - 1
+        scen_summary = summarize_projection(
+            scen_rows,
+            True,
+            household["inflation_pct"],
+            household["capital_gains_tax_rate_pct"],
+            household["heir_tax_rate_pct"],
+            annual_inflations=annual_inflations,
+        )
+        scen_mc = run_monte_carlo(
+            scen_kwargs,
+            years=scen_years,
+            mean_return_pct=mean_ret,
+            volatility_pct=vol,
+            return_overrides=return_overrides,
+            base_years=mc_base_years,
+        )
+        return StressTestScenarioOut(
+            id=scen_id,
+            name=name,
+            description=description,
+            status="shortfall" if scen_summary["depletion_year"] is not None else "funded",
+            plan_end_year=scen_summary["plan_end_year"],
+            depletion_year=scen_summary["depletion_year"],
+            depletion_ages=scen_summary["depletion_ages"],
+            ending_balance_real=scen_summary["balance_at_plan_end_real"],
+            ending_balance=scen_summary["balance_at_plan_end"],
+            ending_balance_delta_real=round(
+                scen_summary["balance_at_plan_end_real"] - base_summary["balance_at_plan_end_real"],
+                2,
+            ),
+            guardrail_years=scen_summary["guardrail_years"],
+            mc_success_pct=scen_mc["success_pct"],
+            mc_success_delta_pct=round(scen_mc["success_pct"] - base_mc["success_pct"], 1),
+            trajectory=_to_stress_trajectory(scen_rows),
+        )
+
+    scenarios: list[StressTestScenarioOut] = []
+
+    # 1. Year-1 Retirement Crash
+    crash_overrides: Optional[tuple[tuple[int, float], ...]] = None
+    crash_returns: Optional[list[float]] = None
+    if ret_idx is not None and 0 <= ret_idx < base_years:
+        crash_overrides = ((ret_idx, -35.0),)
+        crash_returns = [mean_ret] * base_years
+        crash_returns[ret_idx] = -35.0
+    scenarios.append(
+        build_scenario(
+            "year1_crash",
+            "Year-1 Retirement Crash",
+            "-35% return in the first year of retirement, then normal returns.",
+            projection_kwargs,
+            annual_returns=crash_returns,
+            return_overrides=crash_overrides,
+        )
+    )
+
+    # 2. Lost Decade
+    decade_overrides: Optional[tuple[tuple[int, float], ...]] = None
+    decade_returns: Optional[list[float]] = None
+    if ret_idx is not None and 0 <= ret_idx < base_years:
+        window = range(ret_idx, min(ret_idx + 10, base_years))
+        decade_overrides = tuple((idx, 2.0) for idx in window)
+        decade_returns = [mean_ret] * base_years
+        for idx in window:
+            decade_returns[idx] = 2.0
+    scenarios.append(
+        build_scenario(
+            "lost_decade",
+            "Lost Decade",
+            "2% nominal annual returns for the first 10 years of retirement.",
+            projection_kwargs,
+            annual_returns=decade_returns,
+            return_overrides=decade_overrides,
+        )
+    )
+
+    # 3. High Inflation
+    infl_kwargs = dict(projection_kwargs)
+    infls: Optional[list[float]] = None
+    if ret_idx is not None and 0 <= ret_idx < base_years:
+        infls = [household["inflation_pct"]] * base_years
+        for idx in range(ret_idx, min(ret_idx + 10, base_years)):
+            infls[idx] = 5.5
+        infl_kwargs["annual_inflations"] = infls
+    scenarios.append(
+        build_scenario(
+            "high_inflation",
+            "High Inflation",
+            "5.5% annual inflation for the first 10 years of retirement, then baseline.",
+            infl_kwargs,
+            annual_inflations=infls,
+        )
+    )
+
+    # 4. Social Security Cut
+    ss_kwargs = {**projection_kwargs, "ss_cut_pct": 23.0, "ss_cut_start_year": 2034}
+    scenarios.append(
+        build_scenario(
+            "ss_cut",
+            "Social Security Cut",
+            "-23% reduction to Social Security benefits starting in 2034.",
+            ss_kwargs,
+        )
+    )
+
+    # 5. Longevity Shock
+    extended_people = [
+        {**p, "life_expectancy": p["life_expectancy"] + 5} for p in projection_kwargs["people"]
+    ]
+    longevity_kwargs = {**projection_kwargs, "people": extended_people}
+    scenarios.append(
+        build_scenario(
+            "longevity_shock",
+            "Longevity Shock",
+            "+5 years added to every person's life expectancy.",
+            longevity_kwargs,
+            mc_base_years=base_years,
+        )
+    )
+
+    return RetirementStressTestsOut(
+        drawdown_configured=True,
+        guardrail_configured=household["guardrail_cut_pct"] > 0,
+        guardrail_cut_pct=household["guardrail_cut_pct"],
+        guardrail_trigger_pct=household["guardrail_trigger_pct"],
+        inflation_pct=household["inflation_pct"],
+        annual_return_pct=household["annual_return_pct"],
+        people_names=people_names,
+        base=StressTestBaseOut(
+            ending_balance_real=base_summary["balance_at_plan_end_real"],
+            ending_balance=base_summary["balance_at_plan_end"],
+            plan_end_year=base_summary["plan_end_year"],
+            first_drawdown_year=base_rows[first_dd]["year"] if first_dd is not None else None,
+            depletion_year=base_summary["depletion_year"],
+            depletion_ages=base_summary["depletion_ages"],
+            guardrail_years=base_summary["guardrail_years"],
+            mc_success_pct=base_mc["success_pct"],
+            mc_runs=base_mc["runs"],
+            trajectory=_to_stress_trajectory(base_rows),
+        ),
+        scenarios=scenarios,
+    )
 
 
 def _validate_retirement(assumptions: RetirementAssumptionsIn) -> None:
