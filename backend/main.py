@@ -3,11 +3,14 @@
 import csv
 import io
 import math
+import os
 import random
 import re
 import sqlite3
+import tempfile
+import threading
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -20,6 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 import backend.database as database
 from backend.auth import authenticate, create_session, delete_session, get_session_user
@@ -4005,4 +4009,377 @@ def cash_flow_transactions(
             }
             for r, counted in matches
         ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Backup, restore, and printable plan report
+# ---------------------------------------------------------------------------
+
+_DB_MAINTENANCE_LOCK = threading.Lock()
+_SQLITE_HEADER = b"SQLite format 3\x00"
+MAX_RESTORE_BYTES = 100 * 1024 * 1024
+
+_REQUIRED_RESTORE_SCHEMA: dict[str, tuple[str, ...]] = {
+    "accounts": ("id", "name", "type"),
+    "categories": ("id", "name", "is_income"),
+    "transactions": ("id", "account_id", "date", "description", "amount"),
+    "budgets": ("id", "category_id", "month", "amount"),
+    "net_worth_snapshots": ("id", "month", "account_id", "balance"),
+    "retirement_assumptions": ("id", "annual_return_pct"),
+    "users": ("id", "username", "password_hash", "salt"),
+    "sessions": ("token", "username", "expires_at"),
+}
+
+_PLAN_ASSUMPTION_FIELDS = (
+    "annual_return_pct",
+    "return_volatility_pct",
+    "inflation_pct",
+    "healthcare_inflation_pct",
+    "retirement_spending_monthly",
+    "other_income_monthly",
+    "spending_pattern",
+    "withdrawal_order",
+    "guardrail_trigger_pct",
+    "guardrail_cut_pct",
+    "state_tax_rate_pct",
+    "heir_tax_rate_pct",
+    "capital_gains_tax_rate_pct",
+    "taxable_cost_basis_pct",
+    "rsu_vest_tax_rate_pct",
+    "roth_conversion_strategy",
+    "roth_conversion_bracket_pct",
+    "roth_conversion_annual",
+    "roth_conversion_stop_age",
+)
+
+_PLAN_PERSON_FIELDS = (
+    "name",
+    "birth_year",
+    "current_age",
+    "retirement_age",
+    "life_expectancy",
+    "rmd_age",
+    "contrib_pretax_monthly",
+    "contrib_roth_monthly",
+    "contrib_taxable_monthly",
+    "ss_claim_age",
+    "ss_monthly_benefit",
+    "pre_medicare_health_monthly",
+)
+
+
+def _active_db_path() -> Path:
+    """Resolve the active DB path dynamically so test monkeypatches apply."""
+    return Path(database.DB_PATH).resolve()
+
+
+def _backups_dir(db_path: Path) -> Path:
+    return db_path.parent / "backups"
+
+
+def _unlink_if_exists(path: Path) -> None:
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def _cleanup_sqlite_sidecars(path: Path) -> None:
+    for suffix in ("-wal", "-shm", "-journal"):
+        _unlink_if_exists(Path(f"{path}{suffix}"))
+
+
+def _snapshot_db_to_file(src_path: Path, dst_path: Path) -> None:
+    with (
+        closing(sqlite3.connect(str(src_path))) as src_conn,
+        closing(sqlite3.connect(str(dst_path))) as dst_conn,
+    ):
+        src_conn.backup(dst_conn)
+
+
+def _next_safety_backup_path(backups_dir: Path, now_utc: datetime) -> Path:
+    stamp = now_utc.strftime("%Y%m%d-%H%M%S")
+    candidate = backups_dir / f"pre-restore-{stamp}Z.db"
+    suffix = 1
+    while candidate.exists():
+        candidate = backups_dir / f"pre-restore-{stamp}-{suffix}Z.db"
+        suffix += 1
+    return candidate
+
+
+def _validate_staged_sqlite(staged_path: Path) -> None:
+    """Verify integrity, core tables/columns, and non-empty users on a staged DB."""
+    try:
+        with closing(sqlite3.connect(str(staged_path))) as conn:
+            try:
+                integrity_rows = conn.execute("PRAGMA integrity_check").fetchall()
+            except sqlite3.DatabaseError:
+                raise HTTPException(
+                    status_code=400, detail="Uploaded database failed integrity check"
+                )
+            if integrity_rows != [("ok",)]:
+                raise HTTPException(
+                    status_code=400, detail="Uploaded database failed integrity check"
+                )
+
+            existing_tables = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            }
+            missing_tables = [t for t in _REQUIRED_RESTORE_SCHEMA if t not in existing_tables]
+            if missing_tables:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Uploaded database is missing required tables: {', '.join(missing_tables)}",
+                )
+
+            for table, required_cols in _REQUIRED_RESTORE_SCHEMA.items():
+                actual_cols = {
+                    row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+                }
+                missing_cols = [c for c in required_cols if c not in actual_cols]
+                if missing_cols:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Uploaded database table '{table}' is missing required columns: "
+                            f"{', '.join(missing_cols)}"
+                        ),
+                    )
+
+            user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            if user_count < 1:
+                raise HTTPException(
+                    status_code=400, detail="Uploaded database contains no user accounts"
+                )
+    except sqlite3.DatabaseError:
+        raise HTTPException(status_code=400, detail="Uploaded database failed integrity check")
+
+
+@app.get("/api/backup")
+def download_backup():
+    """Stream an atomic online SQLite snapshot of the active database."""
+    fd, tmp_name = tempfile.mkstemp(prefix=".backup-", suffix=".db")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        with _DB_MAINTENANCE_LOCK:
+            _snapshot_db_to_file(_active_db_path(), tmp_path)
+        payload = tmp_path.read_bytes()
+    finally:
+        _cleanup_sqlite_sidecars(tmp_path)
+        _unlink_if_exists(tmp_path)
+
+    utc_ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ")
+    return Response(
+        content=payload,
+        media_type="application/x-sqlite3",
+        headers={
+            "Content-Disposition": f'attachment; filename="hinds-finance-backup-{utc_ts}.db"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.post("/api/restore")
+async def restore_database(request: Request, response: Response):
+    """Validate an uploaded SQLite backup and atomically replace the active DB.
+
+    Parses request.form() directly instead of FastAPI's Form(...) so an empty
+    PIN string ("") reaches authenticate() and returns 403 rather than 422.
+    """
+    form = await request.form()
+    upload = form.get("file")
+    pin = form.get("pin")
+    if not isinstance(upload, StarletteUploadFile) or not isinstance(pin, str):
+        raise HTTPException(status_code=422, detail="Both file and pin are required")
+
+    try:
+        username = request.state.username
+        with closing(database.get_connection()) as auth_conn:
+            pin_valid = authenticate(auth_conn, username, pin)
+        if not pin_valid:
+            raise HTTPException(status_code=403, detail="Invalid PIN")
+
+        raw = await upload.read(MAX_RESTORE_BYTES + 1)
+        if len(raw) > MAX_RESTORE_BYTES:
+            raise HTTPException(status_code=413, detail="Uploaded file exceeds 100 MB limit")
+
+        if not raw or not raw.startswith(_SQLITE_HEADER):
+            raise HTTPException(
+                status_code=400, detail="Uploaded file is not a valid SQLite database"
+            )
+
+        db_path = _active_db_path()
+        db_dir = db_path.parent
+        db_dir.mkdir(parents=True, exist_ok=True)
+        fd, staged_name = tempfile.mkstemp(prefix=".restore-", suffix=".db", dir=str(db_dir))
+        staged_path = Path(staged_name)
+        swapped = False
+        try:
+            with os.fdopen(fd, "wb") as staged_file:
+                staged_file.write(raw)
+
+            _validate_staged_sqlite(staged_path)
+
+            with _DB_MAINTENANCE_LOCK:
+                backups_dir = _backups_dir(db_path)
+                backups_dir.mkdir(parents=True, exist_ok=True)
+                safety_path = _next_safety_backup_path(backups_dir, datetime.now(timezone.utc))
+
+                bk_fd, bk_tmp_name = tempfile.mkstemp(
+                    prefix=".safety-", suffix=".db", dir=str(backups_dir)
+                )
+                os.close(bk_fd)
+                bk_tmp_path = Path(bk_tmp_name)
+                try:
+                    _snapshot_db_to_file(db_path, bk_tmp_path)
+                    _cleanup_sqlite_sidecars(bk_tmp_path)
+                    os.replace(bk_tmp_path, safety_path)
+                finally:
+                    _cleanup_sqlite_sidecars(bk_tmp_path)
+                    _unlink_if_exists(bk_tmp_path)
+
+                _cleanup_sqlite_sidecars(staged_path)
+                os.replace(staged_path, db_path)
+                swapped = True
+                _cleanup_sqlite_sidecars(db_path)
+
+                # Run forward migrations via database module (conftest patches main.init_db).
+                # Do not re-seed users from env vars into a restored database.
+                database.init_db(seed_users=False)
+
+                with closing(database.get_connection()) as restored_conn:
+                    counts = {
+                        "accounts": restored_conn.execute(
+                            "SELECT COUNT(*) FROM accounts"
+                        ).fetchone()[0],
+                        "transactions": restored_conn.execute(
+                            "SELECT COUNT(*) FROM transactions"
+                        ).fetchone()[0],
+                        "net_worth_snapshots": restored_conn.execute(
+                            "SELECT COUNT(*) FROM net_worth_snapshots"
+                        ).fetchone()[0],
+                    }
+                    has_user = (
+                        restored_conn.execute(
+                            "SELECT 1 FROM users WHERE username = ?", (username,)
+                        ).fetchone()
+                        is not None
+                    )
+                    if has_user:
+                        token = create_session(restored_conn, username)
+                        restored_conn.commit()
+                        response.set_cookie(
+                            key="session_token",
+                            value=token,
+                            httponly=True,
+                            samesite="lax",
+                            max_age=60 * 60 * 24 * 14,
+                        )
+                        session_preserved = True
+                    else:
+                        response.delete_cookie("session_token")
+                        session_preserved = False
+        finally:
+            _cleanup_sqlite_sidecars(staged_path)
+            if not swapped:
+                _unlink_if_exists(staged_path)
+    finally:
+        await upload.close()
+
+    return {
+        "status": "restored",
+        "safety_backup": safety_path.name,
+        "session_preserved": session_preserved,
+        "counts": counts,
+    }
+
+
+@app.get("/api/report/plan")
+def get_plan_report(conn: sqlite3.Connection = Depends(get_db)):
+    """Single consistent snapshot for the printable Financial Plan Summary Report."""
+    generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    snap_rows = conn.execute(
+        """
+        SELECT n.account_id, n.month, n.balance, a.name AS account_name, a.type AS account_type
+        FROM net_worth_snapshots n
+        JOIN accounts a ON a.id = n.account_id
+        ORDER BY n.month, a.name
+        """
+    ).fetchall()
+    as_of_month = snap_rows[-1]["month"] if snap_rows else None
+    latest_by_account: dict[int, sqlite3.Row] = {}
+    for row in snap_rows:
+        latest_by_account[row["account_id"]] = row
+
+    assets_total, liabilities_total, asset_totals_by_type = net_worth_totals(
+        list(latest_by_account.values())
+    )
+    by_type = [{"type": t, "total": round(v, 2)} for t, v in sorted(asset_totals_by_type.items())]
+    if liabilities_total:
+        by_type.append({"type": "liabilities", "total": round(-liabilities_total, 2)})
+
+    account_rows = conn.execute(
+        "SELECT id, name, type, owner, beneficiary, tax_treatment FROM accounts ORDER BY name"
+    ).fetchall()
+    accounts_out = []
+    for a in account_rows:
+        snap = latest_by_account.get(a["id"])
+        accounts_out.append(
+            {
+                "id": a["id"],
+                "name": a["name"],
+                "type": a["type"],
+                "owner": a["owner"],
+                "beneficiary": a["beneficiary"],
+                "tax_treatment": a["tax_treatment"],
+                "balance": round(snap["balance"], 2) if snap else None,
+                "net_worth_contribution": round(net_worth_value(snap), 2) if snap else None,
+                "as_of_month": snap["month"] if snap else None,
+                "is_liability": a["type"] in LIABILITY_TYPES,
+                "needs_snapshot": snap is None,
+            }
+        )
+
+    ret = _saved_retirement(conn, comparisons=False)
+    retirement_out = None
+    if ret is not None:
+        ret_data = ret.model_dump()
+        mc = ret.monte_carlo
+        summary_out = {
+            **ret_data["summary"],
+            "monte_carlo_success_pct": mc.success_pct if mc else None,
+            "monte_carlo_runs": mc.runs if mc else None,
+        }
+        retirement_out = {
+            "updated_at": ret_data["updated_at"],
+            "balances": {
+                "current_balance": ret_data["current_balance"],
+                "balance_derived": ret_data["balance_derived"],
+                "pretax_total": ret_data["pretax_total"],
+                "roth_total": ret_data["roth_total"],
+                "taxable_investable_total": ret_data["taxable_investable_total"],
+            },
+            "summary": summary_out,
+            "assumptions": {f: ret_data[f] for f in _PLAN_ASSUMPTION_FIELDS},
+            "people": [{f: p[f] for f in _PLAN_PERSON_FIELDS} for p in ret_data["people"]],
+        }
+
+    return {
+        "generated_at": generated_at,
+        "net_worth": {
+            "assets": round(assets_total, 2),
+            "liabilities": round(liabilities_total, 2),
+            "net_worth": round(assets_total - liabilities_total, 2),
+            "as_of_month": as_of_month,
+            "unvested_equity_value": _total_unvested_equity_value(conn),
+            "by_type": by_type,
+        },
+        "accounts": accounts_out,
+        "retirement": retirement_out,
     }

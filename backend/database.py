@@ -554,7 +554,7 @@ def _migrate_sessions_last_active_at(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE sessions SET last_active_at = created_at WHERE last_active_at IS NULL")
 
 
-def init_db() -> None:
+def init_db(seed_users: bool = True) -> None:
     """Create all tables (if they do not already exist), run migrations, and seed default categories."""
     with get_db() as conn:
         conn.executescript(SCHEMA)
@@ -579,7 +579,8 @@ def init_db() -> None:
                     "INSERT INTO categories (name, is_income) VALUES (?, ?)",
                     (name, is_income),
                 )
-        _seed_users(conn)
+        if seed_users:
+            _seed_users(conn)
 
 
 def _seed_users(conn: sqlite3.Connection) -> None:
