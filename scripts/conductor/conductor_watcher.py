@@ -210,6 +210,7 @@ def _normalize_rest_pr(
         )
         commits.append(
             {
+                "oid": c.get("sha") or "",
                 "messageHeadline": headline,
                 "messageBody": body,
                 "committedDate": committed_date,
@@ -829,16 +830,26 @@ def evaluate_triggers(
         commits = pr.get("commits") or []
         roles: list[str] = []
         last_commit_date = ""
+        last_impl_sha = ""
+        last_impl_date = ""
         for c in commits:
             msg = f"{c.get('messageHeadline', '')}\n{c.get('messageBody', '')}"
             rm = re.search(r"^Pipeline-Role:\s*([a-z-]+)\s*$", msg, re.M)
             if rm:
-                roles.append(rm.group(1))
+                role = rm.group(1)
+                roles.append(role)
+                if role == "implementer":
+                    commit_oid = str(c.get("oid") or c.get("sha") or "")[:12]
+                    if commit_oid:
+                        last_impl_sha = commit_oid
+                    if c.get("committedDate"):
+                        last_impl_date = str(c["committedDate"])
             if c.get("committedDate"):
                 last_commit_date = str(c["committedDate"])
         last_role = roles[-1] if roles else None
         has_tests = "test-author" in roles
         has_impl = "implementer" in roles
+        impl_key_sha = last_impl_sha or head_sha
 
         owner_pr_labels = set()
         if "spec-approved" in labels:
@@ -893,9 +904,10 @@ def evaluate_triggers(
             continue
 
         verdict, rid, review_submitted_at = latest_review_verdict(pr.get("reviews") or [])
+        code_commit_date = last_impl_date or last_commit_date
         review_is_for_latest_code = bool(
             review_submitted_at
-            and (not last_commit_date or review_submitted_at >= last_commit_date)
+            and (not code_commit_date or review_submitted_at >= code_commit_date)
         )
 
         # 3c. Review posted after latest implementer commit with Blocking findings -> back to Implementer
@@ -907,7 +919,7 @@ def evaluate_triggers(
         ):
             triggers.append(
                 {
-                    "key": f"pr:{pr_num}:review-fix:{rid}:{head_sha}",
+                    "key": f"pr:{pr_num}:review-fix:{rid}:{impl_key_sha}",
                     "work_unit": work_unit,
                     "stage": "stage4-fix",
                     "runner": "antigravity",
@@ -915,10 +927,10 @@ def evaluate_triggers(
                     "spec_path": spec_path,
                     "head_ref": head_ref,
                     "worktree": wt,
-                    "reason": f"PR #{pr_num} review {rid} reported blocking findings on {head_sha}",
+                    "reason": f"PR #{pr_num} review {rid} reported blocking findings on {impl_key_sha}",
                     "prompt": (
                         f"Use the pipeline-conductor skill. PR #{pr_num} ({head_ref}) received blocking "
-                        f"review findings on {head_sha}. Check the 2-round escalation cap; if under the cap, "
+                        f"review findings on {impl_key_sha}. Check the 2-round escalation cap; if under the cap, "
                         f"send the findings to the Implementer (Google Orchestrator / gemini-4-helium-medium) "
                         f"in {wt}, then return fixes to the same Reviewer model."
                     ),
@@ -936,7 +948,7 @@ def evaluate_triggers(
             )
             triggers.append(
                 {
-                    "key": f"pr:{pr_num}:stage5:{head_sha}",
+                    "key": f"pr:{pr_num}:stage5:{impl_key_sha}",
                     "work_unit": work_unit,
                     "stage": "stage5",
                     "runner": runner,
@@ -945,7 +957,7 @@ def evaluate_triggers(
                     "head_ref": head_ref,
                     "worktree": wt,
                     "reason": (
-                        f"PR #{pr_num} build green at {head_sha}; ready for Stage 5 Reviewer "
+                        f"PR #{pr_num} build green at {impl_key_sha}; ready for Stage 5 Reviewer "
                         f"via {runner} ({route_reason})"
                     ),
                     "prompt": (
@@ -967,7 +979,7 @@ def evaluate_triggers(
         ):
             triggers.append(
                 {
-                    "key": f"pr:{pr_num}:stage6:{head_sha}",
+                    "key": f"pr:{pr_num}:stage6:{impl_key_sha}",
                     "work_unit": work_unit,
                     "stage": "stage6",
                     "runner": "antigravity",
@@ -975,7 +987,7 @@ def evaluate_triggers(
                     "spec_path": spec_path,
                     "head_ref": head_ref,
                     "worktree": wt,
-                    "reason": f"PR #{pr_num} cleared review at {head_sha}; ready for Stage 6 Verifier (Google)",
+                    "reason": f"PR #{pr_num} cleared review at {impl_key_sha}; ready for Stage 6 Verifier (Google)",
                     "prompt": (
                         f"Use the pipeline-conductor skill. PR #{pr_num} ({head_ref}, {spec_path}) "
                         f"cleared review at {head_sha}. Move card to Verify and dispatch a fresh Stage 6 "
