@@ -185,6 +185,7 @@ class CategoryRuleOut(CategoryRuleIn):
 class TransactionOut(BaseModel):
     id: int
     account_id: int
+    account_name: Optional[str] = None
     date: str
     description: str
     amount: float
@@ -2426,29 +2427,265 @@ def list_holdings(
 # Transactions
 # ---------------------------------------------------------------------------
 
+_MONTH_PATTERN = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
+_ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+_TRANSACTION_SORT_COLUMNS = {
+    "date": "t.date",
+    "description": "t.description COLLATE NOCASE",
+    "account": "a.name COLLATE NOCASE",
+    "category": "COALESCE(NULLIF(t.category, ''), 'Uncategorized') COLLATE NOCASE",
+    "amount": "t.amount",
+}
+_TRANSACTION_SORT_DIRS = {"asc": "ASC", "desc": "DESC"}
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@")
+_CSV_LEADING_DANGEROUS = ("=", "+", "-", "@", "\t", "\r")
+
+
+class _TransactionQueryParams(NamedTuple):
+    month: Optional[str]
+    start_date: Optional[str]
+    end_date: Optional[str]
+    account_id: Optional[int]
+    category: Optional[str]
+    q: Optional[str]
+    tx_type: Literal["all", "spending", "income", "transfer"]
+    min_amount: Optional[float]
+    max_amount: Optional[float]
+    sort_by: Literal["date", "description", "account", "category", "amount"]
+    sort_dir: Literal["asc", "desc"]
+
+
+def _transaction_query_params(
+    month: Optional[str] = Query(None, pattern=_MONTH_PATTERN, description="Filter by YYYY-MM"),
+    start_date: Optional[str] = Query(None, description="Inclusive start date YYYY-MM-DD"),
+    end_date: Optional[str] = Query(None, description="Inclusive end date YYYY-MM-DD"),
+    account_id: Optional[int] = Query(None),
+    category: Optional[str] = Query(None),
+    q: Optional[str] = Query(None, description="Case-insensitive substring search on description"),
+    tx_type: Literal["all", "spending", "income", "transfer"] = Query("all", alias="type"),
+    min_amount: Optional[float] = Query(None),
+    max_amount: Optional[float] = Query(None),
+    sort_by: Literal["date", "description", "account", "category", "amount"] = Query("date"),
+    sort_dir: Literal["asc", "desc"] = Query("desc"),
+) -> _TransactionQueryParams:
+    return _TransactionQueryParams(
+        month=month,
+        start_date=start_date,
+        end_date=end_date,
+        account_id=account_id,
+        category=category,
+        q=q,
+        tx_type=tx_type,
+        min_amount=min_amount,
+        max_amount=max_amount,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
+
+
+def _validate_iso_date(value: str, field: str) -> str:
+    if len(value) != 10 or _ISO_DATE_RE.fullmatch(value) is None:
+        raise HTTPException(status_code=422, detail=f"Invalid {field}; expected YYYY-MM-DD")
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail=f"Invalid {field}; expected YYYY-MM-DD"
+        ) from exc
+    return value
+
+
+def _derive_transaction_type(
+    account_type: str,
+    amount: float,
+    category: Optional[str],
+    description: Optional[str],
+    income_categories: set[str],
+) -> Optional[str]:
+    counted = classify_transaction(
+        account_type, amount, category, description, income_categories, count_rental_costs=True
+    )
+    if counted is not None:
+        return counted.kind
+    if category == "Transfer":
+        return TRANSFER
+    return None
+
+
+def _query_transactions(
+    conn: sqlite3.Connection, params: _TransactionQueryParams
+) -> list[tuple[sqlite3.Row, Optional[str]]]:
+    start_date = (
+        _validate_iso_date(params.start_date, "start_date")
+        if params.start_date is not None
+        else None
+    )
+    end_date = (
+        _validate_iso_date(params.end_date, "end_date") if params.end_date is not None else None
+    )
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
+
+    if params.min_amount is not None and (
+        not math.isfinite(params.min_amount) or params.min_amount < 0
+    ):
+        raise HTTPException(status_code=422, detail="min_amount must be a non-negative number")
+    if params.max_amount is not None and (
+        not math.isfinite(params.max_amount) or params.max_amount < 0
+    ):
+        raise HTTPException(status_code=422, detail="max_amount must be a non-negative number")
+    if (
+        params.min_amount is not None
+        and params.max_amount is not None
+        and params.min_amount > params.max_amount
+    ):
+        raise HTTPException(
+            status_code=422, detail="min_amount must be less than or equal to max_amount"
+        )
+
+    query = (
+        "SELECT t.id, t.account_id, a.name AS account_name, a.type AS account_type, "
+        "t.date, t.description, t.amount, t.category, t.import_batch_id "
+        "FROM transactions t "
+        "JOIN accounts a ON a.id = t.account_id "
+        "WHERE 1=1"
+    )
+    sql_params: list = []
+
+    if params.month is not None:
+        m_start, m_end = _month_range(params.month)
+        query += " AND t.date >= ? AND t.date < ?"
+        sql_params.extend([m_start, m_end])
+    if start_date is not None:
+        query += " AND t.date >= ?"
+        sql_params.append(start_date)
+    if end_date is not None:
+        query += " AND t.date <= ?"
+        sql_params.append(end_date)
+    if params.account_id is not None:
+        query += " AND t.account_id = ?"
+        sql_params.append(params.account_id)
+    if params.category:
+        if params.category == UNCATEGORIZED:
+            query += " AND (t.category = ? OR t.category IS NULL OR t.category = '')"
+            sql_params.append(UNCATEGORIZED)
+        else:
+            query += " AND t.category = ?"
+            sql_params.append(params.category)
+    q_clean = params.q.strip() if params.q is not None else ""
+    if q_clean:
+        escaped = q_clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        query += " AND LOWER(t.description) LIKE LOWER(?) ESCAPE '\\'"
+        sql_params.append(f"%{escaped}%")
+    if params.min_amount is not None:
+        query += " AND ABS(t.amount) >= ?"
+        sql_params.append(params.min_amount)
+    if params.max_amount is not None:
+        query += " AND ABS(t.amount) <= ?"
+        sql_params.append(params.max_amount)
+
+    sort_expr = _TRANSACTION_SORT_COLUMNS[params.sort_by]
+    sort_dir_sql = _TRANSACTION_SORT_DIRS[params.sort_dir]
+    query += f" ORDER BY {sort_expr} {sort_dir_sql}, t.id {sort_dir_sql}"
+
+    rows = conn.execute(query, sql_params).fetchall()
+    income_categories = _income_categories(conn)
+    results: list[tuple[sqlite3.Row, Optional[str]]] = []
+    for row in rows:
+        derived = _derive_transaction_type(
+            row["account_type"],
+            row["amount"],
+            row["category"],
+            row["description"],
+            income_categories,
+        )
+        if params.tx_type != "all" and derived != params.tx_type:
+            continue
+        results.append((row, derived))
+    return results
+
+
+def _sanitize_csv_cell(value: Optional[str]) -> str:
+    if not value:
+        return ""
+    stripped = value.lstrip(" \t\r\n")
+    if value[0] in _CSV_LEADING_DANGEROUS or (stripped and stripped[0] in _CSV_FORMULA_PREFIXES):
+        return f"'{value}"
+    return value
+
+
+def _export_filename(
+    month: Optional[str], start_date: Optional[str], end_date: Optional[str]
+) -> str:
+    if month is not None:
+        return f"transactions-{month}.csv"
+    if start_date is not None and end_date is not None:
+        return f"transactions-{start_date}-to-{end_date}.csv"
+    return "transactions.csv"
+
+
+def _fetch_transaction_out(conn: sqlite3.Connection, transaction_id: int) -> TransactionOut:
+    row = conn.execute(
+        "SELECT t.id, t.account_id, a.name AS account_name, t.date, t.description, "
+        "t.amount, t.category, t.import_batch_id "
+        "FROM transactions t "
+        "JOIN accounts a ON a.id = t.account_id "
+        "WHERE t.id = ?",
+        (transaction_id,),
+    ).fetchone()
+    return TransactionOut(**row_to_dict(row))
+
 
 @app.get("/api/transactions", response_model=list[TransactionOut])
 def list_transactions(
-    month: Optional[str] = Query(None, description="Filter by YYYY-MM"),
-    category: Optional[str] = Query(None),
-    account_id: Optional[int] = Query(None),
+    params: _TransactionQueryParams = Depends(_transaction_query_params),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    query = "SELECT * FROM transactions WHERE 1=1"
-    params: list = []
-    if month:
-        query += " AND date LIKE ?"
-        params.append(f"{month}%")
-    if category:
-        query += " AND category = ?"
-        params.append(category)
-    if account_id is not None:
-        query += " AND account_id = ?"
-        params.append(account_id)
-    query += " ORDER BY date DESC, id DESC"
+    rows = _query_transactions(conn, params)
+    return [
+        TransactionOut(
+            id=r["id"],
+            account_id=r["account_id"],
+            account_name=r["account_name"],
+            date=r["date"],
+            description=r["description"],
+            amount=r["amount"],
+            category=r["category"],
+            import_batch_id=r["import_batch_id"],
+        )
+        for r, _ in rows
+    ]
 
-    rows = conn.execute(query, params).fetchall()
-    return [TransactionOut(**row_to_dict(r)) for r in rows]
+
+@app.get("/api/transactions/export")
+def export_transactions(
+    params: _TransactionQueryParams = Depends(_transaction_query_params),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    rows = _query_transactions(conn, params)
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\r\n", quoting=csv.QUOTE_MINIMAL)
+    writer.writerow(
+        ["date", "description", "account_name", "account_type", "category", "type", "amount"]
+    )
+    for r, derived_type in rows:
+        writer.writerow(
+            [
+                _sanitize_csv_cell(r["date"]),
+                _sanitize_csv_cell(r["description"]),
+                _sanitize_csv_cell(r["account_name"]),
+                _sanitize_csv_cell(r["account_type"]),
+                _sanitize_csv_cell(r["category"]),
+                _sanitize_csv_cell(derived_type),
+                f"{_cents(r['amount']):.2f}",
+            ]
+        )
+    filename = _export_filename(params.month, params.start_date, params.end_date)
+    return Response(
+        content=buf.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.patch("/api/transactions/{transaction_id}", response_model=TransactionOut)
@@ -2462,8 +2699,7 @@ def update_transaction_category(
         "UPDATE transactions SET category = ? WHERE id = ?",
         (patch.category, transaction_id),
     )
-    row = conn.execute("SELECT * FROM transactions WHERE id = ?", (transaction_id,)).fetchone()
-    return TransactionOut(**row_to_dict(row))
+    return _fetch_transaction_out(conn, transaction_id)
 
 
 @app.post("/api/transactions", response_model=TransactionOut)
@@ -2478,8 +2714,7 @@ def create_transaction(txn: TransactionIn, conn: sqlite3.Connection = Depends(ge
         "VALUES (?, ?, ?, ?, ?)",
         (txn.account_id, txn.date, txn.description, txn.amount, category),
     )
-    row = conn.execute("SELECT * FROM transactions WHERE id = ?", (cur.lastrowid,)).fetchone()
-    return TransactionOut(**row_to_dict(row))
+    return _fetch_transaction_out(conn, cur.lastrowid)
 
 
 @app.delete("/api/transactions/{transaction_id}")
@@ -3925,8 +4160,6 @@ def home_overview(
 # ---------------------------------------------------------------------------
 # Cash flow (Spending tab)
 # ---------------------------------------------------------------------------
-
-_MONTH_PATTERN = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
 
 
 def _cents(value: float) -> float:
