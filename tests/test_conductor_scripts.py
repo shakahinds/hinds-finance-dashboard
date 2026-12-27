@@ -86,73 +86,28 @@ def test_parse_claude_quota_formats():
     assert cw.parse_claude_quota_pct(raw_text) == 12.0
 
 
-def test_stage5_three_tier_routing():
-    runner, reason = cw.select_stage5_runner(
-        stage5_mode="auto",
-        claude_quota_pct=12.0,
-        min_quota_pct=20.0,
-        has_openrouter_key=True,
-        has_local_llm=False,
-    )
+def test_stage5_openrouter_primary_and_hydrogen_fallback():
+    # auto mode tries OpenRouter first whenever OPENROUTER_API_KEY is set
+    runner, reason = cw.select_stage5_runner(stage5_mode="auto", has_openrouter_key=True)
     assert runner == "openrouter"
-    assert "12.0%" in reason
+    assert "Hydrogen" in reason
 
-    # Default auto prefers OpenRouter over Mac Studio LAN even when both are configured
-    runner, _ = cw.select_stage5_runner(
-        stage5_mode="auto",
-        claude_quota_pct=10.0,
-        min_quota_pct=20.0,
-        has_openrouter_key=True,
-        has_local_llm=True,
-    )
-    assert runner == "openrouter"
-
-    # Opt-in prefer_local=True uses Mac Studio LAN first
-    runner, reason = cw.select_stage5_runner(
-        stage5_mode="auto",
-        claude_quota_pct=10.0,
-        min_quota_pct=20.0,
-        has_openrouter_key=True,
-        has_local_llm=True,
-        prefer_local=True,
-    )
-    assert runner == "local"
-    assert "Mac Studio" in reason
-
-    # If OpenRouter key is missing, local LLM still serves as fallback
-    runner, _ = cw.select_stage5_runner(
-        stage5_mode="auto",
-        claude_quota_pct=10.0,
-        min_quota_pct=20.0,
-        has_openrouter_key=False,
-        has_local_llm=True,
-    )
-    assert runner == "local"
-
-    runner, _ = cw.select_stage5_runner(
-        stage5_mode="auto",
-        claude_quota_pct=65.0,
-        min_quota_pct=20.0,
-        has_openrouter_key=True,
-        has_local_llm=True,
-    )
+    # auto mode falls back directly to Antigravity (Gemini Hydrogen High) when key is missing
+    runner, reason = cw.select_stage5_runner(stage5_mode="auto", has_openrouter_key=False)
     assert runner == "antigravity"
+    assert "Hydrogen" in reason
 
-    runner, reason = cw.select_stage5_runner(
-        stage5_mode="auto",
-        claude_quota_pct=5.0,
-        min_quota_pct=20.0,
-        has_openrouter_key=False,
-        has_local_llm=False,
-    )
+    # explicit openrouter mode uses openrouter when key is set, else falls back to antigravity
+    runner, _ = cw.select_stage5_runner(stage5_mode="openrouter", has_openrouter_key=True)
+    assert runner == "openrouter"
+    runner, reason = cw.select_stage5_runner(stage5_mode="openrouter", has_openrouter_key=False)
     assert runner == "antigravity"
     assert "OPENROUTER_API_KEY" in reason
 
-    runner, _ = cw.select_stage5_runner(stage5_mode="local", has_local_llm=True)
-    assert runner == "local"
-
-    runner, _ = cw.select_stage5_runner(stage5_mode="openrouter", has_openrouter_key=True)
-    assert runner == "openrouter"
+    # explicit antigravity mode goes directly to Gemini Hydrogen High
+    runner, reason = cw.select_stage5_runner(stage5_mode="antigravity", has_openrouter_key=True)
+    assert runner == "antigravity"
+    assert "Hydrogen" in reason
 
 
 def test_parallel_batch_and_active_slot_pruning():
@@ -184,7 +139,7 @@ def test_parallel_batch_and_active_slot_pruning():
     assert list(pruned.keys()) == ["issue:30"]
 
 
-def test_stage5_trigger_routes_openrouter_on_low_quota():
+def test_stage5_trigger_routes_openrouter_first_and_hydrogen_prompt():
     pr = _make_pr(
         41,
         "specs/015-cash-flow.md",
@@ -197,15 +152,58 @@ def test_stage5_trigger_routes_openrouter_on_low_quota():
         open_issues=[],
         open_prs=[pr],
         events_fetcher=lambda _: _owner_label_event("spec-approved"),
-        quota_checker=lambda: 8.0,
         stage5_mode="auto",
-        min_quota_pct=20.0,
         has_openrouter_key=True,
     )
     assert len(triggers) == 1
     assert triggers[0]["stage"] == "stage5"
     assert triggers[0]["runner"] == "openrouter"
+    assert "gemini-4-hydrogen-high" in triggers[0]["prompt"]
     assert triggers[0]["worktree"].endswith("wt-015-cash-flow")
+
+    # Without OpenRouter key, routes straight to antigravity (Gemini Hydrogen High)
+    triggers_fallback = cw.evaluate_triggers(
+        spec_issues=[],
+        open_issues=[],
+        open_prs=[pr],
+        events_fetcher=lambda _: _owner_label_event("spec-approved"),
+        stage5_mode="auto",
+        has_openrouter_key=False,
+    )
+    assert triggers_fallback[0]["runner"] == "antigravity"
+    assert "gemini-4-hydrogen-high" in triggers_fallback[0]["prompt"]
+
+    # Stage 4 uses Helium Medium + parallel disjoint-file guidance; Stage 6 uses Neon Medium
+    pr_stage4 = _make_pr(
+        42,
+        "specs/016-test.md",
+        "feat/016-test",
+        labels=["spec-approved"],
+        roles=["planner", "test-author"],
+    )
+    t4 = cw.evaluate_triggers(
+        spec_issues=[],
+        open_issues=[],
+        open_prs=[pr_stage4],
+        events_fetcher=lambda _: _owner_label_event("spec-approved"),
+    )
+    assert "gemini-4-helium-medium" in t4[0]["prompt"]
+    assert "disjoint files" in t4[0]["prompt"]
+
+    pr_stage6 = _make_pr(
+        43,
+        "specs/017-test.md",
+        "feat/017-test",
+        labels=["spec-approved"],
+        roles=["planner", "test-author", "implementer", "reviewer"],
+    )
+    t6 = cw.evaluate_triggers(
+        spec_issues=[],
+        open_issues=[],
+        open_prs=[pr_stage6],
+        events_fetcher=lambda _: _owner_label_event("spec-approved"),
+    )
+    assert "gemini-4-neon-medium" in t6[0]["prompt"]
 
 
 def test_openrouter_reviewer_verdict_and_safety(tmp_path):
@@ -440,67 +438,49 @@ def test_parse_real_agy_usage_json_claude_and_gemini():
     assert cw.parse_claude_quota_pct(real_payload) == 0.0
     assert cw.parse_gemini_quota_pct(real_payload) == pytest.approx(35.785, rel=1e-3)
 
-    runner, _ = cw.select_stage5_runner(
-        stage5_mode="auto",
-        claude_quota_pct=cw.parse_claude_quota_pct(real_payload),
-        has_local_llm=True,
-        has_openrouter_key=True,
-    )
-    assert runner == "openrouter"
 
-    runner_local, _ = cw.select_stage5_runner(
-        stage5_mode="auto",
-        claude_quota_pct=cw.parse_claude_quota_pct(real_payload),
-        has_local_llm=True,
-        has_openrouter_key=True,
-        prefer_local=True,
-    )
-    assert runner_local == "local"
-
-
-def test_dispatch_local_falls_back_to_openrouter(monkeypatch, tmp_path):
+def test_dispatch_openrouter_falls_back_to_antigravity_hydrogen(monkeypatch, tmp_path):
     import subprocess
 
-    providers_tried: list[str] = []
+    cmds_run: list[list[str]] = []
 
     def fake_run(cmd, cwd=None, timeout=300):
-        idx = cmd.index("--provider") + 1
-        prov = cmd[idx]
-        providers_tried.append(prov)
-        if prov == "local":
-            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Connection refused")
-        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+        cmds_run.append(cmd)
+        if "--provider" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="OpenRouter 502 error")
+        return subprocess.CompletedProcess(cmd, 0, stdout="dispatched", stderr="")
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
     monkeypatch.setattr(cw, "PRE_REVIEW_GATE_ENABLED", False)
     monkeypatch.setattr(cw, "ensure_worktree_synced", lambda wt, ref: None)
     monkeypatch.setattr(cw, "run_cmd", fake_run)
 
-    ok = cw.dispatch_trigger(
-        {
-            "key": "pr:51:stage5:abc",
-            "work_unit": "pr:51",
-            "stage": "stage5",
-            "runner": "local",
-            "pr_number": 51,
-            "spec_path": "specs/030-backup.md",
-            "head_ref": "feat/030-backup",
-            "worktree": str(tmp_path),
-            "reason": "test",
-            "prompt": "",
-        },
-        backend="sidecar",
-        dry_run=False,
-    )
+    trig = {
+        "key": "pr:51:stage5:abc",
+        "work_unit": "pr:51",
+        "stage": "stage5",
+        "runner": "openrouter",
+        "pr_number": 51,
+        "spec_path": "specs/030-backup.md",
+        "head_ref": "feat/030-backup",
+        "worktree": str(tmp_path),
+        "reason": "test",
+        "prompt": "Dispatch Stage 5 Adversarial Reviewer (Google / gemini-4-hydrogen-high)",
+    }
+    ok = cw.dispatch_trigger(trig, backend="sidecar", dry_run=False)
     assert ok is True
-    assert providers_tried == ["local", "openrouter"]
+    assert trig["runner"] == "antigravity"
+    assert len(cmds_run) == 2
+    assert "--provider" in cmds_run[0]
+    assert cmds_run[1][:2] == ["agentapi", "new-conversation"]
+    assert "gemini-4-hydrogen-high" in cmds_run[1][-1]
 
 
 def test_gemini_quota_guard_and_pr_priority():
     triggers = [
         {"key": "issue:27:spec", "stage": "stage2", "runner": "antigravity"},
         {"key": "pr:51:stage4:aaa", "stage": "stage4", "runner": "antigravity"},
-        {"key": "pr:52:stage5:bbb", "stage": "stage5", "runner": "local"},
+        {"key": "pr:52:stage5:bbb", "stage": "stage5", "runner": "openrouter"},
         {"key": "pr:53:stage6:ccc", "stage": "stage6", "runner": "antigravity"},
     ]
     ordered = cw.prioritize_triggers(triggers)

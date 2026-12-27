@@ -70,7 +70,7 @@ running application on seeded demo data and commit a gate-compliant report.
 
 5. **Write `specs/NNN-name.verification.md` in exact gate format:**
    - Include a header block with Issue, PR, Branch, Commit verified, Verifier
-     model (e.g., `Gemini 4 Neon (Google)`), Date, and Environment.
+     model (e.g., `Gemini Neon Medium (Google)`), Date, and Environment.
    - Include a summary (`PASS`, `FAIL`, `Not checked`) for human readers.
    - **Critical `pipeline-gate` verdict rule:** `scripts/check_pipeline.py`
      matches verdicts with `^(\d+)[.)]\s+\**\s*(PASS|FAIL)\b` (multiline).

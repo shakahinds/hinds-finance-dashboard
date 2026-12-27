@@ -5,16 +5,20 @@ Upgrades over v1:
   - Parallel issue concurrency: runs up to HINDS_MAX_CONCURRENT (default 2)
     distinct issues/PRs concurrently via ThreadPoolExecutor, while never
     overlapping two dispatches for the same issue/PR.
-  - Quota-aware Stage 5 OpenRouter fallback: checks `agy usage --json` before
-    dispatching Stage 5 Adversarial Review on Anthropic; if remaining Claude
-    quota is below HINDS_CLAUDE_MIN_QUOTA_PCT (default 20%) and
-    OPENROUTER_API_KEY is set (or HINDS_STAGE5_MODE=openrouter), runs the
-    standalone `openrouter_reviewer.py` script directly.
+  - Stage 5 OpenRouter-first with automatic Google Hydrogen fallback: runs
+    `openrouter_reviewer.py` first when OPENROUTER_API_KEY is set; if
+    OpenRouter fails or the key is unset, automatically falls back to a fresh
+    Antigravity Stage 5 Adversarial Reviewer thread on `gemini-4-hydrogen-high`.
   - Faster transitions: default 30s poll interval + 5s immediate re-poll after
     a completed CLI/OpenRouter dispatch to chain Stages 3 -> 4 -> 5 -> 6.
-  - Aligned with the flipped low-Claude-risk model matrix (Google Planner /
-    Test Author / Orchestrator-Helium Implementer / Verifier; Anthropic or
-    OpenRouter cross-family Stage 5 Reviewer).
+  - Aligned with the distinct-model matrix:
+      * Stage 2 Planner: Google `gemini-4-neon-high`
+      * Stage 3 Test Author: Google `gemini-4-carbon-high`
+      * Stage 4 Implementer: Google `Orchestrator` / `gemini-4-helium-medium`
+        (parallel Helium Medium workers across disjoint files when beneficial)
+      * Stage 5 Adversarial Reviewer: OpenRouter primary -> Google
+        `gemini-4-hydrogen-high` fallback
+      * Stage 6 Verifier: Google `gemini-4-neon-medium`
 
 Supports two Antigravity dispatch backends:
   - sidecar (default): calls `agentapi new-conversation -- <prompt>` inside an
@@ -78,12 +82,9 @@ POLL_INTERVAL = int(os.environ.get("HINDS_POLL_SECONDS", "30"))
 CHAIN_POLL_DELAY = int(os.environ.get("HINDS_CHAIN_DELAY_SECONDS", "5"))
 MAX_CONCURRENT = max(1, int(os.environ.get("HINDS_MAX_CONCURRENT", "2")))
 ACTIVE_TTL_SECONDS = int(os.environ.get("HINDS_ACTIVE_TTL_SECONDS", "1200"))
-CLAUDE_MIN_QUOTA_PCT = float(os.environ.get("HINDS_CLAUDE_MIN_QUOTA_PCT", "20"))
 GEMINI_MIN_QUOTA_PCT = float(os.environ.get("HINDS_GEMINI_MIN_QUOTA_PCT", "5"))
 STAGE5_MODE = os.environ.get("HINDS_STAGE5_MODE", "auto").strip().lower()
 OPENROUTER_MODEL = os.environ.get("HINDS_OPENROUTER_MODEL", "anthropic/claude-sonnet-4.6")
-LOCAL_LLM_URL = os.environ.get("HINDS_LOCAL_LLM_URL", "").strip()
-LOCAL_LLM_MODEL = os.environ.get("HINDS_LOCAL_LLM_MODEL", "qwen2.5-coder:32b")
 PRE_REVIEW_GATE_ENABLED = os.environ.get("HINDS_PRE_REVIEW_GATE", "1").strip() not in (
     "0",
     "false",
@@ -471,19 +472,15 @@ def check_claude_quota_pct() -> float | None:
 
 def select_stage5_runner(
     stage5_mode: str = STAGE5_MODE,
-    claude_quota_pct: float | None = None,
-    min_quota_pct: float = CLAUDE_MIN_QUOTA_PCT,
     has_openrouter_key: bool | None = None,
-    has_local_llm: bool | None = None,
-    prefer_local: bool | None = None,
 ) -> tuple[str, str]:
-    """Decide whether Stage 5 runs on 'antigravity', 'local', or 'openrouter'.
+    """Decide whether Stage 5 runs on 'openrouter' first or 'antigravity' (Gemini Hydrogen High).
 
-    In `auto` mode when Antigravity Claude quota is low:
-      - Defaults to OpenRouter (reliable cloud, no LAN/sleep dependency) whenever
-        OPENROUTER_API_KEY is set.
-      - Uses Mac Studio local LLM first only if opt-in `HINDS_PREFER_LOCAL_LLM=1`
-        (or `HINDS_STAGE5_MODE=local`) is set, or if OPENROUTER_API_KEY is unset.
+    In `auto` mode:
+      - Tries OpenRouter first whenever OPENROUTER_API_KEY is set.
+      - Falls back to Antigravity Google `gemini-4-hydrogen-high` if
+        OPENROUTER_API_KEY is unset (and also at runtime in `dispatch_trigger`
+        whenever OpenRouter fails).
 
     Returns (runner, reason).
     """
@@ -492,63 +489,24 @@ def select_stage5_runner(
         if has_openrouter_key is None
         else has_openrouter_key
     )
-    local_present = (
-        bool(os.environ.get("HINDS_LOCAL_LLM_URL", LOCAL_LLM_URL).strip())
-        if has_local_llm is None
-        else has_local_llm
-    )
-    local_opt_in = (
-        os.environ.get("HINDS_PREFER_LOCAL_LLM", "0").strip().lower() in ("1", "true", "yes")
-        if prefer_local is None
-        else prefer_local
-    )
     mode = (stage5_mode or "auto").strip().lower()
-    if mode == "local":
-        if local_present:
-            return ("local", "HINDS_STAGE5_MODE=local (Mac Studio LAN LLM)")
-        if key_present:
-            return (
-                "openrouter",
-                "HINDS_STAGE5_MODE=local requested but HINDS_LOCAL_LLM_URL unset; falling back to OpenRouter",
-            )
-        return ("antigravity", "HINDS_STAGE5_MODE=local requested but HINDS_LOCAL_LLM_URL unset")
+    if mode == "antigravity":
+        return ("antigravity", "HINDS_STAGE5_MODE=antigravity (Gemini Hydrogen High)")
     if mode == "openrouter":
         if key_present:
             return ("openrouter", "HINDS_STAGE5_MODE=openrouter")
         return (
             "antigravity",
-            "HINDS_STAGE5_MODE=openrouter requested but OPENROUTER_API_KEY unset",
+            "HINDS_STAGE5_MODE=openrouter requested but OPENROUTER_API_KEY unset; falling back to Gemini Hydrogen High",
         )
-    if mode == "antigravity":
-        return ("antigravity", "HINDS_STAGE5_MODE=antigravity")
 
-    # auto mode: Antigravity Claude -> OpenRouter (default) -> optional Mac Studio local LLM
-    if claude_quota_pct is not None and claude_quota_pct < min_quota_pct:
-        if local_opt_in and local_present:
-            return (
-                "local",
-                f"Antigravity Claude quota {claude_quota_pct:.1f}% < {min_quota_pct:.0f}%; routing to opt-in Mac Studio local LLM",
-            )
-        if key_present:
-            return (
-                "openrouter",
-                f"Antigravity Claude quota {claude_quota_pct:.1f}% < {min_quota_pct:.0f}% threshold",
-            )
-        if local_present:
-            return (
-                "local",
-                f"Antigravity Claude quota {claude_quota_pct:.1f}% < {min_quota_pct:.0f}% and OPENROUTER_API_KEY unset; routing to Mac Studio local LLM",
-            )
-        return (
-            "antigravity",
-            f"Claude quota low ({claude_quota_pct:.1f}%) but neither OPENROUTER_API_KEY nor HINDS_LOCAL_LLM_URL set",
-        )
-    quota_note = (
-        f"Claude quota {claude_quota_pct:.1f}% >= {min_quota_pct:.0f}%"
-        if claude_quota_pct is not None
-        else "Claude quota unavailable; defaulting to Antigravity"
+    # auto mode: OpenRouter primary -> Antigravity Gemini Hydrogen High fallback
+    if key_present:
+        return ("openrouter", "OpenRouter primary (Gemini Hydrogen High fallback on failure)")
+    return (
+        "antigravity",
+        "OPENROUTER_API_KEY unset; routing Stage 5 directly to Gemini Hydrogen High",
     )
-    return ("antigravity", quota_note)
 
 
 def owner_labels_for(number: int, events: list[dict[str, Any]], owner: str = OWNER) -> set[str]:
@@ -762,9 +720,7 @@ def evaluate_triggers(
     open_issues: list[dict[str, Any]],
     open_prs: list[dict[str, Any]],
     events_fetcher: Callable[[int], list[dict[str, Any]]] = fetch_issue_events,
-    quota_checker: Callable[[], float | None] | None = None,
     stage5_mode: str = STAGE5_MODE,
-    min_quota_pct: float = CLAUDE_MIN_QUOTA_PCT,
     has_openrouter_key: bool | None = None,
 ) -> list[dict[str, Any]]:
     """Pure trigger evaluator returning list of trigger dicts.
@@ -773,14 +729,6 @@ def evaluate_triggers(
     reason, prompt, and optional metadata (pr_number, spec_path, head_ref, worktree).
     """
     triggers: list[dict[str, Any]] = []
-    cached_quota: tuple[bool, float | None] = (False, None)
-
-    def get_quota() -> float | None:
-        nonlocal cached_quota
-        if not cached_quota[0]:
-            val = quota_checker() if quota_checker else None
-            cached_quota = (True, val)
-        return cached_quota[1]
 
     # Index open PRs by referenced issue / spec number
     pr_by_issue: dict[int, dict[str, Any]] = {}
@@ -840,8 +788,8 @@ def evaluate_triggers(
                     f"Use the pipeline-conductor skill. The owner added `no-spec` to issue #{num} "
                     f"({issue.get('title')}). Create worktree {wt} on branch fix/{num:03d}-{slug} "
                     f"from origin/main (base repo: {BASE_REPO}) and dispatch one fresh Implementer "
-                    f"(Google Orchestrator / Helium) thread (PR body must include `Closes #{num}`; "
-                    f"backend changes need a failing-first test)."
+                    f"(Google Orchestrator / gemini-4-helium-medium) thread (PR body must include "
+                    f"`Closes #{num}`; backend changes need a failing-first test)."
                 ),
             }
         )
@@ -905,7 +853,7 @@ def evaluate_triggers(
             )
             continue
 
-        # 3b. Acceptance tests pushed, no implementer yet -> Stage 4 Implementer (Google Orchestrator / Helium)
+        # 3b. Acceptance tests pushed, no implementer yet -> Stage 4 Implementer (Google Orchestrator / Helium Medium)
         if "spec-approved" in owner_pr_labels and has_tests and not has_impl:
             triggers.append(
                 {
@@ -922,7 +870,9 @@ def evaluate_triggers(
                         f"Use the pipeline-conductor skill. PR #{pr_num} ({head_ref}, {spec_path}) "
                         f"has its acceptance tests commit at {head_sha}. Confirm the acceptance tests fail "
                         f"as required, move card to In progress, and dispatch a fresh Stage 4 Implementer "
-                        f"(Google Orchestrator / gemini-4-helium executor) thread in {wt}."
+                        f"(Google Orchestrator / gemini-4-helium-medium — fan out parallel "
+                        f"gemini-4-helium-medium subagents across disjoint files when the feature cleanly "
+                        f"splits, otherwise run a single loop) thread in {wt}."
                     ),
                 }
             )
@@ -955,19 +905,17 @@ def evaluate_triggers(
                     "prompt": (
                         f"Use the pipeline-conductor skill. PR #{pr_num} ({head_ref}) received blocking "
                         f"review findings on {head_sha}. Check the 2-round escalation cap; if under the cap, "
-                        f"send the findings to the Implementer (Google Orchestrator / Helium) in {wt}, "
-                        f"then return fixes to the same Reviewer model."
+                        f"send the findings to the Implementer (Google Orchestrator / gemini-4-helium-medium) "
+                        f"in {wt}, then return fixes to the same Reviewer model."
                     ),
                 }
             )
             continue
 
-        # 3d. Implementer pushed & core CI green -> Stage 5 Adversarial Reviewer (Anthropic or OpenRouter fallback)
+        # 3d. Implementer pushed & core CI green -> Stage 5 Adversarial Reviewer (OpenRouter -> Hydrogen High fallback)
         if has_impl and last_role == "implementer" and core_ci_green:
             runner, route_reason = select_stage5_runner(
                 stage5_mode=stage5_mode,
-                claude_quota_pct=get_quota(),
-                min_quota_pct=min_quota_pct,
                 has_openrouter_key=has_openrouter_key,
             )
             triggers.append(
@@ -987,14 +935,14 @@ def evaluate_triggers(
                     "prompt": (
                         f"Use the pipeline-conductor skill. PR #{pr_num} ({head_ref}, {spec_path}) "
                         f"passed lint, test, and secrets at {head_sha}. Move card to Review and dispatch "
-                        f"a fresh Stage 5 Adversarial Reviewer (Anthropic / claude-sonnet-5-5-high or "
-                        f"claude-opus-5-5-high — different family from Google Implementer) thread in {wt}."
+                        f"a fresh Stage 5 Adversarial Reviewer (Google / gemini-4-hydrogen-high — "
+                        f"distinct model from Helium Implementer and Carbon Test Author) thread in {wt}."
                     ),
                 }
             )
             continue
 
-        # 3e. Reviewer commit landed after implementer & not blocked -> Stage 6 Verifier (Google)
+        # 3e. Reviewer commit landed after implementer & not blocked -> Stage 6 Verifier (Google Neon Medium)
         if (
             has_impl
             and last_role == "reviewer"
@@ -1015,7 +963,7 @@ def evaluate_triggers(
                     "prompt": (
                         f"Use the pipeline-conductor skill. PR #{pr_num} ({head_ref}, {spec_path}) "
                         f"cleared review at {head_sha}. Move card to Verify and dispatch a fresh Stage 6 "
-                        f"Verifier (Google / gemini-4-neon-high) thread in {wt} using pipeline-verifier."
+                        f"Verifier (Google / gemini-4-neon-medium) thread in {wt} using pipeline-verifier."
                     ),
                 }
             )
@@ -1138,12 +1086,12 @@ def dispatch_trigger(trigger: dict[str, Any], backend: str, dry_run: bool) -> bo
             f"[dry-run] WOULD DISPATCH ({trigger['key']}, runner={runner}, unit={trigger['work_unit']}): "
             f"{trigger['reason']}"
         )
-        if runner in ("openrouter", "local"):
-            model = LOCAL_LLM_MODEL if runner == "local" else OPENROUTER_MODEL
+        if runner == "openrouter":
             print(
-                f"          cmd: python3 {OPENROUTER_SCRIPT} --provider {runner} --pr {trigger['pr_number']} "
-                f"--worktree {trigger['worktree']} --spec {trigger['spec_path']} --model {model}"
+                f"          cmd: python3 {OPENROUTER_SCRIPT} --provider openrouter --pr {trigger['pr_number']} "
+                f"--worktree {trigger['worktree']} --spec {trigger['spec_path']} --model {OPENROUTER_MODEL}"
             )
+            print("          fallback: antigravity (gemini-4-hydrogen-high)")
         else:
             print(f"          prompt: {trigger['prompt']}")
         return True
@@ -1176,43 +1124,38 @@ def dispatch_trigger(trigger: dict[str, Any], backend: str, dry_run: bool) -> bo
             )
             return False
 
-    if runner in ("openrouter", "local"):
+    if runner == "openrouter":
         ensure_worktree_synced(trigger["worktree"], trigger["head_ref"])
-        attempts = [runner]
-        if runner == "local" and os.environ.get("OPENROUTER_API_KEY", "").strip():
-            attempts.append("openrouter")
-        for idx, provider in enumerate(attempts):
-            model = LOCAL_LLM_MODEL if provider == "local" else OPENROUTER_MODEL
-            cmd = [
-                sys.executable,
-                OPENROUTER_SCRIPT,
-                "--provider",
-                provider,
-                "--pr",
-                str(trigger["pr_number"]),
-                "--worktree",
-                trigger["worktree"],
-                "--spec",
-                trigger["spec_path"],
-                "--model",
-                model,
-            ]
-            reason = (
-                trigger["reason"]
-                if idx == 0
-                else "Mac Studio local LLM unreachable/failed; falling back to OpenRouter"
-            )
-            print(f"[dispatch:{provider}] {trigger['key']} — {reason}", flush=True)
-            proc = run_cmd(cmd, cwd=trigger["worktree"], timeout=300)
-            if proc.stdout.strip():
-                print(proc.stdout.strip(), flush=True)
-            if proc.returncode == 0:
-                return True
-            print(
-                f"[error] {provider} reviewer failed ({proc.returncode}): {proc.stderr.strip()}",
-                file=sys.stderr,
-            )
-        return False
+        cmd = [
+            sys.executable,
+            OPENROUTER_SCRIPT,
+            "--provider",
+            "openrouter",
+            "--pr",
+            str(trigger["pr_number"]),
+            "--worktree",
+            trigger["worktree"],
+            "--spec",
+            trigger["spec_path"],
+            "--model",
+            OPENROUTER_MODEL,
+        ]
+        print(f"[dispatch:openrouter] {trigger['key']} — {trigger['reason']}", flush=True)
+        proc = run_cmd(cmd, cwd=trigger["worktree"], timeout=300)
+        if proc.stdout.strip():
+            print(proc.stdout.strip(), flush=True)
+        if proc.returncode == 0:
+            return True
+        print(
+            f"[warn] openrouter reviewer failed ({proc.returncode}): {proc.stderr.strip()}; "
+            f"falling back to Antigravity (gemini-4-hydrogen-high)",
+            file=sys.stderr,
+            flush=True,
+        )
+        trigger["runner"] = "antigravity"
+        trigger["reason"] = (
+            f"OpenRouter Stage 5 failed ({proc.returncode}); fell back to Antigravity (gemini-4-hydrogen-high)"
+        )
 
     if backend == "sidecar":
         cmd = ["agentapi", "new-conversation", "--", trigger["prompt"]]
@@ -1265,15 +1208,15 @@ def filter_batch_by_gemini_quota(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Pause Antigravity dispatches when Gemini quota is below threshold.
 
-    Local (Mac Studio Ollama) and OpenRouter Stage 5 triggers consume zero
-    Gemini quota and always pass through. Returns (allowed, paused).
+    OpenRouter Stage 5 triggers consume zero Gemini quota and always pass
+    through. Returns (allowed, paused).
     """
     if gemini_quota_pct is None or gemini_quota_pct >= min_quota_pct:
         return (list(batch), [])
     allowed: list[dict[str, Any]] = []
     paused: list[dict[str, Any]] = []
     for trig in batch:
-        if trig.get("runner", "antigravity") in ("local", "openrouter"):
+        if trig.get("runner", "antigravity") == "openrouter":
             allowed.append(trig)
         else:
             paused.append(trig)
@@ -1304,7 +1247,6 @@ def poll_once(
         spec_issues,
         open_issues,
         open_prs,
-        quota_checker=lambda: get_snapshot()[0],
         stage5_mode=stage5_mode,
     )
     triggers = prioritize_triggers(triggers)
@@ -1369,8 +1311,8 @@ def poll_once(
                 "dispatched_at": now_iso,
             }
             # In sidecar mode, agentapi returns immediately so hold the active slot until PR advances/TTL.
-            # In cli/openrouter/local mode, the process already finished so release the slot and fast-chain.
-            if backend == "sidecar" and trig.get("runner") not in ("openrouter", "local"):
+            # In cli/openrouter mode, the process already finished so release the slot and fast-chain.
+            if backend == "sidecar" and trig.get("runner") != "openrouter":
                 state["active"][trig["work_unit"]] = {
                     "key": trig["key"],
                     "started_epoch": now_epoch,
@@ -1386,16 +1328,14 @@ def poll_once(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Hinds Finance Dashboard zero-token Conductor poller (v2: parallel + local/OpenRouter fallback)"
+        description="Hinds Finance Dashboard zero-token Conductor poller (v2: parallel + OpenRouter/Hydrogen fallback)"
     )
     parser.add_argument("--backend", choices=("sidecar", "cli"), default="sidecar")
     parser.add_argument("--max-concurrent", type=int, default=MAX_CONCURRENT)
     parser.add_argument(
         "--stage5-mode",
-        choices=("auto", "antigravity", "local", "openrouter"),
-        default=STAGE5_MODE
-        if STAGE5_MODE in ("auto", "antigravity", "local", "openrouter")
-        else "auto",
+        choices=("auto", "openrouter", "antigravity"),
+        default=STAGE5_MODE if STAGE5_MODE in ("auto", "openrouter", "antigravity") else "auto",
     )
     parser.add_argument("--once", action="store_true", help="Poll once and exit")
     parser.add_argument("--dry-run", action="store_true", help="Print triggers without dispatching")
@@ -1413,7 +1353,7 @@ def main() -> int:
     print(
         f"[hinds-conductor v2] Watching {REPO} every {POLL_INTERVAL}s "
         f"(backend={args.backend}, max_concurrent={args.max_concurrent}, "
-        f"stage5_mode={args.stage5_mode}, claude_min_quota={CLAUDE_MIN_QUOTA_PCT:.0f}%, dry_run={args.dry_run})",
+        f"stage5_mode={args.stage5_mode}, gemini_min_quota={GEMINI_MIN_QUOTA_PCT:.0f}%, dry_run={args.dry_run})",
         flush=True,
     )
     while True:
