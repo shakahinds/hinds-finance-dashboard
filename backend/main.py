@@ -4108,6 +4108,35 @@ def _next_safety_backup_path(backups_dir: Path, now_utc: datetime) -> Path:
     return candidate
 
 
+def _validate_required_schema(conn: sqlite3.Connection) -> None:
+    """Verify every required restore table and all of its required columns exist."""
+    existing_tables = {
+        row[0]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    }
+    missing_tables = [t for t in _REQUIRED_RESTORE_SCHEMA if t not in existing_tables]
+    if missing_tables:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Uploaded database is missing required tables: {', '.join(missing_tables)}",
+        )
+
+    missing_columns_by_table: list[str] = []
+    for table, required_cols in _REQUIRED_RESTORE_SCHEMA.items():
+        actual_cols = {row[1] for row in conn.execute(f'PRAGMA table_info("{table}")').fetchall()}
+        missing_cols = [c for c in required_cols if c not in actual_cols]
+        if missing_cols:
+            missing_columns_by_table.append(f"{table} ({', '.join(missing_cols)})")
+    if missing_columns_by_table:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Uploaded database is missing required columns: "
+                f"{'; '.join(missing_columns_by_table)}"
+            ),
+        )
+
+
 def _validate_staged_sqlite(staged_path: Path) -> None:
     """Verify integrity, core tables/columns, and non-empty users on a staged DB."""
     try:
@@ -4123,34 +4152,11 @@ def _validate_staged_sqlite(staged_path: Path) -> None:
                     status_code=400, detail="Uploaded database failed integrity check"
                 )
 
-            existing_tables = {
-                row[0]
-                for row in conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table'"
-                ).fetchall()
-            }
-            missing_tables = [t for t in _REQUIRED_RESTORE_SCHEMA if t not in existing_tables]
-            if missing_tables:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Uploaded database is missing required tables: {', '.join(missing_tables)}",
-                )
+            _validate_required_schema(conn)
 
-            for table, required_cols in _REQUIRED_RESTORE_SCHEMA.items():
-                actual_cols = {
-                    row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
-                }
-                missing_cols = [c for c in required_cols if c not in actual_cols]
-                if missing_cols:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            f"Uploaded database table '{table}' is missing required columns: "
-                            f"{', '.join(missing_cols)}"
-                        ),
-                    )
-
-            user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            user_count = conn.execute(
+                "SELECT COUNT(*) FROM users WHERE username IS NOT NULL AND TRIM(username) != ''"
+            ).fetchone()[0]
             if user_count < 1:
                 raise HTTPException(
                     status_code=400, detail="Uploaded database contains no user accounts"
@@ -4192,12 +4198,13 @@ async def restore_database(request: Request, response: Response):
     PIN string ("") reaches authenticate() and returns 403 rather than 422.
     """
     form = await request.form()
-    upload = form.get("file")
-    pin = form.get("pin")
-    if not isinstance(upload, StarletteUploadFile) or not isinstance(pin, str):
-        raise HTTPException(status_code=422, detail="Both file and pin are required")
-
+    staged_path: Optional[Path] = None
     try:
+        upload = form.get("file")
+        pin = form.get("pin")
+        if not isinstance(upload, StarletteUploadFile) or not isinstance(pin, str):
+            raise HTTPException(status_code=422, detail="Both file and pin are required")
+
         username = request.state.username
         with closing(database.get_connection()) as auth_conn:
             pin_valid = authenticate(auth_conn, username, pin)
@@ -4218,78 +4225,75 @@ async def restore_database(request: Request, response: Response):
         db_dir.mkdir(parents=True, exist_ok=True)
         fd, staged_name = tempfile.mkstemp(prefix=".restore-", suffix=".db", dir=str(db_dir))
         staged_path = Path(staged_name)
-        swapped = False
-        try:
-            with os.fdopen(fd, "wb") as staged_file:
-                staged_file.write(raw)
+        with os.fdopen(fd, "wb") as staged_file:
+            staged_file.write(raw)
 
-            _validate_staged_sqlite(staged_path)
+        _validate_staged_sqlite(staged_path)
 
-            with _DB_MAINTENANCE_LOCK:
-                backups_dir = _backups_dir(db_path)
-                backups_dir.mkdir(parents=True, exist_ok=True)
-                safety_path = _next_safety_backup_path(backups_dir, datetime.now(timezone.utc))
+        with _DB_MAINTENANCE_LOCK:
+            backups_dir = _backups_dir(db_path)
+            backups_dir.mkdir(parents=True, exist_ok=True)
+            safety_path = _next_safety_backup_path(backups_dir, datetime.now(timezone.utc))
 
-                bk_fd, bk_tmp_name = tempfile.mkstemp(
-                    prefix=".safety-", suffix=".db", dir=str(backups_dir)
-                )
-                os.close(bk_fd)
-                bk_tmp_path = Path(bk_tmp_name)
-                try:
-                    _snapshot_db_to_file(db_path, bk_tmp_path)
-                    _cleanup_sqlite_sidecars(bk_tmp_path)
-                    os.replace(bk_tmp_path, safety_path)
-                finally:
-                    _cleanup_sqlite_sidecars(bk_tmp_path)
-                    _unlink_if_exists(bk_tmp_path)
+            bk_fd, bk_tmp_name = tempfile.mkstemp(
+                prefix=".safety-", suffix=".db", dir=str(backups_dir)
+            )
+            os.close(bk_fd)
+            bk_tmp_path = Path(bk_tmp_name)
+            try:
+                _snapshot_db_to_file(db_path, bk_tmp_path)
+                _cleanup_sqlite_sidecars(bk_tmp_path)
+                os.replace(bk_tmp_path, safety_path)
+            finally:
+                _cleanup_sqlite_sidecars(bk_tmp_path)
+                _unlink_if_exists(bk_tmp_path)
 
-                _cleanup_sqlite_sidecars(staged_path)
-                os.replace(staged_path, db_path)
-                swapped = True
-                _cleanup_sqlite_sidecars(db_path)
-
-                # Run forward migrations via database module (conftest patches main.init_db).
-                # Do not re-seed users from env vars into a restored database.
-                database.init_db(seed_users=False)
-
-                with closing(database.get_connection()) as restored_conn:
-                    counts = {
-                        "accounts": restored_conn.execute(
-                            "SELECT COUNT(*) FROM accounts"
-                        ).fetchone()[0],
-                        "transactions": restored_conn.execute(
-                            "SELECT COUNT(*) FROM transactions"
-                        ).fetchone()[0],
-                        "net_worth_snapshots": restored_conn.execute(
-                            "SELECT COUNT(*) FROM net_worth_snapshots"
-                        ).fetchone()[0],
-                    }
-                    has_user = (
-                        restored_conn.execute(
-                            "SELECT 1 FROM users WHERE username = ?", (username,)
-                        ).fetchone()
-                        is not None
-                    )
-                    if has_user:
-                        token = create_session(restored_conn, username)
-                        restored_conn.commit()
-                        response.set_cookie(
-                            key="session_token",
-                            value=token,
-                            httponly=True,
-                            samesite="lax",
-                            max_age=60 * 60 * 24 * 14,
-                        )
-                        session_preserved = True
-                    else:
-                        response.delete_cookie("session_token")
-                        session_preserved = False
-        finally:
             _cleanup_sqlite_sidecars(staged_path)
-            if not swapped:
-                _unlink_if_exists(staged_path)
+            os.replace(staged_path, db_path)
+            _cleanup_sqlite_sidecars(db_path)
+
+            # _validate_staged_sqlite already enforced >= 1 valid user row before swap.
+            # Run forward migrations via database module (conftest patches main.init_db)
+            # with seed_users=False so env vars never inject new users on restore.
+            database.init_db(seed_users=False)
+
+            with closing(database.get_connection()) as restored_conn:
+                counts = {
+                    "accounts": restored_conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[
+                        0
+                    ],
+                    "transactions": restored_conn.execute(
+                        "SELECT COUNT(*) FROM transactions"
+                    ).fetchone()[0],
+                    "net_worth_snapshots": restored_conn.execute(
+                        "SELECT COUNT(*) FROM net_worth_snapshots"
+                    ).fetchone()[0],
+                }
+                has_user = (
+                    restored_conn.execute(
+                        "SELECT 1 FROM users WHERE username = ?", (username,)
+                    ).fetchone()
+                    is not None
+                )
+                if has_user:
+                    token = create_session(restored_conn, username)
+                    restored_conn.commit()
+                    response.set_cookie(
+                        key="session_token",
+                        value=token,
+                        httponly=True,
+                        samesite="lax",
+                        max_age=60 * 60 * 24 * 14,
+                    )
+                    session_preserved = True
+                else:
+                    response.delete_cookie("session_token")
+                    session_preserved = False
     finally:
-        await upload.close()
+        if staged_path is not None:
+            _cleanup_sqlite_sidecars(staged_path)
+            _unlink_if_exists(staged_path)
+        await form.close()
 
     return {
         "status": "restored",

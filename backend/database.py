@@ -555,7 +555,12 @@ def _migrate_sessions_last_active_at(conn: sqlite3.Connection) -> None:
 
 
 def init_db(seed_users: bool = True) -> None:
-    """Create all tables (if they do not already exist), run migrations, and seed default categories."""
+    """Create all tables (if they do not already exist), run migrations, and seed default categories.
+
+    When ``seed_users=False`` (used when migrating a freshly restored database),
+    forward schema migrations and default category seeding still run, while the
+    ``users`` table is never written to.
+    """
     with get_db() as conn:
         conn.executescript(SCHEMA)
         _migrate_accounts_type_check(conn)

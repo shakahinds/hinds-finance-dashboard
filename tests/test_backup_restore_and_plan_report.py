@@ -4,6 +4,9 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+import pytest
+from starlette.datastructures import UploadFile as StarletteUploadFile
+
 import backend.database as database
 import backend.main as main_mod
 
@@ -185,3 +188,245 @@ def test_frontend_includes_backup_report_ui_and_print_css(client):
         "Restore Database",
     ):
         assert marker in html, f"Missing marker in frontend/index.html: {marker}"
+
+
+def _allowed_db_files(db_path: Path) -> set[str]:
+    return {
+        db_path.name,
+        f"{db_path.name}-wal",
+        f"{db_path.name}-shm",
+        f"{db_path.name}-journal",
+    }
+
+
+def _rebuild_table_without_columns(conn: sqlite3.Connection, table: str, drop_cols: set[str]):
+    cols = conn.execute(f'PRAGMA table_info("{table}")').fetchall()
+    kept_cols = [col for col in cols if col[1] not in drop_cols]
+    col_defs = []
+    for _cid, name, col_type, notnull, dflt_value, pk in kept_cols:
+        parts = [f'"{name}"', col_type or "TEXT"]
+        if pk:
+            parts.append("PRIMARY KEY")
+        if notnull:
+            parts.append("NOT NULL")
+        if dflt_value is not None:
+            parts.append(f"DEFAULT {dflt_value}")
+        col_defs.append(" ".join(parts))
+    conn.execute(f'DROP TABLE "{table}"')
+    conn.execute(f'CREATE TABLE "{table}" ({", ".join(col_defs)})')
+
+
+def test_restore_rejects_zero_or_blank_users_even_with_env_pins(
+    client, test_db, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FINANCE_PIN_SHAKA", "env-pin-should-not-seed")
+    db_path = Path(test_db)
+    db_dir = db_path.parent
+    backups_dir = db_dir / "backups"
+
+    assert (
+        client.post("/api/accounts", json={"name": "Keep Me", "type": "checking"}).status_code
+        == 200
+    )
+
+    zero_users_db = tmp_path / "zero_users.db"
+    _snapshot_db(db_path, zero_users_db)
+    with closing(sqlite3.connect(str(zero_users_db))) as conn:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("DELETE FROM sessions")
+        conn.execute("DELETE FROM users")
+        conn.commit()
+        conn.execute("PRAGMA journal_mode = DELETE")
+
+    blank_user_db = tmp_path / "blank_user.db"
+    _snapshot_db(db_path, blank_user_db)
+    with closing(sqlite3.connect(str(blank_user_db))) as conn:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("DELETE FROM sessions")
+        conn.execute("DELETE FROM users")
+        conn.execute(
+            "INSERT INTO users (username, display_name, password_hash, salt, created_at) "
+            "VALUES ('   ', 'Blank', 'h', 's', datetime('now'))"
+        )
+        conn.commit()
+        conn.execute("PRAGMA journal_mode = DELETE")
+
+    for bad_path in (zero_users_db, blank_user_db):
+        resp = client.post(
+            "/api/restore",
+            files={"file": (bad_path.name, bad_path.read_bytes(), "application/x-sqlite3")},
+            data={"pin": TEST_PIN},
+        )
+        assert resp.status_code == 400
+        assert "no user accounts" in resp.json()["detail"].lower()
+        assert not backups_dir.exists() or list(backups_dir.iterdir()) == []
+        assert {p.name for p in db_dir.iterdir()} <= _allowed_db_files(db_path)
+        assert [a["name"] for a in client.get("/api/accounts").json()] == ["Keep Me"]
+
+
+def test_restore_does_not_seed_env_users_during_migration(client, test_db, tmp_path, monkeypatch):
+    monkeypatch.setenv("FINANCE_PIN_SHAKA", "env-pin-should-not-seed")
+    db_path = Path(test_db)
+
+    candy_old_db = tmp_path / "candy_old.db"
+    _snapshot_db(db_path, candy_old_db)
+    with closing(sqlite3.connect(str(candy_old_db))) as conn:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("DROP TABLE IF EXISTS equity_grants")
+        conn.execute("DELETE FROM sessions")
+        conn.execute("DELETE FROM users WHERE username != 'shaka'")
+        conn.execute("UPDATE users SET username = 'candy', display_name = 'Candy'")
+        conn.commit()
+        conn.execute("PRAGMA journal_mode = DELETE")
+
+    resp = client.post(
+        "/api/restore",
+        files={"file": ("candy_old.db", candy_old_db.read_bytes(), "application/x-sqlite3")},
+        data={"pin": TEST_PIN},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["session_preserved"] is False
+
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        usernames = [row[0] for row in conn.execute("SELECT username FROM users").fetchall()]
+    assert "equity_grants" in tables
+    assert usernames == ["candy"]
+
+
+def test_restore_validates_every_required_table_and_column_in_schema(client, test_db, tmp_path):
+    db_path = Path(test_db)
+
+    for table in main_mod._REQUIRED_RESTORE_SCHEMA:
+        bad_db = tmp_path / f"drop_{table}.db"
+        _snapshot_db(db_path, bad_db)
+        with closing(sqlite3.connect(str(bad_db))) as conn:
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute(f'DROP TABLE "{table}"')
+            conn.commit()
+            conn.execute("PRAGMA journal_mode = DELETE")
+        resp = client.post(
+            "/api/restore",
+            files={"file": (bad_db.name, bad_db.read_bytes(), "application/x-sqlite3")},
+            data={"pin": TEST_PIN},
+        )
+        assert resp.status_code == 400
+        assert table in resp.json()["detail"]
+
+    multi_col_db = tmp_path / "missing_multi_cols.db"
+    _snapshot_db(db_path, multi_col_db)
+    with closing(sqlite3.connect(str(multi_col_db))) as conn:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        _rebuild_table_without_columns(conn, "accounts", {"type"})
+        _rebuild_table_without_columns(conn, "users", {"salt"})
+        conn.commit()
+        conn.execute("PRAGMA journal_mode = DELETE")
+    multi_resp = client.post(
+        "/api/restore",
+        files={"file": ("multi.db", multi_col_db.read_bytes(), "application/x-sqlite3")},
+        data={"pin": TEST_PIN},
+    )
+    assert multi_resp.status_code == 400
+    multi_detail = multi_resp.json()["detail"]
+    assert "accounts" in multi_detail
+    assert "type" in multi_detail
+    assert "users" in multi_detail
+    assert "salt" in multi_detail
+
+    for table, required_cols in main_mod._REQUIRED_RESTORE_SCHEMA.items():
+        dropped_col = required_cols[-1]
+        bad_col_db = tmp_path / f"drop_{table}_{dropped_col}.db"
+        _snapshot_db(db_path, bad_col_db)
+        with closing(sqlite3.connect(str(bad_col_db))) as conn:
+            conn.execute("PRAGMA foreign_keys = OFF")
+            _rebuild_table_without_columns(conn, table, {dropped_col})
+            conn.commit()
+            conn.execute("PRAGMA journal_mode = DELETE")
+        col_resp = client.post(
+            "/api/restore",
+            files={"file": (bad_col_db.name, bad_col_db.read_bytes(), "application/x-sqlite3")},
+            data={"pin": TEST_PIN},
+        )
+        assert col_resp.status_code == 400
+        col_detail = col_resp.json()["detail"]
+        assert table in col_detail
+        assert dropped_col in col_detail
+
+
+def test_restore_cleans_up_temp_and_upload_on_all_error_paths(
+    client, test_db, tmp_path, monkeypatch
+):
+    db_path = Path(test_db)
+    db_dir = db_path.parent
+    backups_dir = db_dir / "backups"
+    assert (
+        client.post("/api/accounts", json={"name": "Still Here", "type": "checking"}).status_code
+        == 200
+    )
+    valid_bytes = _snapshot_db(db_path, tmp_path / "valid.db")
+
+    close_calls = 0
+    orig_close = StarletteUploadFile.close
+
+    async def tracking_close(self):
+        nonlocal close_calls
+        close_calls += 1
+        return await orig_close(self)
+
+    monkeypatch.setattr(StarletteUploadFile, "close", tracking_close)
+
+    # 422: file provided without pin
+    r_422 = client.post(
+        "/api/restore",
+        files={"file": ("backup.db", valid_bytes, "application/x-sqlite3")},
+    )
+    assert r_422.status_code == 422
+    assert close_calls == 1
+
+    # 403: wrong PIN
+    r_403 = client.post(
+        "/api/restore",
+        files={"file": ("backup.db", valid_bytes, "application/x-sqlite3")},
+        data={"pin": "wrong-pin"},
+    )
+    assert r_403.status_code == 403
+    assert close_calls == 2
+
+    # 413: oversized upload
+    monkeypatch.setattr(main_mod, "MAX_RESTORE_BYTES", 64)
+    r_413 = client.post(
+        "/api/restore",
+        files={"file": ("huge.db", SQLITE_HEADER + (b"x" * 128), "application/x-sqlite3")},
+        data={"pin": TEST_PIN},
+    )
+    assert r_413.status_code == 413
+    assert close_calls == 3
+
+    assert not backups_dir.exists() or list(backups_dir.iterdir()) == []
+    assert {p.name for p in db_dir.iterdir()} <= _allowed_db_files(db_path)
+
+    # Simulated failure mid-swap after staged_path creation and validation
+    monkeypatch.setattr(main_mod, "MAX_RESTORE_BYTES", 100 * 1024 * 1024)
+
+    def boom(_src_path: Path, _dst_path: Path) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(main_mod, "_snapshot_db_to_file", boom)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        client.post(
+            "/api/restore",
+            files={"file": ("valid.db", valid_bytes, "application/x-sqlite3")},
+            data={"pin": TEST_PIN},
+        )
+    assert close_calls == 4
+    assert not any(p.name.startswith(".restore-") for p in db_dir.iterdir())
+    assert {p.name for p in db_dir.iterdir()} <= (_allowed_db_files(db_path) | {"backups"})
+    if backups_dir.exists():
+        assert list(backups_dir.iterdir()) == []
+    assert [a["name"] for a in client.get("/api/accounts").json()] == ["Still Here"]
