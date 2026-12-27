@@ -430,3 +430,19 @@ def test_restore_cleans_up_temp_and_upload_on_all_error_paths(
     if backups_dir.exists():
         assert list(backups_dir.iterdir()) == []
     assert [a["name"] for a in client.get("/api/accounts").json()] == ["Still Here"]
+
+
+def test_restore_rejects_malformed_multipart_with_422(client, test_db):
+    db_path = Path(test_db)
+    db_dir = db_path.parent
+    backups_dir = db_dir / "backups"
+
+    resp = client.post(
+        "/api/restore",
+        content=b"--not-valid-multipart",
+        headers={"Content-Type": "multipart/form-data"},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "Malformed multipart form data"
+    assert not backups_dir.exists() or list(backups_dir.iterdir()) == []
+    assert {p.name for p in db_dir.iterdir()} <= _allowed_db_files(db_path)

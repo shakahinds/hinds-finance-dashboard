@@ -4174,7 +4174,8 @@ def _validate_staged_sqlite(staged_path: Path) -> None:
             _validate_required_schema(conn)
 
             user_count = conn.execute(
-                "SELECT COUNT(*) FROM users WHERE username IS NOT NULL AND TRIM(username) != ''"
+                "SELECT COUNT(*) FROM users "
+                "WHERE username IS NOT NULL AND LENGTH(TRIM(username)) > 0"
             ).fetchone()[0]
             if user_count < 1:
                 raise HTTPException(
@@ -4187,16 +4188,15 @@ def _validate_staged_sqlite(staged_path: Path) -> None:
 @app.get("/api/backup")
 def download_backup():
     """Stream an atomic online SQLite snapshot of the active database."""
-    fd, tmp_name = tempfile.mkstemp(prefix=".backup-", suffix=".db")
-    os.close(fd)
-    tmp_path = Path(tmp_name)
+    with tempfile.NamedTemporaryFile(prefix=".backup-", suffix=".db", delete=False) as tmp_file:
+        tmp_path = Path(tmp_file.name)
     try:
         with _DB_MAINTENANCE_LOCK:
             _snapshot_db_to_file(_active_db_path(), tmp_path)
         payload = tmp_path.read_bytes()
     finally:
-        _cleanup_sqlite_sidecars(tmp_path)
         _unlink_if_exists(tmp_path)
+        _cleanup_sqlite_sidecars(tmp_path)
 
     utc_ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ")
     return Response(
@@ -4216,7 +4216,10 @@ async def restore_database(request: Request, response: Response):
     Parses request.form() directly instead of FastAPI's Form(...) so an empty
     PIN string ("") reaches authenticate() and returns 403 rather than 422.
     """
-    form = await request.form()
+    try:
+        form = await request.form()
+    except Exception:
+        raise HTTPException(status_code=422, detail="Malformed multipart form data")
     staged_path: Optional[Path] = None
     try:
         upload = form.get("file")
