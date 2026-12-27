@@ -1,5 +1,6 @@
 """FastAPI application for the Hinds Family Finance Dashboard backend."""
 
+import calendar
 import csv
 import io
 import math
@@ -185,6 +186,7 @@ class CategoryRuleOut(CategoryRuleIn):
 class TransactionOut(BaseModel):
     id: int
     account_id: int
+    account_name: Optional[str] = None
     date: str
     description: str
     amount: float
@@ -2426,29 +2428,294 @@ def list_holdings(
 # Transactions
 # ---------------------------------------------------------------------------
 
+_MONTH_PATTERN = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
+_ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+_TRANSACTION_SORT_COLUMNS = {
+    "date": "date",
+    "description": "description COLLATE NOCASE",
+    "account": "account_name COLLATE NOCASE",
+    "category": "COALESCE(NULLIF(category, ''), 'Uncategorized') COLLATE NOCASE",
+    "amount": "amount",
+}
+_TRANSACTION_SORT_DIRS = {"asc": "ASC", "desc": "DESC"}
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@")
+_CSV_LEADING_DANGEROUS = ("=", "+", "-", "@", "\t", "\r")
+
+
+class _TransactionQueryParams(NamedTuple):
+    month: Optional[str]
+    start_date: Optional[str]
+    end_date: Optional[str]
+    account_id: Optional[int]
+    category: Optional[str]
+    q: Optional[str]
+    tx_type: Literal["all", "spending", "income", "transfer"]
+    min_amount: Optional[float]
+    max_amount: Optional[float]
+    sort_by: Literal["date", "description", "account", "category", "amount"]
+    sort_dir: Literal["asc", "desc"]
+
+
+def _transaction_query_params(
+    month: Optional[str] = Query(None, pattern=_MONTH_PATTERN, description="Filter by YYYY-MM"),
+    start_date: Optional[str] = Query(None, description="Inclusive start date YYYY-MM-DD"),
+    end_date: Optional[str] = Query(None, description="Inclusive end date YYYY-MM-DD"),
+    account_id: Optional[int] = Query(None),
+    category: Optional[str] = Query(None),
+    q: Optional[str] = Query(None, description="Case-insensitive substring search on description"),
+    tx_type: Literal["all", "spending", "income", "transfer"] = Query("all", alias="type"),
+    min_amount: Optional[float] = Query(None),
+    max_amount: Optional[float] = Query(None),
+    sort_by: Literal["date", "description", "account", "category", "amount"] = Query("date"),
+    sort_dir: Literal["asc", "desc"] = Query("desc"),
+) -> _TransactionQueryParams:
+    return _TransactionQueryParams(
+        month=month,
+        start_date=start_date,
+        end_date=end_date,
+        account_id=account_id,
+        category=category,
+        q=q,
+        tx_type=tx_type,
+        min_amount=min_amount,
+        max_amount=max_amount,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
+
+
+def _validate_iso_date(value: str, field: str) -> str:
+    if len(value) != 10 or _ISO_DATE_RE.fullmatch(value) is None:
+        raise HTTPException(status_code=422, detail=f"Invalid {field}; expected YYYY-MM-DD")
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail=f"Invalid {field}; expected YYYY-MM-DD"
+        ) from exc
+    return value
+
+
+def _derived_type_sql() -> tuple[str, list[str]]:
+    """Build a parameterized SQL CASE expression matching classify_transaction
+    (with count_rental_costs=True) plus the category == 'Transfer' fallback
+    for receiving transfer legs."""
+    reimb_keys = tuple(REIMBURSEMENT_CATEGORIES)
+    reimb_placeholders = ", ".join("?" for _ in reimb_keys)
+    card_pred = " OR ".join(
+        "INSTR(LOWER(COALESCE(t.description, '')), ?) > 0" for _ in _CARD_PAYMENT_TERMS
+    )
+    person_pred = " OR ".join(
+        "INSTR(LOWER(COALESCE(t.description, '')), ?) > 0" for _ in _PERSON_PAYMENT_TERMS
+    )
+    eff_cat = f"COALESCE(NULLIF(t.category, ''), '{UNCATEGORIZED}')"
+    sql = f"""CASE
+        WHEN a.type IN ('checking', 'savings')
+             AND t.category IN (SELECT name FROM categories WHERE is_income = 1)
+             AND COALESCE(t.category, '') NOT IN ({reimb_placeholders})
+          THEN '{INCOME}'
+        WHEN a.type NOT IN ('checking', 'credit')
+          THEN CASE WHEN t.category = 'Transfer' THEN '{TRANSFER}' ELSE NULL END
+        WHEN {eff_cat} IN ({reimb_placeholders})
+          THEN '{SPENDING}'
+        WHEN {eff_cat} IN (SELECT name FROM categories WHERE is_income = 1)
+          THEN CASE WHEN t.category = 'Transfer' THEN '{TRANSFER}' ELSE NULL END
+        WHEN a.type = 'checking' AND t.amount > 0
+          THEN CASE WHEN t.category = 'Transfer' THEN '{TRANSFER}' ELSE NULL END
+        WHEN ({card_pred}) OR (t.category = 'Transfer' AND NOT ({person_pred}))
+          THEN '{TRANSFER}'
+        ELSE '{SPENDING}'
+    END"""
+    params = [
+        *reimb_keys,
+        *reimb_keys,
+        *_CARD_PAYMENT_TERMS,
+        *_PERSON_PAYMENT_TERMS,
+    ]
+    return sql, params
+
+
+def _query_transactions(
+    conn: sqlite3.Connection, params: _TransactionQueryParams
+) -> list[sqlite3.Row]:
+    start_date = (
+        _validate_iso_date(params.start_date, "start_date")
+        if params.start_date is not None
+        else None
+    )
+    end_date = (
+        _validate_iso_date(params.end_date, "end_date") if params.end_date is not None else None
+    )
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
+
+    if params.min_amount is not None and (
+        not math.isfinite(params.min_amount) or params.min_amount < 0
+    ):
+        raise HTTPException(status_code=422, detail="min_amount must be a non-negative number")
+    if params.max_amount is not None and (
+        not math.isfinite(params.max_amount) or params.max_amount < 0
+    ):
+        raise HTTPException(status_code=422, detail="max_amount must be a non-negative number")
+    if (
+        params.min_amount is not None
+        and params.max_amount is not None
+        and params.min_amount > params.max_amount
+    ):
+        raise HTTPException(
+            status_code=422, detail="min_amount must be less than or equal to max_amount"
+        )
+
+    where_clauses: list[str] = []
+    where_params: list = []
+
+    if params.month is not None:
+        m_start, m_end = _month_range(params.month)
+        where_clauses.append("t.date >= ? AND t.date < ?")
+        where_params.extend([m_start, m_end])
+    if start_date is not None:
+        where_clauses.append("t.date >= ?")
+        where_params.append(start_date)
+    if end_date is not None:
+        where_clauses.append("t.date <= ?")
+        where_params.append(end_date)
+    if params.account_id is not None:
+        where_clauses.append("t.account_id = ?")
+        where_params.append(params.account_id)
+    if params.category:
+        if params.category == UNCATEGORIZED:
+            where_clauses.append("(t.category = ? OR t.category IS NULL OR t.category = '')")
+            where_params.append(UNCATEGORIZED)
+        else:
+            where_clauses.append("t.category = ?")
+            where_params.append(params.category)
+    q_clean = params.q.strip() if params.q is not None else ""
+    if q_clean:
+        escaped = q_clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        where_clauses.append("LOWER(t.description) LIKE LOWER(?) ESCAPE '\\'")
+        where_params.append(f"%{escaped}%")
+    if params.min_amount is not None:
+        where_clauses.append("ABS(t.amount) >= ?")
+        where_params.append(params.min_amount)
+    if params.max_amount is not None:
+        where_clauses.append("ABS(t.amount) <= ?")
+        where_params.append(params.max_amount)
+
+    derived_sql, derived_params = _derived_type_sql()
+    where_sql = f" WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+    outer_where = ""
+    outer_params: list = []
+    if params.tx_type != "all":
+        outer_where = " WHERE derived_type = ?"
+        outer_params.append(params.tx_type)
+    sort_expr = _TRANSACTION_SORT_COLUMNS[params.sort_by]
+    sort_dir_sql = _TRANSACTION_SORT_DIRS[params.sort_dir]
+    query = (
+        "WITH classified AS ("
+        "SELECT t.id, t.account_id, a.name AS account_name, a.type AS account_type, "
+        "t.date, t.description, t.amount, t.category, t.import_batch_id, "
+        f"{derived_sql} AS derived_type "
+        "FROM transactions t "
+        "JOIN accounts a ON a.id = t.account_id"
+        f"{where_sql}"
+        ") "
+        "SELECT id, account_id, account_name, account_type, "
+        "date, description, amount, category, import_batch_id, derived_type "
+        "FROM classified"
+        f"{outer_where} "
+        f"ORDER BY {sort_expr} {sort_dir_sql}, id {sort_dir_sql}"
+    )
+    sql_params = [*derived_params, *where_params, *outer_params]
+    return conn.execute(query, sql_params).fetchall()
+
+
+def _sanitize_csv_cell(value: Optional[str]) -> str:
+    if not value:
+        return ""
+    stripped = value.lstrip(" \t\r\n")
+    if value[0] in _CSV_LEADING_DANGEROUS or (stripped and stripped[0] in _CSV_FORMULA_PREFIXES):
+        return f"'{value}"
+    return value
+
+
+def _export_filename(
+    month: Optional[str], start_date: Optional[str], end_date: Optional[str]
+) -> str:
+    """Return the Spec 019 CSV export filename.
+
+    Uses ``month`` when present, ``start_date`` and ``end_date`` when both are
+    provided without ``month``, and falls back to ``transactions.csv`` for
+    unbounded or partial date ranges (only one of ``start_date`` / ``end_date``).
+    """
+    if month:
+        return f"transactions-{month}.csv"
+    if start_date and end_date:
+        return f"transactions-{start_date}-to-{end_date}.csv"
+    return "transactions.csv"
+
+
+def _fetch_transaction_out(conn: sqlite3.Connection, transaction_id: int) -> TransactionOut:
+    row = conn.execute(
+        "SELECT t.id, t.account_id, a.name AS account_name, t.date, t.description, "
+        "t.amount, t.category, t.import_batch_id "
+        "FROM transactions t "
+        "JOIN accounts a ON a.id = t.account_id "
+        "WHERE t.id = ?",
+        (transaction_id,),
+    ).fetchone()
+    return TransactionOut(**row_to_dict(row))
+
 
 @app.get("/api/transactions", response_model=list[TransactionOut])
 def list_transactions(
-    month: Optional[str] = Query(None, description="Filter by YYYY-MM"),
-    category: Optional[str] = Query(None),
-    account_id: Optional[int] = Query(None),
+    params: _TransactionQueryParams = Depends(_transaction_query_params),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    query = "SELECT * FROM transactions WHERE 1=1"
-    params: list = []
-    if month:
-        query += " AND date LIKE ?"
-        params.append(f"{month}%")
-    if category:
-        query += " AND category = ?"
-        params.append(category)
-    if account_id is not None:
-        query += " AND account_id = ?"
-        params.append(account_id)
-    query += " ORDER BY date DESC, id DESC"
+    rows = _query_transactions(conn, params)
+    return [
+        TransactionOut(
+            id=r["id"],
+            account_id=r["account_id"],
+            account_name=r["account_name"],
+            date=r["date"],
+            description=r["description"],
+            amount=r["amount"],
+            category=r["category"],
+            import_batch_id=r["import_batch_id"],
+        )
+        for r in rows
+    ]
 
-    rows = conn.execute(query, params).fetchall()
-    return [TransactionOut(**row_to_dict(r)) for r in rows]
+
+@app.get("/api/transactions/export")
+def export_transactions(
+    params: _TransactionQueryParams = Depends(_transaction_query_params),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    rows = _query_transactions(conn, params)
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\r\n", quoting=csv.QUOTE_MINIMAL)
+    writer.writerow(
+        ["date", "description", "account_name", "account_type", "category", "type", "amount"]
+    )
+    for r in rows:
+        writer.writerow(
+            [
+                _sanitize_csv_cell(r["date"]),
+                _sanitize_csv_cell(r["description"]),
+                _sanitize_csv_cell(r["account_name"]),
+                _sanitize_csv_cell(r["account_type"]),
+                _sanitize_csv_cell(r["category"]),
+                _sanitize_csv_cell(r["derived_type"]),
+                f"{_cents(r['amount']):.2f}",
+            ]
+        )
+    filename = _export_filename(params.month, params.start_date, params.end_date)
+    return Response(
+        content=buf.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.patch("/api/transactions/{transaction_id}", response_model=TransactionOut)
@@ -2462,8 +2729,7 @@ def update_transaction_category(
         "UPDATE transactions SET category = ? WHERE id = ?",
         (patch.category, transaction_id),
     )
-    row = conn.execute("SELECT * FROM transactions WHERE id = ?", (transaction_id,)).fetchone()
-    return TransactionOut(**row_to_dict(row))
+    return _fetch_transaction_out(conn, transaction_id)
 
 
 @app.post("/api/transactions", response_model=TransactionOut)
@@ -2478,8 +2744,7 @@ def create_transaction(txn: TransactionIn, conn: sqlite3.Connection = Depends(ge
         "VALUES (?, ?, ?, ?, ?)",
         (txn.account_id, txn.date, txn.description, txn.amount, category),
     )
-    row = conn.execute("SELECT * FROM transactions WHERE id = ?", (cur.lastrowid,)).fetchone()
-    return TransactionOut(**row_to_dict(row))
+    return _fetch_transaction_out(conn, cur.lastrowid)
 
 
 @app.delete("/api/transactions/{transaction_id}")
@@ -2544,10 +2809,22 @@ def spending_summary(
 # Card payments and moves between the household's own accounts are not
 # spending; person-to-person payments (Zelle "Payment To …", Apple Cash,
 # Cash App, Venmo) are, even when categorized Transfer.
-_CARD_PAYMENT_RE = re.compile(
-    r"payment to metro card|card ending|payment thank you|autopay|automatic payment", re.I
+_CARD_PAYMENT_TERMS = (
+    "payment to metro card",
+    "card ending",
+    "payment thank you",
+    "autopay",
+    "automatic payment",
 )
-_PERSON_PAYMENT_RE = re.compile(r"payment to |zelle|apple cash sent|cash app|venmo", re.I)
+_PERSON_PAYMENT_TERMS = (
+    "payment to ",
+    "zelle",
+    "apple cash sent",
+    "cash app",
+    "venmo",
+)
+_CARD_PAYMENT_RE = re.compile("|".join(re.escape(t) for t in _CARD_PAYMENT_TERMS), re.I)
+_PERSON_PAYMENT_RE = re.compile("|".join(re.escape(t) for t in _PERSON_PAYMENT_TERMS), re.I)
 # Accounts whose transactions are the household's own money in and out.
 _BANK_TYPES_SQL = "('checking', 'savings', 'credit')"
 MORTGAGE_CATEGORY = "Rent/Mortgage"
@@ -2812,6 +3089,52 @@ def create_or_update_budget(budget: BudgetIn, conn: sqlite3.Connection = Depends
 
 
 LIABILITY_TYPES = {"credit", "loan"}
+_MONTH_PATTERN = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
+ASSET_GROUP_ORDER: tuple[tuple[str, str], ...] = (
+    ("cash", "Cash"),
+    ("investments", "Investments / Brokerage"),
+    ("retirement", "Retirement"),
+    ("property", "Property / Real Estate"),
+    ("other", "Other"),
+)
+ASSET_GROUP_BY_TYPE: dict[str, str] = {
+    "checking": "cash",
+    "savings": "cash",
+    "investment": "investments",
+    "retirement": "retirement",
+    "real_estate": "property",
+    "529": "other",
+    "insurance": "other",
+}
+
+
+def _month_end(month: str) -> date:
+    """Last calendar day of a YYYY-MM month."""
+    year = int(month[:4])
+    month_num = int(month[5:7])
+    return date(year, month_num, calendar.monthrange(year, month_num)[1])
+
+
+def _pct_change(delta: float, start: float) -> Optional[float]:
+    """Percent change using abs(start) so negative-to-less-negative is positive."""
+    if start == 0:
+        return None
+    return round((delta / abs(start)) * 100.0, 1) + 0.0
+
+
+def _display_balance(snap: Optional[dict], is_liability: bool) -> Optional[float]:
+    """Display balance rounded to cents; liabilities as positive amount owed."""
+    if snap is None:
+        return None
+    return _cents(abs(snap["balance"])) if is_liability else _cents(snap["balance"])
+
+
+def _snapshots_up_to(snapshots: list[dict], end_month: str) -> list[dict]:
+    """Filter snapshots to month <= end_month in (month, account_name) order."""
+    return sorted(
+        (s for s in snapshots if s["month"] <= end_month),
+        key=lambda s: (s["month"], s["account_name"]),
+    )
 
 
 def net_worth_value(s) -> float:
@@ -2845,73 +3168,222 @@ def net_worth_totals(latest: list) -> tuple[float, float, dict[str, float]]:
 
 @app.get("/api/networth")
 def list_networth(
-    month: Optional[str] = Query(None, description="Filter by a single YYYY-MM"),
-    start_month: Optional[str] = Query(None, description="Range start, YYYY-MM inclusive"),
-    end_month: Optional[str] = Query(None, description="Range end, YYYY-MM inclusive"),
+    month: Optional[str] = Query(
+        None, pattern=_MONTH_PATTERN, description="Filter by a single YYYY-MM"
+    ),
+    start_month: Optional[str] = Query(
+        None, pattern=_MONTH_PATTERN, description="Range start, YYYY-MM inclusive"
+    ),
+    end_month: Optional[str] = Query(
+        None, pattern=_MONTH_PATTERN, description="Range end, YYYY-MM inclusive"
+    ),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    query = """
-        SELECT n.*, a.name AS account_name, a.type AS account_type
-        FROM net_worth_snapshots n
-        JOIN accounts a ON a.id = n.account_id
-        WHERE 1=1
-    """
-    params: list = []
-    if month:
-        query += " AND n.month = ?"
-        params.append(month)
-    # YYYY-MM strings sort lexicographically in date order, so plain string
-    # comparison implements the inclusive range filter correctly.
-    if start_month:
-        query += " AND n.month >= ?"
-        params.append(start_month)
-    if end_month:
-        query += " AND n.month <= ?"
-        params.append(end_month)
-    query += " ORDER BY n.month, a.name"
-    rows = conn.execute(query, params).fetchall()
-    snapshots = [row_to_dict(r) for r in rows]
+    if month is not None and (start_month is not None or end_month is not None):
+        raise HTTPException(
+            status_code=422,
+            detail="month cannot be combined with start_month or end_month",
+        )
+    if start_month is not None and end_month is not None and start_month > end_month:
+        raise HTTPException(
+            status_code=422,
+            detail="start_month must be on or before end_month",
+        )
 
-    totals_by_month: dict[str, float] = {}
-    for s in snapshots:
-        totals_by_month[s["month"]] = totals_by_month.get(s["month"], 0.0) + net_worth_value(s)
+    today = date.today()
+    latest_at_end: dict[int, dict] = {}
+    latest_at_start: dict[int, dict] = {}
+    eff_start: Optional[str]
+    eff_end: Optional[str]
+    has_range = False
+    net_worth_by_month: list[dict] = []
 
-    net_worth_by_month = [
-        {"month": m, "net_worth": round(v, 2)} for m, v in sorted(totals_by_month.items())
-    ]
+    if month is not None:
+        # Legacy exact-month filter: no carry-forward and no change deltas.
+        rows = conn.execute(
+            """
+            SELECT n.*, a.name AS account_name, a.type AS account_type
+            FROM net_worth_snapshots n
+            JOIN accounts a ON a.id = n.account_id
+            WHERE n.month = ?
+            ORDER BY n.month, a.name
+            """,
+            (month,),
+        ).fetchall()
+        snapshots = [row_to_dict(r) for r in rows]
+        for s in snapshots:
+            latest_at_end[s["account_id"]] = s
+        eff_start = month
+        eff_end = month
+        ref_date = min(today, _month_end(month))
+        if latest_at_end:
+            a_m, l_m, _ = net_worth_totals(list(latest_at_end.values()))
+            net_worth_by_month.append({"month": month, "net_worth": _cents(a_m - l_m)})
+    else:
+        # Carry-forward mode: load all snapshots ordered by n.month, a.name so
+        # sums agree with _home_net_worth to the cent and skipped months never
+        # create artificial cliffs.
+        all_rows = conn.execute(
+            """
+            SELECT n.*, a.name AS account_name, a.type AS account_type
+            FROM net_worth_snapshots n
+            JOIN accounts a ON a.id = n.account_id
+            ORDER BY n.month, a.name
+            """
+        ).fetchall()
+        all_snapshots = [row_to_dict(r) for r in all_rows]
+        snapshots = [
+            s
+            for s in all_snapshots
+            if (start_month is None or s["month"] >= start_month)
+            and (end_month is None or s["month"] <= end_month)
+        ]
 
-    # Latest snapshot PER ACCOUNT within the queried range. Snapshots are
-    # ordered by month ASC, so later months overwrite earlier ones.
-    latest_by_account: dict[int, dict] = {}
-    for s in snapshots:
-        latest_by_account[s["account_id"]] = s
+        snapshots_up_to_end: list[dict] = []
+        if not all_snapshots:
+            eff_start = start_month
+            eff_end = end_month
+        else:
+            latest_db_month = max(s["month"] for s in all_snapshots)
+            if end_month is not None:
+                eff_end = end_month
+            elif start_month is not None and start_month > latest_db_month:
+                eff_end = start_month
+            else:
+                eff_end = latest_db_month
 
-    # Totals and per-type breakdown from each account's OWN most recent
-    # snapshot in the filtered result set. Previously this only summed
-    # snapshots matching one global latest month across all accounts, which
-    # silently dropped any account whose last snapshot was from an earlier
-    # month (e.g. a 401(k) last updated in 2026-11 vanished from totals
-    # because other accounts had 2026-12 snapshots).
+            snapshots_up_to_end = _snapshots_up_to(all_snapshots, eff_end)
+            if start_month is not None:
+                eff_start = start_month
+            elif snapshots_up_to_end:
+                eff_start = snapshots_up_to_end[0]["month"]
+            else:
+                eff_start = None
+
+        for s in snapshots_up_to_end:
+            latest_at_end[s["account_id"]] = s
+
+        has_range = eff_start is not None and eff_end is not None and eff_start < eff_end
+        if has_range and eff_start is not None:
+            for s in snapshots_up_to_end:
+                if s["month"] <= eff_start:
+                    latest_at_start[s["account_id"]] = s
+
+        series_months = {
+            s["month"] for s in snapshots_up_to_end if eff_start is None or s["month"] >= eff_start
+        }
+        if start_month is not None and any(s["month"] <= start_month for s in snapshots_up_to_end):
+            series_months.add(start_month)
+
+        running_latest: dict[int, dict] = {}
+        snap_idx = 0
+        total_snaps = len(snapshots_up_to_end)
+        for m in sorted(series_months):
+            while snap_idx < total_snaps and snapshots_up_to_end[snap_idx]["month"] <= m:
+                snap = snapshots_up_to_end[snap_idx]
+                running_latest[snap["account_id"]] = snap
+                snap_idx += 1
+            a_m, l_m, _ = net_worth_totals(list(running_latest.values()))
+            net_worth_by_month.append({"month": m, "net_worth": _cents(a_m - l_m)})
+
+        ref_date = today if end_month is None else min(today, _month_end(end_month))
+
+    # Totals and per-type breakdown from each account's carried-forward balance
+    # (or exact month in legacy `month=` mode).
     assets_total, liabilities_total, asset_totals_by_type = net_worth_totals(
-        list(latest_by_account.values())
+        list(latest_at_end.values())
     )
+    end_assets = _cents(assets_total)
+    end_liabilities = _cents(liabilities_total)
+    end_net_worth = _cents(assets_total - liabilities_total)
+    as_of_month = max(s["month"] for s in latest_at_end.values()) if latest_at_end else None
 
-    by_type = [{"type": t, "total": round(v, 2)} for t, v in sorted(asset_totals_by_type.items())]
+    change: dict[str, Optional[object]]
+    if has_range and latest_at_start:
+        sa, sl, _ = net_worth_totals(list(latest_at_start.values()))
+        start_assets = _cents(sa)
+        start_liabilities = _cents(sl)
+        start_net_worth = _cents(sa - sl)
+        assets_change = _cents(end_assets - start_assets)
+        liabilities_change = _cents(end_liabilities - start_liabilities)
+        net_worth_change = _cents(end_net_worth - start_net_worth)
+        change = {
+            "start_month": eff_start,
+            "end_month": eff_end,
+            "as_of_month": as_of_month,
+            "start_assets": start_assets,
+            "start_liabilities": start_liabilities,
+            "start_net_worth": start_net_worth,
+            "assets_change": assets_change,
+            "assets_change_pct": _pct_change(assets_change, start_assets),
+            "liabilities_change": liabilities_change,
+            "liabilities_change_pct": _pct_change(liabilities_change, start_liabilities),
+            "net_worth_change": net_worth_change,
+            "net_worth_change_pct": _pct_change(net_worth_change, start_net_worth),
+        }
+    else:
+        change = {
+            "start_month": eff_start,
+            "end_month": eff_end,
+            "as_of_month": as_of_month,
+            "start_assets": None,
+            "start_liabilities": None,
+            "start_net_worth": None,
+            "assets_change": None,
+            "assets_change_pct": None,
+            "liabilities_change": None,
+            "liabilities_change_pct": None,
+            "net_worth_change": None,
+            "net_worth_change_pct": None,
+        }
+
+    by_type = [{"type": t, "total": _cents(v)} for t, v in sorted(asset_totals_by_type.items())]
     if liabilities_total:
-        by_type.append({"type": "liabilities", "total": round(-liabilities_total, 2)})
+        by_type.append({"type": "liabilities", "total": _cents(-liabilities_total)})
+
+    group_end_totals = {key: 0.0 for key, _ in ASSET_GROUP_ORDER}
+    group_start_totals = {key: 0.0 for key, _ in ASSET_GROUP_ORDER}
+    group_has_start = {key: False for key, _ in ASSET_GROUP_ORDER}
+    group_counts = {key: 0 for key, _ in ASSET_GROUP_ORDER}
 
     # Per-account view covering EVERY account — including ones with zero
-    # snapshots in the queried range. Previously those were silently invisible
-    # on the Net Worth tab (the actual bug this fixes: checking, both credit
-    # cards, mortgage, brokerage, and all Harbor accounts had no snapshots and
-    # just vanished). Accounts without a snapshot get balance=null and
-    # needs_snapshot=true so the UI can show a "no balance on file" warning.
+    # snapshots in the queried range.
     account_rows = conn.execute(
         "SELECT id, name, type, owner, tax_treatment FROM accounts ORDER BY name"
     ).fetchall()
     accounts_view = []
     for a in account_rows:
-        snap = latest_by_account.get(a["id"])
+        is_liability = a["type"] in LIABILITY_TYPES
+        asset_group = None if is_liability else ASSET_GROUP_BY_TYPE[a["type"]]
+        end_snap = latest_at_end.get(a["id"])
+        balance = _display_balance(end_snap, is_liability)
+        needs_snapshot = end_snap is None
+        if end_snap is None:
+            snap_month = None
+            is_stale = False
+        else:
+            snap_month = end_snap["month"]
+            is_stale = (ref_date - _month_end(end_snap["month"])).days > 60
+
+        start_snap = latest_at_start.get(a["id"]) if has_range else None
+        start_balance = _display_balance(start_snap, is_liability)
+        snap_start_month = start_snap["month"] if start_snap is not None else None
+
+        if balance is not None and start_balance is not None:
+            change_amount: Optional[float] = _cents(balance - start_balance)
+            change_pct: Optional[float] = _pct_change(change_amount, start_balance)
+        else:
+            change_amount = None
+            change_pct = None
+
+        if asset_group is not None:
+            group_counts[asset_group] += 1
+            if balance is not None:
+                group_end_totals[asset_group] += balance
+            if has_range and start_balance is not None:
+                group_has_start[asset_group] = True
+                group_start_totals[asset_group] += start_balance
+
         accounts_view.append(
             {
                 "account_id": a["id"],
@@ -2919,9 +3391,41 @@ def list_networth(
                 "account_type": a["type"],
                 "owner": a["owner"],
                 "tax_treatment": a["tax_treatment"],
-                "balance": snap["balance"] if snap else None,
-                "month": snap["month"] if snap else None,
-                "needs_snapshot": snap is None,
+                "is_liability": is_liability,
+                "asset_group": asset_group,
+                "balance": balance,
+                "month": snap_month,
+                "needs_snapshot": needs_snapshot,
+                "is_stale": is_stale,
+                "start_balance": start_balance,
+                "start_month": snap_start_month,
+                "change_amount": change_amount,
+                "change_pct": change_pct,
+            }
+        )
+
+    asset_groups = []
+    for key, label in ASSET_GROUP_ORDER:
+        if group_counts[key] == 0:
+            continue
+        group_total = _cents(group_end_totals[key])
+        if has_range and group_has_start[key]:
+            group_start: Optional[float] = _cents(group_start_totals[key])
+            group_delta: Optional[float] = _cents(group_total - group_start)
+            group_pct: Optional[float] = _pct_change(group_delta, group_start)
+        else:
+            group_start = None
+            group_delta = None
+            group_pct = None
+        asset_groups.append(
+            {
+                "key": key,
+                "label": label,
+                "total": group_total,
+                "start_total": group_start,
+                "change_amount": group_delta,
+                "change_pct": group_pct,
+                "account_count": group_counts[key],
             }
         )
 
@@ -2935,12 +3439,14 @@ def list_networth(
     return {
         "snapshots": snapshots,
         "accounts": accounts_view,
+        "asset_groups": asset_groups,
         "net_worth_by_month": net_worth_by_month,
         "totals": {
-            "assets": round(assets_total, 2),
-            "liabilities": round(liabilities_total, 2),
-            "net_worth": round(assets_total - liabilities_total, 2),
+            "assets": end_assets,
+            "liabilities": end_liabilities,
+            "net_worth": end_net_worth,
         },
+        "change": change,
         "by_type": by_type,
         "unvested_equity_value": unvested_equity_value,
     }
@@ -3925,8 +4431,6 @@ def home_overview(
 # ---------------------------------------------------------------------------
 # Cash flow (Spending tab)
 # ---------------------------------------------------------------------------
-
-_MONTH_PATTERN = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
 
 
 def _cents(value: float) -> float:
