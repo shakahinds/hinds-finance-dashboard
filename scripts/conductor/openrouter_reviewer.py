@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Standalone Stage 5 Adversarial Reviewer backed by OpenRouter (stdlib only).
 
-Used by the Mac Mini conductor_watcher.py as an automatic cross-family backup
-when Antigravity's Anthropic/Claude quota runs low (or when Stage 5 is pinned
-to OpenRouter). Reads ONLY the spec and PR diff, never live family data.
+Used by the Mac Mini conductor_watcher.py as the primary Stage 5 reviewer
+(with automatic fallback to Antigravity Google `gemini-4-hydrogen-high` on
+failure or when OPENROUTER_API_KEY is unset). Reads ONLY the spec and PR diff,
+never live family data.
 
 Environment variables:
   OPENROUTER_API_KEY       Required (unless --dry-run with --mock-response).
@@ -230,19 +231,17 @@ def post_review_and_commit(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Run Stage 5 Adversarial Review via OpenRouter or local Mac Studio LLM."
-    )
+    parser = argparse.ArgumentParser(description="Run Stage 5 Adversarial Review via OpenRouter.")
     parser.add_argument("--pr", type=int, required=True, help="Pull request number")
     parser.add_argument("--worktree", required=True, help="Absolute path to issue worktree")
     parser.add_argument("--spec", required=True, help="Spec path relative to worktree")
     parser.add_argument(
         "--provider",
-        choices=("openrouter", "local"),
+        choices=("openrouter",),
         default="openrouter",
-        help="Backend provider ('openrouter' cloud or 'local' Mac Studio Ollama/LM Studio)",
+        help="Backend provider ('openrouter' cloud)",
     )
-    parser.add_argument("--model", default=None, help="Model slug (defaults by provider)")
+    parser.add_argument("--model", default=None, help="OpenRouter model slug")
     parser.add_argument("--api-url", default=None, help="Override OpenAI-compatible chat URL")
     parser.add_argument("--dry-run", action="store_true", help="Do not post review or push")
     parser.add_argument(
@@ -266,18 +265,11 @@ def main() -> int:
         raise RuntimeError(f"gh pr diff failed: {diff_proc.stderr.strip()}")
     diff_text = diff_proc.stdout
 
-    if args.provider == "local":
-        api_url = args.api_url or os.environ.get(
-            "HINDS_LOCAL_LLM_URL", "http://mac-studio.local:11434/v1/chat/completions"
-        )
-        model = args.model or os.environ.get("HINDS_LOCAL_LLM_MODEL", "qwen2.5-coder:32b")
-        api_key = os.environ.get("HINDS_LOCAL_LLM_API_KEY", "").strip()
-    else:
-        api_url = args.api_url or OPENROUTER_URL
-        model = args.model or DEFAULT_MODEL
-        api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-        if not api_key:
-            raise RuntimeError("OPENROUTER_API_KEY environment variable is not set")
+    api_url = args.api_url or OPENROUTER_URL
+    model = args.model or DEFAULT_MODEL
+    api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("OPENROUTER_API_KEY environment variable is not set")
 
     review_text = call_openrouter(
         spec_text=spec_text,
