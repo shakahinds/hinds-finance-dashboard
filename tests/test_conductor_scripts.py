@@ -86,16 +86,26 @@ def test_parse_claude_quota_formats():
     assert cw.parse_claude_quota_pct(raw_text) == 12.0
 
 
-def test_stage5_openrouter_primary_and_hydrogen_fallback():
-    # auto mode tries OpenRouter first whenever OPENROUTER_API_KEY is set
-    runner, reason = cw.select_stage5_runner(stage5_mode="auto", has_openrouter_key=True)
-    assert runner == "openrouter"
-    assert "Hydrogen" in reason
-
-    # auto mode falls back directly to Antigravity (Gemini Hydrogen High) when key is missing
-    runner, reason = cw.select_stage5_runner(stage5_mode="auto", has_openrouter_key=False)
+def test_stage5_hydrogen_primary_and_openrouter_fallback():
+    # auto mode defaults to agentic Antigravity (Gemini Hydrogen High) when Gemini quota is healthy
+    runner, reason = cw.select_stage5_runner(
+        stage5_mode="auto", gemini_quota_pct=45.0, min_gemini_quota_pct=5.0, has_openrouter_key=True
+    )
     assert runner == "antigravity"
     assert "Hydrogen" in reason
+
+    # auto mode falls back to OpenRouter only when Gemini quota is below threshold and key is set
+    runner, reason = cw.select_stage5_runner(
+        stage5_mode="auto", gemini_quota_pct=2.0, min_gemini_quota_pct=5.0, has_openrouter_key=True
+    )
+    assert runner == "openrouter"
+    assert "2.0%" in reason
+
+    # auto mode stays on Antigravity if Gemini quota is low but no OpenRouter key is configured
+    runner, _ = cw.select_stage5_runner(
+        stage5_mode="auto", gemini_quota_pct=2.0, min_gemini_quota_pct=5.0, has_openrouter_key=False
+    )
+    assert runner == "antigravity"
 
     # explicit openrouter mode uses openrouter when key is set, else falls back to antigravity
     runner, _ = cw.select_stage5_runner(stage5_mode="openrouter", has_openrouter_key=True)
@@ -139,7 +149,7 @@ def test_parallel_batch_and_active_slot_pruning():
     assert list(pruned.keys()) == ["issue:30"]
 
 
-def test_stage5_trigger_routes_openrouter_first_and_hydrogen_prompt():
+def test_stage5_trigger_routes_hydrogen_primary_and_openrouter_on_low_gemini_quota():
     pr = _make_pr(
         41,
         "specs/015-cash-flow.md",
@@ -152,26 +162,28 @@ def test_stage5_trigger_routes_openrouter_first_and_hydrogen_prompt():
         open_issues=[],
         open_prs=[pr],
         events_fetcher=lambda _: _owner_label_event("spec-approved"),
+        gemini_quota_checker=lambda: 60.0,
         stage5_mode="auto",
         has_openrouter_key=True,
     )
     assert len(triggers) == 1
     assert triggers[0]["stage"] == "stage5"
-    assert triggers[0]["runner"] == "openrouter"
+    assert triggers[0]["runner"] == "antigravity"
     assert "gemini-4-hydrogen-high" in triggers[0]["prompt"]
     assert triggers[0]["worktree"].endswith("wt-015-cash-flow")
 
-    # Without OpenRouter key, routes straight to antigravity (Gemini Hydrogen High)
+    # When Gemini quota is below threshold, falls back to OpenRouter
     triggers_fallback = cw.evaluate_triggers(
         spec_issues=[],
         open_issues=[],
         open_prs=[pr],
         events_fetcher=lambda _: _owner_label_event("spec-approved"),
+        gemini_quota_checker=lambda: 1.0,
+        min_gemini_quota_pct=5.0,
         stage5_mode="auto",
-        has_openrouter_key=False,
+        has_openrouter_key=True,
     )
-    assert triggers_fallback[0]["runner"] == "antigravity"
-    assert "gemini-4-hydrogen-high" in triggers_fallback[0]["prompt"]
+    assert triggers_fallback[0]["runner"] == "openrouter"
 
     # Stage 4 uses Helium Medium + parallel disjoint-file guidance; Stage 6 uses Neon Medium
     pr_stage4 = _make_pr(
@@ -209,6 +221,12 @@ def test_stage5_trigger_routes_openrouter_first_and_hydrogen_prompt():
 def test_openrouter_reviewer_verdict_and_safety(tmp_path):
     assert orr.validate_verdict("No blocking findings\n\nLooks solid.") == ("no-blocking", 0)
     assert orr.validate_verdict("Blocking findings: 2\n\n1. Bug A\n2. Bug B") == ("blocking", 2)
+    wrapped = (
+        "<analysis>Wait, maybe Blocking findings: 3? Let me check... actually all fine.</analysis>\n"
+        "<review>\nNo blocking findings\n\n### Non-blocking notes\n- Clean.\n</review>"
+    )
+    assert orr.extract_review_body(wrapped).startswith("No blocking findings")
+    assert orr.validate_verdict(wrapped) == ("no-blocking", 0)
     with pytest.raises(ValueError):
         orr.validate_verdict("Blocking findings: 0\nNothing wrong")
     with pytest.raises(ValueError):
@@ -474,6 +492,42 @@ def test_dispatch_openrouter_falls_back_to_antigravity_hydrogen(monkeypatch, tmp
     assert "--provider" in cmds_run[0]
     assert cmds_run[1][:2] == ["agentapi", "new-conversation"]
     assert "gemini-4-hydrogen-high" in cmds_run[1][-1]
+
+
+def test_dispatch_antigravity_stage5_falls_back_to_openrouter(monkeypatch, tmp_path):
+    import subprocess
+
+    cmds_run: list[list[str]] = []
+
+    def fake_run(cmd, cwd=None, timeout=300):
+        cmds_run.append(cmd)
+        if cmd[0] == "agentapi":
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="sidecar unavailable")
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    monkeypatch.setattr(cw, "PRE_REVIEW_GATE_ENABLED", False)
+    monkeypatch.setattr(cw, "ensure_worktree_synced", lambda wt, ref: None)
+    monkeypatch.setattr(cw, "run_cmd", fake_run)
+
+    trig = {
+        "key": "pr:51:stage5:abc",
+        "work_unit": "pr:51",
+        "stage": "stage5",
+        "runner": "antigravity",
+        "pr_number": 51,
+        "spec_path": "specs/030-backup.md",
+        "head_ref": "feat/030-backup",
+        "worktree": str(tmp_path),
+        "reason": "test",
+        "prompt": "Dispatch Stage 5 Adversarial Reviewer (Google / gemini-4-hydrogen-high)",
+    }
+    ok = cw.dispatch_trigger(trig, backend="sidecar", dry_run=False)
+    assert ok is True
+    assert trig["runner"] == "openrouter"
+    assert len(cmds_run) == 2
+    assert cmds_run[0][:2] == ["agentapi", "new-conversation"]
+    assert "--provider" in cmds_run[1]
 
 
 def test_gemini_quota_guard_and_pr_priority():

@@ -30,7 +30,7 @@ points: **Intake**, **`spec-approved`**, and **PR Approval**.
      ```sh
      ln -s ../hinds-finance-dashboard/.venv /Users/<user>/bot-repos/wt-NNN-<slug>/.venv
      ```
-4. **Distinct-model discipline (OpenRouter-first Stage 5 + Google Hydrogen fallback):**
+4. **Distinct-model discipline (agentic Google Hydrogen High primary + OpenRouter fallback):**
    - Stage 2 Planner: Google (`gemini-4-neon-high`)
    - Stage 3 Test Author: Google (`gemini-4-carbon-high`, different model from
      Planner, Implementer, and Reviewer)
@@ -40,15 +40,16 @@ points: **Intake**, **`spec-approved`**, and **PR Approval**.
      `tests/`), fan out parallel `gemini-4-helium-medium` subagents/workers;
      for small or single-file edits, use a single `gemini-4-helium-medium`
      loop (never let two workers edit the same file).
-   - Stage 5 Adversarial Reviewer: **Try OpenRouter first** via
-     `openrouter_reviewer.py` (default `anthropic/claude-sonnet-4.6`, or
-     configured `HINDS_OPENROUTER_MODEL`) when `OPENROUTER_API_KEY` is set.
-     If OpenRouter fails or `OPENROUTER_API_KEY` is unset, automatically fall
-     back to Antigravity Google **`gemini-4-hydrogen-high`** (distinct model
-     from Planner `Neon`, Test Author `Carbon`, and Implementer `Helium`).
+   - Stage 5 Adversarial Reviewer: **Agentic Google `gemini-4-hydrogen-high`
+     primary** on Antigravity (distinct model from Planner `Neon`, Test Author
+     `Carbon`, and Implementer `Helium`, with full read access to the worktree
+     so it never suffers diff-only blindness). Automatically falls back to
+     OpenRouter (`openrouter_reviewer.py`, default `anthropic/claude-sonnet-4.6`)
+     if Gemini quota is below `HINDS_GEMINI_MIN_QUOTA_PCT` or Antigravity
+     dispatch fails.
    - Stage 6 Verifier: Google (`gemini-4-neon-medium`)
-   - Record the exact model (and provider/fallback if OpenRouter or Hydrogen
-     fallback was used) for every stage in a comment on the issue.
+   - Record the exact model (and provider/fallback if OpenRouter fallback was
+     used) for every stage in a comment on the issue.
 5. **Never make owner decisions:** Never add `spec-approved` or `no-spec`, never
    approve a PR, and never manually merge a PR.
 
@@ -59,7 +60,7 @@ points: **Intake**, **`spec-approved`**, and **PR Approval**.
 | Owner moves card to **Spec** | Create worktree `feat/NNN-<slug>` from `origin/main`, update board, dispatch fresh **Planner** thread. |
 | Owner adds `spec-approved` to PR | Plain-merge `origin/main` into branch, move card to **Ready**, dispatch fresh **Test Author** thread (spec only). |
 | Acceptance test commit pushed & fails as gate requires | Move card to **In progress**, dispatch fresh **Implementer** thread (spec + tests). |
-| Build pushed & `lint`, `test`, `secrets` CI checks pass | Move card to **Review**, run **Adversarial Reviewer** (spec + diff) via OpenRouter first, automatically falling back to a fresh Antigravity `gemini-4-hydrogen-high` thread if OpenRouter fails or is unconfigured. |
+| Build pushed & `lint`, `test`, `secrets` CI checks pass | Move card to **Review**, dispatch a fresh agentic **Adversarial Reviewer** thread on Google `gemini-4-hydrogen-high` (falling back to OpenRouter only if Gemini quota is low or Antigravity dispatch fails). |
 | Review first line is `Blocking findings: N` (`N > 0`) | Send findings to **Implementer**, wait for CI green, then send fixes back to the **same Reviewer** model. |
 | Review first line is `No blocking findings` (and reviewer commit is after last implementer commit) | Move card to **Verify**, dispatch fresh **Verifier (Google)** thread using the `pipeline-verifier` skill. |
 | Verification report marks any criterion `FAIL` | Send failure report to **Implementer**, then send fix back through **Review** (Stage 5) and **Verify** (Stage 6). |
@@ -74,7 +75,7 @@ Stop immediately and notify the owner (`shakahinds`) whenever:
 3. Any step would touch `~/hinds-finance-dashboard`, live data, or the `:8010`
    server.
 
-## Dispatching Fresh Stage Threads on Mac Mini (OpenRouter + Hydrogen Fallback)
+## Dispatching Fresh Stage Threads on Mac Mini (Hydrogen High Primary + OpenRouter Fallback)
 
 - **Parallel worktrees:** Up to 2–3 non-overlapping issues may run concurrently
   on the Mac Mini, each in its own worktree (`/Users/<user>/bot-repos/wt-NNN-<slug>`)
@@ -91,13 +92,13 @@ Stop immediately and notify the owner (`shakahinds`) whenever:
     -p "Use the pipeline-stage skill for role <role> on specs/NNN-<slug>.md for PR #<PR> strictly in /Users/<user>/bot-repos/wt-NNN-<slug>."
   ```
   Inspect `stderr` after headless runs because soft-denied tools still exit `0`.
-- **Stage 5 OpenRouter primary with `gemini-4-hydrogen-high` fallback:** When
-  `OPENROUTER_API_KEY` is configured on the Mac Mini (and `HINDS_STAGE5_MODE`
-  is `auto` or `openrouter`), run `openrouter_reviewer.py` against the PR spec
-  + diff to post the formatted PR review and push the `Pipeline-Role: reviewer`
-  commit under `shakahinds-bot`. If `openrouter_reviewer.py` exits non-zero or
-  `OPENROUTER_API_KEY` is unset, automatically dispatch a fresh Antigravity
-  Stage 5 Adversarial Reviewer thread on `gemini-4-hydrogen-high`.
+- **Stage 5 `gemini-4-hydrogen-high` primary with OpenRouter fallback:** By
+  default (`HINDS_STAGE5_MODE=auto`), Stage 5 dispatches an agentic Antigravity
+  thread on `gemini-4-hydrogen-high` inside the issue worktree so it can read
+  surrounding files and verify claims directly. If Gemini quota is below
+  `HINDS_GEMINI_MIN_QUOTA_PCT` or Antigravity dispatch fails (and
+  `OPENROUTER_API_KEY` is configured), `conductor_watcher.py` automatically
+  falls back to `openrouter_reviewer.py`.
 - **Keep branch updates clean:** Plain `git merge origin/main` requires no
   `Pipeline-Role:` trailer; if a conflict occurs, resolve it inside the proper
   stage role so `pipeline-gate` accepts the touched files.

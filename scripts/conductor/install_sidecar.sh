@@ -46,7 +46,7 @@ chmod +x "$SIDECAR_DIR/run_watcher.sh"
 cat > "$SIDECAR_DIR/sidecar.json" <<'EOF'
 {
   "display_name": "Hinds Pipeline Conductor",
-  "description": "Zero-token GitHub poller (v2: parallel worktrees + OpenRouter primary / Gemini Hydrogen High fallback + pre-review gate) that wakes Antigravity only when a Hinds Dashboard SDLC trigger fires.",
+  "description": "Zero-token GitHub poller (v2: parallel worktrees + Gemini Hydrogen High primary / OpenRouter fallback + pre-review gate) that wakes Antigravity only when a Hinds Dashboard SDLC trigger fires.",
   "command": "python3",
   "args": ["conductor_watcher.py", "--backend", "sidecar"],
   "restart_policy": "always",

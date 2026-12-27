@@ -5,10 +5,11 @@ Upgrades over v1:
   - Parallel issue concurrency: runs up to HINDS_MAX_CONCURRENT (default 2)
     distinct issues/PRs concurrently via ThreadPoolExecutor, while never
     overlapping two dispatches for the same issue/PR.
-  - Stage 5 OpenRouter-first with automatic Google Hydrogen fallback: runs
-    `openrouter_reviewer.py` first when OPENROUTER_API_KEY is set; if
-    OpenRouter fails or the key is unset, automatically falls back to a fresh
-    Antigravity Stage 5 Adversarial Reviewer thread on `gemini-4-hydrogen-high`.
+  - Stage 5 agentic Google Hydrogen High primary with OpenRouter fallback:
+    dispatches a fresh Antigravity Stage 5 Adversarial Reviewer thread on
+    `gemini-4-hydrogen-high` (full worktree access, no diff-only blindness);
+    automatically falls back to `openrouter_reviewer.py` only if Gemini quota
+    is below HINDS_GEMINI_MIN_QUOTA_PCT or Antigravity dispatch fails.
   - Faster transitions: default 30s poll interval + 5s immediate re-poll after
     a completed CLI/OpenRouter dispatch to chain Stages 3 -> 4 -> 5 -> 6.
   - Aligned with the distinct-model matrix:
@@ -16,8 +17,8 @@ Upgrades over v1:
       * Stage 3 Test Author: Google `gemini-4-carbon-high`
       * Stage 4 Implementer: Google `Orchestrator` / `gemini-4-helium-medium`
         (parallel Helium Medium workers across disjoint files when beneficial)
-      * Stage 5 Adversarial Reviewer: OpenRouter primary -> Google
-        `gemini-4-hydrogen-high` fallback
+      * Stage 5 Adversarial Reviewer: Google `gemini-4-hydrogen-high` primary
+        -> OpenRouter fallback
       * Stage 6 Verifier: Google `gemini-4-neon-medium`
 
 Supports two Antigravity dispatch backends:
@@ -472,15 +473,18 @@ def check_claude_quota_pct() -> float | None:
 
 def select_stage5_runner(
     stage5_mode: str = STAGE5_MODE,
+    gemini_quota_pct: float | None = None,
+    min_gemini_quota_pct: float = GEMINI_MIN_QUOTA_PCT,
     has_openrouter_key: bool | None = None,
 ) -> tuple[str, str]:
-    """Decide whether Stage 5 runs on 'openrouter' first or 'antigravity' (Gemini Hydrogen High).
+    """Decide whether Stage 5 runs on 'antigravity' (Gemini Hydrogen High) or 'openrouter'.
 
     In `auto` mode:
-      - Tries OpenRouter first whenever OPENROUTER_API_KEY is set.
-      - Falls back to Antigravity Google `gemini-4-hydrogen-high` if
-        OPENROUTER_API_KEY is unset (and also at runtime in `dispatch_trigger`
-        whenever OpenRouter fails).
+      - Primary: agentic Antigravity Google `gemini-4-hydrogen-high` (full
+        worktree access; avoids diff-only hallucinations).
+      - Fallback: OpenRouter (`openrouter_reviewer.py`) only when Gemini quota
+        is below `min_gemini_quota_pct` and OPENROUTER_API_KEY is set (or at
+        runtime in `dispatch_trigger` if Antigravity dispatch fails).
 
     Returns (runner, reason).
     """
@@ -500,13 +504,13 @@ def select_stage5_runner(
             "HINDS_STAGE5_MODE=openrouter requested but OPENROUTER_API_KEY unset; falling back to Gemini Hydrogen High",
         )
 
-    # auto mode: OpenRouter primary -> Antigravity Gemini Hydrogen High fallback
-    if key_present:
-        return ("openrouter", "OpenRouter primary (Gemini Hydrogen High fallback on failure)")
-    return (
-        "antigravity",
-        "OPENROUTER_API_KEY unset; routing Stage 5 directly to Gemini Hydrogen High",
-    )
+    # auto mode: Antigravity Gemini Hydrogen High primary -> OpenRouter fallback if Gemini quota low
+    if gemini_quota_pct is not None and gemini_quota_pct < min_gemini_quota_pct and key_present:
+        return (
+            "openrouter",
+            f"Gemini quota {gemini_quota_pct:.1f}% < {min_gemini_quota_pct:.0f}%; falling back to OpenRouter",
+        )
+    return ("antigravity", "Gemini Hydrogen High primary (OpenRouter fallback on low quota/error)")
 
 
 def owner_labels_for(number: int, events: list[dict[str, Any]], owner: str = OWNER) -> set[str]:
@@ -720,7 +724,9 @@ def evaluate_triggers(
     open_issues: list[dict[str, Any]],
     open_prs: list[dict[str, Any]],
     events_fetcher: Callable[[int], list[dict[str, Any]]] = fetch_issue_events,
+    gemini_quota_checker: Callable[[], float | None] | None = None,
     stage5_mode: str = STAGE5_MODE,
+    min_gemini_quota_pct: float = GEMINI_MIN_QUOTA_PCT,
     has_openrouter_key: bool | None = None,
 ) -> list[dict[str, Any]]:
     """Pure trigger evaluator returning list of trigger dicts.
@@ -729,6 +735,14 @@ def evaluate_triggers(
     reason, prompt, and optional metadata (pr_number, spec_path, head_ref, worktree).
     """
     triggers: list[dict[str, Any]] = []
+    cached_gemini_quota: tuple[bool, float | None] = (False, None)
+
+    def get_gemini_quota() -> float | None:
+        nonlocal cached_gemini_quota
+        if not cached_gemini_quota[0]:
+            val = gemini_quota_checker() if gemini_quota_checker else None
+            cached_gemini_quota = (True, val)
+        return cached_gemini_quota[1]
 
     # Index open PRs by referenced issue / spec number
     pr_by_issue: dict[int, dict[str, Any]] = {}
@@ -912,10 +926,12 @@ def evaluate_triggers(
             )
             continue
 
-        # 3d. Implementer pushed & core CI green -> Stage 5 Adversarial Reviewer (OpenRouter -> Hydrogen High fallback)
+        # 3d. Implementer pushed & core CI green -> Stage 5 Adversarial Reviewer (Hydrogen High primary -> OpenRouter fallback)
         if has_impl and last_role == "implementer" and core_ci_green:
             runner, route_reason = select_stage5_runner(
                 stage5_mode=stage5_mode,
+                gemini_quota_pct=get_gemini_quota(),
+                min_gemini_quota_pct=min_gemini_quota_pct,
                 has_openrouter_key=has_openrouter_key,
             )
             triggers.append(
@@ -1177,6 +1193,43 @@ def dispatch_trigger(trigger: dict[str, Any], backend: str, dry_run: bool) -> bo
         print(
             f"[error] dispatch failed ({proc.returncode}): {proc.stderr.strip()}", file=sys.stderr
         )
+        # If Stage 5 Antigravity dispatch fails and OpenRouter is configured, fall back to OpenRouter.
+        if (
+            trigger.get("stage") == "stage5"
+            and runner == "antigravity"
+            and os.environ.get("OPENROUTER_API_KEY", "").strip()
+            and trigger.get("worktree")
+        ):
+            print(
+                "[warn] Antigravity Stage 5 dispatch failed; falling back to OpenRouter",
+                file=sys.stderr,
+                flush=True,
+            )
+            ensure_worktree_synced(trigger["worktree"], trigger["head_ref"])
+            or_cmd = [
+                sys.executable,
+                OPENROUTER_SCRIPT,
+                "--provider",
+                "openrouter",
+                "--pr",
+                str(trigger["pr_number"]),
+                "--worktree",
+                trigger["worktree"],
+                "--spec",
+                trigger["spec_path"],
+                "--model",
+                OPENROUTER_MODEL,
+            ]
+            or_proc = run_cmd(or_cmd, cwd=trigger["worktree"], timeout=300)
+            if or_proc.stdout.strip():
+                print(or_proc.stdout.strip(), flush=True)
+            if or_proc.returncode == 0:
+                trigger["runner"] = "openrouter"
+                return True
+            print(
+                f"[error] openrouter fallback failed ({or_proc.returncode}): {or_proc.stderr.strip()}",
+                file=sys.stderr,
+            )
         return False
     if proc.stderr.strip():
         print(f"[stderr] {proc.stderr.strip()}", file=sys.stderr)
@@ -1247,6 +1300,7 @@ def poll_once(
         spec_issues,
         open_issues,
         open_prs,
+        gemini_quota_checker=lambda: get_snapshot()[1],
         stage5_mode=stage5_mode,
     )
     triggers = prioritize_triggers(triggers)
@@ -1328,7 +1382,7 @@ def poll_once(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Hinds Finance Dashboard zero-token Conductor poller (v2: parallel + OpenRouter/Hydrogen fallback)"
+        description="Hinds Finance Dashboard zero-token Conductor poller (v2: parallel + Hydrogen High primary / OpenRouter fallback)"
     )
     parser.add_argument("--backend", choices=("sidecar", "cli"), default="sidecar")
     parser.add_argument("--max-concurrent", type=int, default=MAX_CONCURRENT)
