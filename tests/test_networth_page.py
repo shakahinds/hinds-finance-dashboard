@@ -167,3 +167,69 @@ def test_end_month_only_with_later_snapshots_determines_eff_start_and_excludes_f
     assert by_name["Unfunded"]["balance"] is None
     assert by_name["Unfunded"]["month"] is None
     assert by_name["Unfunded"]["is_stale"] is False
+
+
+def test_pct_change_negative_and_zero_start_values():
+    from backend.main import _pct_change
+
+    assert _pct_change(5000.0, -10000.0) == 50.0
+    assert _pct_change(-5000.0, -10000.0) == -50.0
+    assert _pct_change(15000.0, -10000.0) == 150.0
+    zero_exact = _pct_change(0.0, -10000.0)
+    assert zero_exact == 0.0
+    assert math.copysign(1.0, zero_exact) > 0
+    zero_rounded = _pct_change(-0.0001, -10000.0)
+    assert zero_rounded == 0.0
+    assert math.copysign(1.0, zero_rounded) > 0
+    assert _pct_change(3000.0, 0.0) is None
+    assert _pct_change(0.0, -0.0) is None
+    assert _pct_change(2000.0, 10000.0) == 20.0
+    assert _pct_change(-500.0, 2000.0) == -25.0
+
+
+def test_negative_account_and_group_pct_change_via_api(client):
+    acct = _account(client, "Overdrawn Checking", "checking")
+    _balance(client, acct, "2026-01", -1000.0)
+    _balance(client, acct, "2026-02", -500.0)
+    _balance(client, acct, "2026-03", -1500.0)
+
+    improving = client.get(
+        "/api/networth", params={"start_month": "2026-01", "end_month": "2026-02"}
+    ).json()
+    assert improving["accounts"][0]["change_amount"] == 500.0
+    assert improving["accounts"][0]["change_pct"] == 50.0
+    assert improving["asset_groups"][0]["change_amount"] == 500.0
+    assert improving["asset_groups"][0]["change_pct"] == 50.0
+    assert improving["change"]["net_worth_change"] == 500.0
+    assert improving["change"]["net_worth_change_pct"] == 50.0
+
+    worsening = client.get(
+        "/api/networth", params={"start_month": "2026-02", "end_month": "2026-03"}
+    ).json()
+    assert worsening["accounts"][0]["change_amount"] == -1000.0
+    assert worsening["accounts"][0]["change_pct"] == -200.0
+    assert worsening["change"]["net_worth_change_pct"] == -200.0
+
+
+def test_staleness_uses_end_snap_month_for_carried_forward_accounts(client):
+    old_carry = _account(client, "Old Carry", "savings")
+    updated = _account(client, "Updated Account", "checking")
+    future_only = _account(client, "Future Only", "investment")
+    _balance(client, old_carry, "2025-09", 3000.0)
+    _balance(client, updated, "2025-06", 1000.0)
+    _balance(client, updated, "2025-11", 2000.0)
+    _balance(client, future_only, "2026-02", 5000.0)
+
+    data = client.get(
+        "/api/networth", params={"start_month": "2025-09", "end_month": "2025-12"}
+    ).json()
+    by_name = {a["account_name"]: a for a in data["accounts"]}
+    assert by_name["Old Carry"]["month"] == "2025-09"
+    assert by_name["Old Carry"]["needs_snapshot"] is False
+    assert by_name["Old Carry"]["is_stale"] is True
+    assert by_name["Updated Account"]["month"] == "2025-11"
+    assert by_name["Updated Account"]["needs_snapshot"] is False
+    assert by_name["Updated Account"]["is_stale"] is False
+    assert by_name["Future Only"]["month"] is None
+    assert by_name["Future Only"]["needs_snapshot"] is True
+    assert by_name["Future Only"]["is_stale"] is False

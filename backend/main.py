@@ -3082,13 +3082,12 @@ def list_networth(
         end_snap = latest_at_end.get(a["id"])
         balance = _display_balance(end_snap, is_liability)
         needs_snapshot = end_snap is None
-        if needs_snapshot:
+        if end_snap is None:
             snap_month = None
             is_stale = False
         else:
-            assert end_snap is not None
             snap_month = end_snap["month"]
-            is_stale = (ref_date - _month_end(snap_month)).days > 60
+            is_stale = (ref_date - _month_end(end_snap["month"])).days > 60
 
         start_snap = latest_at_start.get(a["id"]) if has_range else None
         start_balance = _display_balance(start_snap, is_liability)
