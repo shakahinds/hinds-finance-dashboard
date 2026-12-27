@@ -379,6 +379,11 @@ class RetirementProjectionYear(BaseModel):
     capital_gains_tax: float = 0.0
     penalties: float = 0.0
     shortfall: float = 0.0
+    living_spending: float = 0.0
+    total_spendable_income: float = 0.0
+    total_outflow: float = 0.0
+    total_spendable_income_real: float = 0.0
+    total_outflow_real: float = 0.0
     flags: list[str] = []
 
 
@@ -808,6 +813,11 @@ _FLOW_KEYS = (
     "capital_gains_tax",
     "penalties",
     "shortfall",
+    "living_spending",
+    "total_spendable_income",
+    "total_outflow",
+    "total_spendable_income_real",
+    "total_outflow_real",
 )
 
 
@@ -982,9 +992,8 @@ def compute_projection(
             if guardrail:
                 flags.append(f"Guardrail: spending cut {guardrail_cut_pct:g}%")
         cut = 1 - guardrail_cut_pct / 100.0 if guardrail else 1.0
-        need = (
-            retirement_spending_monthly * 12 * t * smile * cut + healthcare if in_drawdown else 0.0
-        )
+        living_spending = retirement_spending_monthly * 12 * t * smile * cut if in_drawdown else 0.0
+        need = living_spending + healthcare
         if in_drawdown and spending_pattern == "smile":
             household_age = sum(ages[k] for k in survivors) / len(survivors)
             smile *= 1 + spending_smile_change(household_age, retirement_spending_monthly * 12)
@@ -1145,6 +1154,11 @@ def compute_projection(
             rows.append((this_year + i, round(total / infl**i, 2), round(shortfall, 2) > 0))
             continue
 
+        total_spendable_income = (
+            ss + other + rmd_total + (rsu_vest - rsu_tax) + wd_taxable + wd_pretax + wd_roth
+        )
+        total_outflow = need + taxes + penalties
+
         rows.append(
             row(
                 i,
@@ -1153,6 +1167,7 @@ def compute_projection(
                 {
                     "contributions": contributions,
                     "need": need,
+                    "living_spending": living_spending,
                     "healthcare": healthcare,
                     "ss_income": ss,
                     "other_income": other,
@@ -1168,6 +1183,10 @@ def compute_projection(
                     "capital_gains_tax": cg_tax,
                     "penalties": penalties,
                     "shortfall": shortfall,
+                    "total_spendable_income": total_spendable_income,
+                    "total_outflow": total_outflow,
+                    "total_spendable_income_real": total_spendable_income / t,
+                    "total_outflow_real": total_outflow / t,
                     "federal_marginal_rate": round(
                         100 * federal_marginal_rate(ordinary_income, status, scale), 1
                     )
