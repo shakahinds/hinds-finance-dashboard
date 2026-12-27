@@ -2827,9 +2827,19 @@ def _pct_change(delta: float, start: float) -> Optional[float]:
     return round((delta / abs(start)) * 100.0, 1) + 0.0
 
 
-def _display_balance(snap: dict, is_liability: bool) -> float:
+def _display_balance(snap: Optional[dict], is_liability: bool) -> Optional[float]:
     """Display balance rounded to cents; liabilities as positive amount owed."""
+    if snap is None:
+        return None
     return _cents(abs(snap["balance"])) if is_liability else _cents(snap["balance"])
+
+
+def _snapshots_up_to(snapshots: list[dict], end_month: str) -> list[dict]:
+    """Filter snapshots to month <= end_month in (month, account_name) order."""
+    return sorted(
+        (s for s in snapshots if s["month"] <= end_month),
+        key=lambda s: (s["month"], s["account_name"]),
+    )
 
 
 def net_worth_value(s) -> float:
@@ -2934,49 +2944,48 @@ def list_networth(
             and (end_month is None or s["month"] <= end_month)
         ]
 
+        snapshots_up_to_end: list[dict] = []
         if not all_snapshots:
             eff_start = start_month
             eff_end = end_month
         else:
-            latest_db_month = all_snapshots[-1]["month"]
+            latest_db_month = max(s["month"] for s in all_snapshots)
             if end_month is not None:
                 eff_end = end_month
             elif start_month is not None and start_month > latest_db_month:
                 eff_end = start_month
             else:
                 eff_end = latest_db_month
-            eff_start = (
-                start_month
-                if start_month is not None
-                else next((s["month"] for s in all_snapshots if s["month"] <= eff_end), None)
-            )
 
-        if eff_end is not None:
-            for s in all_snapshots:
-                if s["month"] <= eff_end:
-                    latest_at_end[s["account_id"]] = s
+            snapshots_up_to_end = _snapshots_up_to(all_snapshots, eff_end)
+            if start_month is not None:
+                eff_start = start_month
+            elif snapshots_up_to_end:
+                eff_start = snapshots_up_to_end[0]["month"]
+            else:
+                eff_start = None
+
+        for s in snapshots_up_to_end:
+            latest_at_end[s["account_id"]] = s
 
         has_range = eff_start is not None and eff_end is not None and eff_start < eff_end
         if has_range and eff_start is not None:
-            for s in all_snapshots:
+            for s in snapshots_up_to_end:
                 if s["month"] <= eff_start:
                     latest_at_start[s["account_id"]] = s
 
         series_months = {
-            s["month"]
-            for s in all_snapshots
-            if (eff_start is None or s["month"] >= eff_start)
-            and (eff_end is None or s["month"] <= eff_end)
+            s["month"] for s in snapshots_up_to_end if eff_start is None or s["month"] >= eff_start
         }
-        if start_month is not None and any(s["month"] <= start_month for s in all_snapshots):
+        if start_month is not None and any(s["month"] <= start_month for s in snapshots_up_to_end):
             series_months.add(start_month)
 
         running_latest: dict[int, dict] = {}
         snap_idx = 0
-        total_snaps = len(all_snapshots)
+        total_snaps = len(snapshots_up_to_end)
         for m in sorted(series_months):
-            while snap_idx < total_snaps and all_snapshots[snap_idx]["month"] <= m:
-                snap = all_snapshots[snap_idx]
+            while snap_idx < total_snaps and snapshots_up_to_end[snap_idx]["month"] <= m:
+                snap = snapshots_up_to_end[snap_idx]
                 running_latest[snap["account_id"]] = snap
                 snap_idx += 1
             a_m, l_m, _ = net_worth_totals(list(running_latest.values()))
@@ -3052,14 +3061,19 @@ def list_networth(
         is_liability = a["type"] in LIABILITY_TYPES
         asset_group = None if is_liability else ASSET_GROUP_BY_TYPE[a["type"]]
         end_snap = latest_at_end.get(a["id"])
-        balance = _display_balance(end_snap, is_liability) if end_snap else None
-        snap_month = end_snap["month"] if end_snap else None
+        balance = _display_balance(end_snap, is_liability)
         needs_snapshot = end_snap is None
-        is_stale = end_snap is not None and (ref_date - _month_end(end_snap["month"])).days > 60
+        if needs_snapshot:
+            snap_month = None
+            is_stale = False
+        else:
+            assert end_snap is not None
+            snap_month = end_snap["month"]
+            is_stale = (ref_date - _month_end(snap_month)).days > 60
 
         start_snap = latest_at_start.get(a["id"]) if has_range else None
-        start_balance = _display_balance(start_snap, is_liability) if start_snap else None
-        snap_start_month = start_snap["month"] if start_snap else None
+        start_balance = _display_balance(start_snap, is_liability)
+        snap_start_month = start_snap["month"] if start_snap is not None else None
 
         if balance is not None and start_balance is not None:
             change_amount: Optional[float] = _cents(balance - start_balance)

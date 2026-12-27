@@ -112,3 +112,58 @@ def test_start_month_equals_end_month_with_no_negative_zero(client):
     assert data["change"]["assets_change"] == 0.0
     assert not math.copysign(1.0, data["change"]["assets_change"]) < 0
     assert data["change"]["assets_change_pct"] is None
+
+
+def test_display_balance_handles_none_and_liability_sign():
+    from backend.main import _display_balance
+
+    assert _display_balance(None, False) is None
+    assert _display_balance(None, True) is None
+    assert _display_balance({"balance": -125.5}, True) == 125.5
+    assert _display_balance({"balance": 125.5}, True) == 125.5
+    assert _display_balance({"balance": -125.5}, False) == -125.5
+    zero_val = _display_balance({"balance": -0.0}, False)
+    assert zero_val == 0.0
+    assert not math.copysign(1.0, zero_val) < 0
+
+
+def test_snapshots_up_to_filters_and_orders_by_month_and_name():
+    from backend.main import _snapshots_up_to
+
+    raw = [
+        {"month": "2025-09", "account_name": "Alpha", "balance": 300.0},
+        {"month": "2025-05", "account_name": "Zeta", "balance": 200.0},
+        {"month": "2025-03", "account_name": "Beta", "balance": 100.0},
+        {"month": "2025-05", "account_name": "Alpha", "balance": 150.0},
+        {"month": "2025-03", "account_name": "Alpha", "balance": 50.0},
+    ]
+    result = _snapshots_up_to(raw, "2025-06")
+    assert [(s["month"], s["account_name"]) for s in result] == [
+        ("2025-03", "Alpha"),
+        ("2025-03", "Beta"),
+        ("2025-05", "Alpha"),
+        ("2025-05", "Zeta"),
+    ]
+
+
+def test_end_month_only_with_later_snapshots_determines_eff_start_and_excludes_future(client):
+    checking = _account(client, "Checking", "checking")
+    _account(client, "Unfunded", "savings")
+    _balance(client, checking, "2025-03", 1000.0)
+    _balance(client, checking, "2025-05", 2500.0)
+    _balance(client, checking, "2025-09", 9999.0)
+
+    data = client.get("/api/networth", params={"end_month": "2025-06"}).json()
+    assert data["change"]["start_month"] == "2025-03"
+    assert data["change"]["end_month"] == "2025-06"
+    assert data["change"]["as_of_month"] == "2025-05"
+    assert data["totals"] == {"assets": 2500.0, "liabilities": 0.0, "net_worth": 2500.0}
+    assert data["net_worth_by_month"] == [
+        {"month": "2025-03", "net_worth": 1000.0},
+        {"month": "2025-05", "net_worth": 2500.0},
+    ]
+    by_name = {a["account_name"]: a for a in data["accounts"]}
+    assert by_name["Unfunded"]["needs_snapshot"] is True
+    assert by_name["Unfunded"]["balance"] is None
+    assert by_name["Unfunded"]["month"] is None
+    assert by_name["Unfunded"]["is_stale"] is False
