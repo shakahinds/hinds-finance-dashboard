@@ -282,6 +282,40 @@
     .cf-cat-row.cf-no-share { grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) auto; }
   }
 
+  /* ── Retirement: Lifetime Income & Taxes card ── */
+  .ret-income-header {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem;
+  }
+  .ret-income-controls {
+    display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; max-width: 100%;
+  }
+  .ret-seg-group {
+    display: inline-flex; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 10px; padding: 2px; max-width: 100%;
+  }
+  .ret-seg-btn {
+    background: none; border: none; color: var(--muted); padding: 0.35rem 0.7rem;
+    border-radius: 8px; font-size: 0.8rem; font-weight: 600; cursor: pointer;
+    white-space: nowrap; transition: background 0.15s, color 0.15s;
+  }
+  .ret-seg-btn:hover { color: var(--text); }
+  .ret-seg-btn[aria-pressed="true"] { background: var(--accent); color: #ffffff; }
+  .ret-conv-toggle {
+    margin: 0; display: inline-flex; align-items: center; gap: 0.4rem;
+    font-size: 0.85rem; color: var(--muted); cursor: pointer;
+  }
+  .ret-shortfall-banner {
+    background: rgba(255, 69, 58, 0.15); border: 1px solid rgba(255, 69, 58, 0.5);
+    color: var(--text); border-radius: 10px; padding: 0.6rem 0.85rem;
+    margin-bottom: 0.75rem; font-size: 0.86rem; line-height: 1.4;
+  }
+  .ret-income-chart-wrap { position: relative; width: 100%; overflow: hidden; }
+  .ret-income-chart-wrap canvas { max-width: 100%; display: block; }
+  @media (max-width: 600px) {
+    .ret-seg-btn { padding: 0.35rem 0.55rem; font-size: 0.78rem; }
+  }
+
   /* ── Backup & Printable Plan Report ── */
   .report-card-header {
     display: flex; justify-content: space-between; align-items: center;
@@ -1169,6 +1203,31 @@
         <p class="file-hint" id="ret-chart-note"></p>
       </div>
 
+      <div class="card" id="ret-income-tax-card">
+        <div class="ret-income-header">
+          <h2 style="margin:0;">💵 Lifetime Income &amp; Taxes</h2>
+          <div class="ret-income-controls">
+            <div class="ret-seg-group" role="group" aria-label="Dollar basis">
+              <button type="button" class="ret-seg-btn" id="ret-income-basis-real" aria-pressed="true" onclick="setRetIncomeBasis('real')">Today's $</button>
+              <button type="button" class="ret-seg-btn" id="ret-income-basis-nominal" aria-pressed="false" onclick="setRetIncomeBasis('nominal')">Nominal $</button>
+            </div>
+            <div class="ret-seg-group" role="group" aria-label="Year range">
+              <button type="button" class="ret-seg-btn" id="ret-income-range-all" aria-pressed="true" onclick="setRetIncomeRange('all')">All plan years</button>
+              <button type="button" class="ret-seg-btn" id="ret-income-range-retirement" aria-pressed="false" onclick="setRetIncomeRange('retirement')">Retirement years</button>
+            </div>
+            <label class="ret-conv-toggle" id="ret-income-show-conv-wrap" hidden>
+              <input type="checkbox" id="ret-income-show-conv" style="width:auto;" checked onchange="onRetIncomeShowConvChange()"> Show Roth conversions
+            </label>
+          </div>
+        </div>
+        <div id="ret-income-shortfall-banner" class="ret-shortfall-banner" hidden></div>
+        <p id="ret-income-empty" class="empty-state" hidden></p>
+        <div class="ret-income-chart-wrap" id="ret-income-chart-wrap" hidden>
+          <canvas id="retirement-income-tax-chart" height="300"></canvas>
+        </div>
+        <p class="file-hint" id="ret-income-chart-note" hidden></p>
+      </div>
+
       <div class="card">
         <details>
           <summary style="cursor:pointer; font-weight:600;">Year-by-year detail</summary>
@@ -1545,6 +1604,13 @@
     if (charts[canvasId]) charts[canvasId].destroy();
     const ctx = document.getElementById(canvasId).getContext('2d');
     charts[canvasId] = new Chart(ctx, config);
+  }
+
+  function destroyChart(canvasId) {
+    if (charts[canvasId]) {
+      charts[canvasId].destroy();
+      delete charts[canvasId];
+    }
   }
 
   const PALETTE = ['#3498db', '#e74c3c', '#2ecc71', '#f39c12', '#9b59b6', '#1abc9c',
@@ -3039,6 +3105,10 @@
   // ═══════════════════════════════════════════
   let retirementHasLinkedAccounts = false;
   let retirementData = null;
+  let retIncomeBasis = 'real';      // 'real' | 'nominal'
+  let retIncomeRange = 'all';       // 'all' | 'retirement'
+  let retIncomeShowConv = true;
+  let retIncomePrevHadConv = false;
   const RET_DEFAULT_PEOPLE = [{ name: 'Shaka' }, { name: 'Candy' }];
   const fmt0 = v => `$${Math.round(v).toLocaleString()}`;
   // Ages in a projection row, '—' once a person is past their plan-to age.
@@ -3080,6 +3150,9 @@
         document.getElementById('ret-conv-bracket').value = String(data.roth_conversion_bracket_pct);
         document.getElementById('ret-conv-stop').value = data.roth_conversion_stop_age ?? '';
         renderRetirementProjection(data);
+      } else {
+        retirementData = null;
+        renderRetirementIncomeTaxChart(null);
       }
     } catch (e) { /* toast already shown */ }
   }
@@ -3381,8 +3454,301 @@
       (rsuMarkers ? ' RSU markers show the amount added to the brokerage after tax at vest.' : '');
 
     renderRetirementYearTable(data);
+    renderRetirementIncomeTaxChart(data);
     renderConversionComparison(data);
     renderSpendingPatternComparison(data);
+  }
+
+  function setRetIncomeBasis(basis) {
+    retIncomeBasis = basis;
+    document.getElementById('ret-income-basis-real').setAttribute('aria-pressed', String(basis === 'real'));
+    document.getElementById('ret-income-basis-nominal').setAttribute('aria-pressed', String(basis === 'nominal'));
+    renderRetirementIncomeTaxChart(retirementData);
+  }
+
+  function setRetIncomeRange(range) {
+    retIncomeRange = range;
+    document.getElementById('ret-income-range-all').setAttribute('aria-pressed', String(range === 'all'));
+    document.getElementById('ret-income-range-retirement').setAttribute('aria-pressed', String(range === 'retirement'));
+    renderRetirementIncomeTaxChart(retirementData);
+  }
+
+  function onRetIncomeShowConvChange() {
+    retIncomeShowConv = document.getElementById('ret-income-show-conv').checked;
+    renderRetirementIncomeTaxChart(retirementData);
+  }
+
+  function createDiagonalHatchPattern(ctx, strokeColor, bgColor) {
+    if (!ctx || typeof ctx.createPattern !== 'function') return bgColor;
+    const tile = document.createElement('canvas');
+    tile.width = 10;
+    tile.height = 10;
+    const tctx = tile.getContext('2d');
+    if (!tctx) return bgColor;
+    tctx.fillStyle = bgColor;
+    tctx.fillRect(0, 0, tile.width, tile.height);
+    tctx.strokeStyle = strokeColor;
+    tctx.lineWidth = 2;
+    tctx.beginPath();
+    tctx.moveTo(-2, 10);
+    tctx.lineTo(10, -2);
+    tctx.moveTo(0, 12);
+    tctx.lineTo(12, 0);
+    tctx.stroke();
+    return ctx.createPattern(tile, 'repeat') || bgColor;
+  }
+
+  const retIncomeShortfallBgPlugin = {
+    id: 'retIncomeShortfallBg',
+    beforeDatasetsDraw(chart, _args, opts) {
+      const indices = (opts && opts.indices) || [];
+      if (!indices.length) return;
+      const { ctx, chartArea, scales } = chart;
+      const xScale = scales && scales.x;
+      if (!xScale || !chartArea) return;
+      const count = (xScale.ticks && xScale.ticks.length) ? chart.data.labels.length : 0;
+      const step = count > 1
+        ? Math.abs(xScale.getPixelForValue(1) - xScale.getPixelForValue(0))
+        : (chartArea.right - chartArea.left);
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 69, 58, 0.16)';
+      indices.forEach(idx => {
+        const center = xScale.getPixelForValue(idx);
+        const left = Math.max(chartArea.left, center - step / 2);
+        const right = Math.min(chartArea.right, center + step / 2);
+        if (right > left) {
+          ctx.fillRect(left, chartArea.top, right - left, chartArea.bottom - chartArea.top);
+        }
+      });
+      ctx.restore();
+    },
+  };
+
+  function renderRetirementIncomeTaxChart(data) {
+    const convWrap = document.getElementById('ret-income-show-conv-wrap');
+    const convCheckbox = document.getElementById('ret-income-show-conv');
+    const banner = document.getElementById('ret-income-shortfall-banner');
+    const emptyEl = document.getElementById('ret-income-empty');
+    const chartWrap = document.getElementById('ret-income-chart-wrap');
+    const noteEl = document.getElementById('ret-income-chart-note');
+    const canvas = document.getElementById('retirement-income-tax-chart');
+    if (!canvas) return;
+
+    if (!data || !data.projection || data.projection.length <= 1) {
+      destroyChart('retirement-income-tax-chart');
+      retIncomePrevHadConv = false;
+      convWrap.hidden = true;
+      banner.hidden = true;
+      chartWrap.hidden = true;
+      noteEl.hidden = true;
+      emptyEl.textContent = 'Save a retirement plan above to see lifetime income and taxes.';
+      emptyEl.hidden = false;
+      return;
+    }
+
+    const allRows = data.projection.slice(1);
+    const hasConversions = allRows.some(r => (r.roth_conversion || 0) > 0);
+    if (hasConversions) {
+      if (!retIncomePrevHadConv) retIncomeShowConv = true;
+      retIncomePrevHadConv = true;
+      convWrap.hidden = false;
+      convCheckbox.checked = retIncomeShowConv;
+    } else {
+      retIncomePrevHadConv = false;
+      convWrap.hidden = true;
+    }
+
+    const rows = retIncomeRange === 'retirement'
+      ? allRows.filter(r => r.phase === 'drawdown')
+      : allRows;
+    if (rows.length === 0) {
+      destroyChart('retirement-income-tax-chart');
+      banner.hidden = true;
+      chartWrap.hidden = true;
+      noteEl.hidden = true;
+      emptyEl.textContent = 'No retirement years in this plan.';
+      emptyEl.hidden = false;
+      return;
+    }
+
+    emptyEl.hidden = true;
+    chartWrap.hidden = false;
+
+    const nominal = retIncomeBasis === 'nominal';
+    const infl = 1 + data.inflation_pct / 100;
+    const baseYear = data.projection[0].year;
+    const flowScale = row => nominal ? 1 : 1 / Math.pow(infl, Math.max(0, row.year - baseYear - 1));
+
+    const shortfallIndices = [];
+    const shortfallRows = [];
+    rows.forEach((r, idx) => {
+      if (r.shortfall > 0) {
+        shortfallIndices.push(idx);
+        shortfallRows.push(r);
+      }
+    });
+    if (shortfallRows.length > 0) {
+      const maxGap = Math.max(...shortfallRows.map(r => r.shortfall * flowScale(r)));
+      const unit = shortfallRows.length === 1 ? 'year' : 'years';
+      const basisLabel = nominal ? 'nominal $' : "today's $";
+      banner.textContent = `⚠️ Shortfall in ${shortfallRows.length} ${unit} starting ${shortfallRows[0].year} — largest yearly gap ${fmt0(maxGap)} (${basisLabel}).`;
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
+    }
+
+    const spendableBar = (label, color, fn) => ({
+      type: 'bar',
+      label,
+      data: rows.map(r => fn(r) * flowScale(r)),
+      backgroundColor: color,
+      borderWidth: 0,
+      stack: 'spendable',
+      order: 2,
+    });
+    const datasets = [
+      spendableBar('Social Security', '#64d2ff', r => r.ss_income),
+      spendableBar('Other income / RSUs', '#1abc9c', r => r.other_income + r.rsu_vest_after_tax),
+      spendableBar('RMDs', '#9b59b6', r => r.rmd),
+      spendableBar('Taxable withdrawals', '#3498db', r => r.withdrawal_taxable),
+      spendableBar('Pre-tax withdrawals', '#f39c12', r => r.withdrawal_pretax),
+      spendableBar('Roth withdrawals', '#2ecc71', r => r.withdrawal_roth),
+    ];
+
+    const showConversions = hasConversions && retIncomeShowConv;
+    if (showConversions) {
+      const ctx = canvas.getContext('2d');
+      datasets.push({
+        type: 'bar',
+        label: 'Roth conversions (non-spendable)',
+        data: rows.map(r => r.roth_conversion * flowScale(r)),
+        backgroundColor: createDiagonalHatchPattern(
+          ctx, 'rgba(191, 90, 242, 0.85)', 'rgba(191, 90, 242, 0.16)'
+        ),
+        borderColor: '#bf5af2',
+        borderWidth: 1.5,
+        stack: 'conversions',
+        order: 2,
+      });
+    }
+
+    datasets.push({
+      type: 'line',
+      label: 'Total outflow',
+      data: rows.map(r => nominal ? r.total_outflow : r.total_outflow_real),
+      borderColor: '#f2f2f7',
+      backgroundColor: '#f2f2f7',
+      borderWidth: 2.5,
+      fill: false,
+      tension: 0.15,
+      pointRadius: rows.map(r => r.shortfall > 0 ? 5 : 0),
+      pointHoverRadius: 5,
+      pointBackgroundColor: rows.map(r => r.shortfall > 0 ? '#ff453a' : '#f2f2f7'),
+      pointBorderColor: '#ffffff',
+      pointBorderWidth: 1.5,
+      stack: 'outflow',
+      order: 1,
+    });
+
+    if (typeof Chart !== 'undefined') {
+      renderChart('retirement-income-tax-chart', {
+        type: 'bar',
+        data: {
+          labels: rows.map(r => `${r.year} (${rowAges(data, r).join('/')})`),
+          datasets,
+        },
+        options: {
+          responsive: true,
+          aspectRatio: 2.2,
+          interaction: { mode: 'index', intersect: false },
+          scales: {
+            x: { stacked: false, ticks: { maxTicksLimit: 12 } },
+            y: { stacked: true, beginAtZero: true, ticks: { callback: v => fmtShort(v) } },
+          },
+          plugins: {
+            legend: { display: true },
+            retIncomeShortfallBg: { indices: shortfallIndices },
+            tooltip: {
+              displayColors: false,
+              filter: (_item, idx) => idx === 0,
+              callbacks: {
+                title(items) {
+                  if (!items || !items.length) return '';
+                  const r = rows[items[0].dataIndex];
+                  const ages = rowAges(data, r);
+                  const livingAges = data.people
+                    .map((p, i) => [p.name, ages[i]])
+                    .filter(([, a]) => a !== '—')
+                    .map(([n, a]) => `${n} ${a}`)
+                    .join(' / ');
+                  return `${r.year} (${livingAges})`;
+                },
+                label(c) {
+                  const r = rows[c.dataIndex];
+                  const s = flowScale(r);
+                  const spendable = nominal ? r.total_spendable_income : r.total_spendable_income_real;
+                  const outflow = nominal ? r.total_outflow : r.total_outflow_real;
+                  const lines = [];
+                  const sources = [
+                    ['Social Security', r.ss_income],
+                    ['Other income', r.other_income],
+                    ['RSUs (after tax)', r.rsu_vest_after_tax],
+                    ['RMDs', r.rmd],
+                    ['Taxable withdrawals', r.withdrawal_taxable],
+                    ['Pre-tax withdrawals', r.withdrawal_pretax],
+                    ['Roth withdrawals', r.withdrawal_roth],
+                  ];
+                  sources.forEach(([label, val]) => {
+                    const scaled = val * s;
+                    if (scaled >= 0.5) lines.push(`${label}: ${fmt0(scaled)}`);
+                  });
+                  lines.push(`Total spendable income: ${fmt0(spendable)}`);
+                  lines.push(`Total outflow: ${fmt0(outflow)}`);
+                  if (r.living_spending * s >= 0.5) lines.push(`  Living spending: ${fmt0(r.living_spending * s)}`);
+                  if (r.healthcare * s >= 0.5) lines.push(`  Healthcare: ${fmt0(r.healthcare * s)}`);
+                  if (r.taxes * s >= 0.5) {
+                    const bracket = r.phase === 'drawdown' && r.federal_marginal_rate > 0
+                      ? ` (${r.federal_marginal_rate}% bracket)` : '';
+                    lines.push(`  Taxes: ${fmt0(r.taxes * s)}${bracket}`);
+                  }
+                  if (r.penalties * s >= 0.5) lines.push(`  Penalties: ${fmt0(r.penalties * s)}`);
+                  if (r.shortfall > 0) {
+                    lines.push(`⚠️ Shortfall: ${fmt0(r.shortfall * s)}`);
+                  } else if (r.rsu_vest_after_tax === 0 && spendable - outflow >= 0.5) {
+                    lines.push(`Surplus reinvested: ${fmt0(spendable - outflow)}`);
+                  }
+                  if (r.roth_conversion > 0) {
+                    lines.push(`Roth conversion (non-spendable): ${fmt0(r.roth_conversion * s)}`);
+                  }
+                  return lines;
+                },
+              },
+            },
+          },
+        },
+        plugins: [retIncomeShortfallBgPlugin],
+      });
+    }
+
+    const names = data.people.map(p => p.name).join('/');
+    const hasAccumulation = rows.some(r => r.phase === 'accumulation');
+    const noteParts = [
+      `Ages shown as ${names}.`,
+      nominal ? 'Nominal dollars.' : `Today's dollars (${data.inflation_pct}% inflation).`,
+      retIncomeRange === 'retirement' ? 'Retirement years only.' : 'All plan years.',
+      'Bars show spendable cash inflows by source; white line shows total outflow (living spending, healthcare, taxes, and penalties).',
+    ];
+    if (hasAccumulation) {
+      noteParts.push('Pre-retirement salaries and working-year living expenses are not modeled.');
+    }
+    if (showConversions) {
+      noteParts.push('Hatched bars show non-spendable Roth conversions.');
+    }
+    if (!data.summary.drawdown_configured) {
+      noteParts.push('Set a monthly retirement spending goal above to model drawdown spending.');
+    }
+    noteEl.textContent = noteParts.join(' ');
+    noteEl.hidden = false;
   }
 
   function renderSpendingPatternComparison(data) {
