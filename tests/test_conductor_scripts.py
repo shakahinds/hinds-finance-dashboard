@@ -556,3 +556,89 @@ def test_gemini_quota_guard_and_pr_priority():
     )
     assert len(allowed_ok) == 4
     assert paused_ok == []
+
+
+def test_stage5_and_stage6_dedup_key_ignores_merge_main_and_empty_reviewer_commits():
+    """Plain Merge branch 'main' or duplicate reviewer commits must NOT re-trigger Stage 5/6."""
+    base_commits = [
+        {
+            "oid": "111111111111",
+            "messageHeadline": "Spec",
+            "messageBody": "Pipeline-Role: planner",
+            "committedDate": "2026-12-27T01:00:00Z",
+        },
+        {
+            "oid": "222222222222",
+            "messageHeadline": "Tests",
+            "messageBody": "Pipeline-Role: test-author",
+            "committedDate": "2026-12-27T02:00:00Z",
+        },
+        {
+            "oid": "implsha12345",
+            "messageHeadline": "Implement",
+            "messageBody": "Pipeline-Role: implementer",
+            "committedDate": "2026-12-27T03:00:00Z",
+        },
+        {
+            "oid": "revsha111111",
+            "messageHeadline": "Review passed",
+            "messageBody": "Pipeline-Role: reviewer",
+            "committedDate": "2026-12-27T04:00:00Z",
+        },
+    ]
+    pr_before_merge = _make_pr(
+        53,
+        "specs/019-search.md",
+        "feat/019-search",
+        sha="revsha111111",
+        labels=["spec-approved"],
+    )
+    pr_before_merge["commits"] = list(base_commits)
+
+    pr_after_merge = _make_pr(
+        53,
+        "specs/019-search.md",
+        "feat/019-search",
+        sha="mergesha9999",
+        labels=["spec-approved"],
+    )
+    pr_after_merge["commits"] = [
+        *base_commits,
+        {
+            "oid": "mergesha9999",
+            "messageHeadline": "Merge branch 'main' into feat/019-search",
+            "messageBody": "",
+            "committedDate": "2026-12-27T05:00:00Z",
+        },
+    ]
+
+    t1 = cw.evaluate_triggers(
+        [], [], [pr_before_merge], events_fetcher=lambda _: _owner_label_event("spec-approved")
+    )
+    t2 = cw.evaluate_triggers(
+        [], [], [pr_after_merge], events_fetcher=lambda _: _owner_label_event("spec-approved")
+    )
+    assert t1[0]["key"] == "pr:53:stage6:implsha12345"
+    assert t2[0]["key"] == "pr:53:stage6:implsha12345"
+
+    # A new implementer commit MUST produce a new Stage 5 key
+    pr_new_impl = _make_pr(
+        53,
+        "specs/019-search.md",
+        "feat/019-search",
+        sha="newimpl67890",
+        labels=["spec-approved"],
+    )
+    pr_new_impl["commits"] = [
+        *pr_after_merge["commits"],
+        {
+            "oid": "newimpl67890",
+            "messageHeadline": "Fix bug",
+            "messageBody": "Pipeline-Role: implementer",
+            "committedDate": "2026-12-27T06:00:00Z",
+        },
+    ]
+    t3 = cw.evaluate_triggers(
+        [], [], [pr_new_impl], events_fetcher=lambda _: _owner_label_event("spec-approved")
+    )
+    assert t3[0]["key"] == "pr:53:stage5:newimpl67890"
