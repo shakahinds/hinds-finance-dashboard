@@ -22,13 +22,10 @@ if [[ ! -f "$ENV_FILE" ]]; then
 export OPENROUTER_API_KEY="REPLACE_WITH_YOUR_OPENROUTER_KEY"
 export HINDS_OPENROUTER_MODEL="anthropic/claude-sonnet-4.6"
 export HINDS_STAGE5_MODE="auto"
-export HINDS_CLAUDE_MIN_QUOTA_PCT="20"
+export HINDS_GEMINI_MIN_QUOTA_PCT="5"
 export HINDS_MAX_CONCURRENT="2"
 export HINDS_POLL_SECONDS="30"
 export HINDS_PRE_REVIEW_GATE="1"
-# Optional free Mac Studio LAN local LLM fallback (uncomment once Ollama is running):
-# export HINDS_LOCAL_LLM_URL="http://mac-studio.local:11434/v1/chat/completions"
-# export HINDS_LOCAL_LLM_MODEL="qwen2.5-coder:32b"
 EOF
   echo "Created template $ENV_FILE (edit it to add your OpenRouter key)."
 fi
@@ -49,7 +46,7 @@ chmod +x "$SIDECAR_DIR/run_watcher.sh"
 cat > "$SIDECAR_DIR/sidecar.json" <<'EOF'
 {
   "display_name": "Hinds Pipeline Conductor",
-  "description": "Zero-token GitHub poller (v2: parallel worktrees + 3-tier Stage 5 fallback + pre-review gate) that wakes Antigravity only when a Hinds Dashboard SDLC trigger fires.",
+  "description": "Zero-token GitHub poller (v2: parallel worktrees + OpenRouter primary / Gemini Hydrogen High fallback + pre-review gate) that wakes Antigravity only when a Hinds Dashboard SDLC trigger fires.",
   "command": "python3",
   "args": ["conductor_watcher.py", "--backend", "sidecar"],
   "restart_policy": "always",
