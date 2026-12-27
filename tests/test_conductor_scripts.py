@@ -369,3 +369,87 @@ def test_load_local_env_file(tmp_path, monkeypatch):
     cw._load_local_env_file([env_file])
     assert cw.os.environ["TEST_HINDS_FOO"] == "bar"
     assert cw.os.environ["TEST_HINDS_BAZ"] == "keep_existing"
+
+
+def test_parse_real_agy_usage_json_claude_and_gemini():
+    real_payload = json.dumps(
+        {
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {
+                                    "id": "gemini-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "remaining_fraction": 0.35785,
+                                },
+                                {
+                                    "id": "gemini-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "remaining_fraction": 0.955,
+                                },
+                            ],
+                        },
+                        {
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                {
+                                    "id": "3p-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "remaining_fraction": 0,
+                                },
+                                {
+                                    "id": "3p-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "disabled": True,
+                                    "remaining_fraction": 1,
+                                },
+                            ],
+                        },
+                    ]
+                },
+            },
+        }
+    )
+    assert cw.parse_claude_quota_pct(real_payload) == 0.0
+    assert cw.parse_gemini_quota_pct(real_payload) == pytest.approx(35.785, rel=1e-3)
+
+    runner, _ = cw.select_stage5_runner(
+        stage5_mode="auto",
+        claude_quota_pct=cw.parse_claude_quota_pct(real_payload),
+        has_local_llm=True,
+        has_openrouter_key=True,
+    )
+    assert runner == "local"
+
+
+def test_gemini_quota_guard_and_pr_priority():
+    triggers = [
+        {"key": "issue:27:spec", "stage": "stage2", "runner": "antigravity"},
+        {"key": "pr:51:stage4:aaa", "stage": "stage4", "runner": "antigravity"},
+        {"key": "pr:52:stage5:bbb", "stage": "stage5", "runner": "local"},
+        {"key": "pr:53:stage6:ccc", "stage": "stage6", "runner": "antigravity"},
+    ]
+    ordered = cw.prioritize_triggers(triggers)
+    assert [t["key"] for t in ordered] == [
+        "pr:53:stage6:ccc",
+        "pr:52:stage5:bbb",
+        "pr:51:stage4:aaa",
+        "issue:27:spec",
+    ]
+
+    allowed, paused = cw.filter_batch_by_gemini_quota(
+        ordered, gemini_quota_pct=2.0, min_quota_pct=5.0
+    )
+    assert [t["key"] for t in allowed] == ["pr:52:stage5:bbb"]
+    assert len(paused) == 3
+
+    allowed_ok, paused_ok = cw.filter_batch_by_gemini_quota(
+        ordered, gemini_quota_pct=35.0, min_quota_pct=5.0
+    )
+    assert len(allowed_ok) == 4
+    assert paused_ok == []
