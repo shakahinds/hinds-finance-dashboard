@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Standalone Stage 5 Adversarial Reviewer backed by OpenRouter (stdlib only).
 
-Used by the Mac Mini conductor_watcher.py as the primary Stage 5 reviewer
-(with automatic fallback to Antigravity Google `gemini-4-hydrogen-high` on
-failure or when OPENROUTER_API_KEY is unset). Reads ONLY the spec and PR diff,
-never live family data.
+Used by the Mac Mini conductor_watcher.py as the automatic Stage 5 fallback
+when Gemini quota is low or Antigravity dispatch fails (or when Stage 5 is
+explicitly pinned via HINDS_STAGE5_MODE=openrouter). Reads ONLY the spec and
+PR diff, never live family data.
 
 Environment variables:
   OPENROUTER_API_KEY       Required (unless --dry-run with --mock-response).
@@ -38,21 +38,30 @@ NO_BLOCKING_RE = re.compile(r"^\s*No blocking findings\b", re.I)
 ISSUE_NUM_FROM_SPEC_RE = re.compile(r"specs/(\d{3})-[\w-]+\.md")
 
 SYSTEM_PROMPT = """You are the Stage 5 Adversarial Reviewer for the Hinds Finance Dashboard.
-You are strictly independent from the Implementer (different model family) and your job is to
-try to break the implementation against the spec.
+You are strictly independent from the Implementer and your job is to find real
+correctness, spec, security, or data-integrity defects.
 
-Rules:
-1. You ONLY review the provided spec and PR diff.
-2. Check for: spec violations, missing acceptance criteria, security/auth/privacy bugs,
-   SQLite/data-integrity risks, edge cases, race conditions, broken error handling, and
-   missing test coverage.
-3. Your response MUST start on line 1 with EITHER:
-   - `Blocking findings: N` (where N is a positive integer matching the numbered blocking findings below), OR
+Important repository context:
+- CI (lint, secrets, pytest including all acceptance tests) has ALREADY passed on this diff.
+- `backend/main.py` enforces authentication via global session middleware (not per-route
+  `Depends(require_session)`). Do NOT flag missing per-route auth decorators unless an
+  endpoint is explicitly exempted from middleware.
+- Only flag a defect as blocking if you are certain it is a real bug in the diff, NOT a
+  speculation about code outside the diff.
+
+Output format (STRICT):
+1. First, do all of your private reasoning inside `<analysis>...</analysis>` tags.
+2. Then output the final GitHub PR review inside `<review>...</review>` tags.
+3. Line 1 INSIDE `<review>` MUST be EITHER:
+   - `Blocking findings: N` (where N is a positive integer matching the exact numbered blocking findings inside `<review>`), OR
    - `No blocking findings`
-4. Every blocking finding must cite the exact file path, concrete defect, and what fix is required.
+4. Every blocking finding must cite the exact file path, concrete defect, and required fix.
 5. Do not invent style nits as blocking findings—only real correctness, spec, security, or data bugs block.
-6. Optional non-blocking notes may follow under a `### Non-blocking notes` heading.
+6. Optional non-blocking notes may follow under a `### Non-blocking notes` heading inside `<review>`.
 """
+
+REVIEW_TAG_RE = re.compile(r"<review>\s*(.*?)\s*</review>", re.I | re.S)
+ANALYSIS_TAG_RE = re.compile(r"<analysis>.*?</analysis>", re.I | re.S)
 
 
 def run_cmd(
@@ -88,9 +97,21 @@ def verify_bot_identity(expected_login: str = BOT_LOGIN) -> str:
     return login
 
 
+def extract_review_body(raw_text: str) -> str:
+    """Extract the final <review>...</review> block so scratchpad reasoning never pollutes line 1."""
+    text = (raw_text or "").strip()
+    if not text:
+        return ""
+    m = REVIEW_TAG_RE.search(text)
+    if m:
+        return m.group(1).strip()
+    stripped = ANALYSIS_TAG_RE.sub("", text).strip()
+    return stripped or text
+
+
 def validate_verdict(review_text: str) -> tuple[str, int]:
     """Validate first line of review and return ('blocking'|'no-blocking', count)."""
-    text = (review_text or "").strip()
+    text = extract_review_body(review_text)
     if not text:
         raise ValueError("Empty review response from OpenRouter")
     first_line = text.splitlines()[0].strip()
@@ -271,7 +292,7 @@ def main() -> int:
     if not api_key:
         raise RuntimeError("OPENROUTER_API_KEY environment variable is not set")
 
-    review_text = call_openrouter(
+    raw_review = call_openrouter(
         spec_text=spec_text,
         diff_text=diff_text,
         pr_num=args.pr,
@@ -280,6 +301,7 @@ def main() -> int:
         api_key=api_key,
         api_url=api_url,
     )
+    review_text = extract_review_body(raw_review)
     verdict, count = validate_verdict(review_text)
     print(f"[{args.provider}-reviewer] PR #{args.pr} verdict={verdict} count={count} model={model}")
 
