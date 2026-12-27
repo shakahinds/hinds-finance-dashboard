@@ -475,8 +475,15 @@ def select_stage5_runner(
     min_quota_pct: float = CLAUDE_MIN_QUOTA_PCT,
     has_openrouter_key: bool | None = None,
     has_local_llm: bool | None = None,
+    prefer_local: bool | None = None,
 ) -> tuple[str, str]:
     """Decide whether Stage 5 runs on 'antigravity', 'local', or 'openrouter'.
+
+    In `auto` mode when Antigravity Claude quota is low:
+      - Defaults to OpenRouter (reliable cloud, no LAN/sleep dependency) whenever
+        OPENROUTER_API_KEY is set.
+      - Uses Mac Studio local LLM first only if opt-in `HINDS_PREFER_LOCAL_LLM=1`
+        (or `HINDS_STAGE5_MODE=local`) is set, or if OPENROUTER_API_KEY is unset.
 
     Returns (runner, reason).
     """
@@ -490,10 +497,20 @@ def select_stage5_runner(
         if has_local_llm is None
         else has_local_llm
     )
+    local_opt_in = (
+        os.environ.get("HINDS_PREFER_LOCAL_LLM", "0").strip().lower() in ("1", "true", "yes")
+        if prefer_local is None
+        else prefer_local
+    )
     mode = (stage5_mode or "auto").strip().lower()
     if mode == "local":
         if local_present:
             return ("local", "HINDS_STAGE5_MODE=local (Mac Studio LAN LLM)")
+        if key_present:
+            return (
+                "openrouter",
+                "HINDS_STAGE5_MODE=local requested but HINDS_LOCAL_LLM_URL unset; falling back to OpenRouter",
+            )
         return ("antigravity", "HINDS_STAGE5_MODE=local requested but HINDS_LOCAL_LLM_URL unset")
     if mode == "openrouter":
         if key_present:
@@ -505,21 +522,26 @@ def select_stage5_runner(
     if mode == "antigravity":
         return ("antigravity", "HINDS_STAGE5_MODE=antigravity")
 
-    # auto mode: Antigravity Claude -> Free Mac Studio local LLM -> OpenRouter cloud
+    # auto mode: Antigravity Claude -> OpenRouter (default) -> optional Mac Studio local LLM
     if claude_quota_pct is not None and claude_quota_pct < min_quota_pct:
-        if local_present:
+        if local_opt_in and local_present:
             return (
                 "local",
-                f"Antigravity Claude quota {claude_quota_pct:.1f}% < {min_quota_pct:.0f}%; routing to Mac Studio local LLM",
+                f"Antigravity Claude quota {claude_quota_pct:.1f}% < {min_quota_pct:.0f}%; routing to opt-in Mac Studio local LLM",
             )
         if key_present:
             return (
                 "openrouter",
                 f"Antigravity Claude quota {claude_quota_pct:.1f}% < {min_quota_pct:.0f}% threshold",
             )
+        if local_present:
+            return (
+                "local",
+                f"Antigravity Claude quota {claude_quota_pct:.1f}% < {min_quota_pct:.0f}% and OPENROUTER_API_KEY unset; routing to Mac Studio local LLM",
+            )
         return (
             "antigravity",
-            f"Claude quota low ({claude_quota_pct:.1f}%) but neither HINDS_LOCAL_LLM_URL nor OPENROUTER_API_KEY set",
+            f"Claude quota low ({claude_quota_pct:.1f}%) but neither OPENROUTER_API_KEY nor HINDS_LOCAL_LLM_URL set",
         )
     quota_note = (
         f"Claude quota {claude_quota_pct:.1f}% >= {min_quota_pct:.0f}%"
@@ -1156,32 +1178,41 @@ def dispatch_trigger(trigger: dict[str, Any], backend: str, dry_run: bool) -> bo
 
     if runner in ("openrouter", "local"):
         ensure_worktree_synced(trigger["worktree"], trigger["head_ref"])
-        model = LOCAL_LLM_MODEL if runner == "local" else OPENROUTER_MODEL
-        cmd = [
-            sys.executable,
-            OPENROUTER_SCRIPT,
-            "--provider",
-            runner,
-            "--pr",
-            str(trigger["pr_number"]),
-            "--worktree",
-            trigger["worktree"],
-            "--spec",
-            trigger["spec_path"],
-            "--model",
-            model,
-        ]
-        print(f"[dispatch:{runner}] {trigger['key']} — {trigger['reason']}", flush=True)
-        proc = run_cmd(cmd, cwd=trigger["worktree"], timeout=300)
-        if proc.stdout.strip():
-            print(proc.stdout.strip(), flush=True)
-        if proc.returncode != 0:
+        attempts = [runner]
+        if runner == "local" and os.environ.get("OPENROUTER_API_KEY", "").strip():
+            attempts.append("openrouter")
+        for idx, provider in enumerate(attempts):
+            model = LOCAL_LLM_MODEL if provider == "local" else OPENROUTER_MODEL
+            cmd = [
+                sys.executable,
+                OPENROUTER_SCRIPT,
+                "--provider",
+                provider,
+                "--pr",
+                str(trigger["pr_number"]),
+                "--worktree",
+                trigger["worktree"],
+                "--spec",
+                trigger["spec_path"],
+                "--model",
+                model,
+            ]
+            reason = (
+                trigger["reason"]
+                if idx == 0
+                else "Mac Studio local LLM unreachable/failed; falling back to OpenRouter"
+            )
+            print(f"[dispatch:{provider}] {trigger['key']} — {reason}", flush=True)
+            proc = run_cmd(cmd, cwd=trigger["worktree"], timeout=300)
+            if proc.stdout.strip():
+                print(proc.stdout.strip(), flush=True)
+            if proc.returncode == 0:
+                return True
             print(
-                f"[error] {runner} reviewer failed ({proc.returncode}): {proc.stderr.strip()}",
+                f"[error] {provider} reviewer failed ({proc.returncode}): {proc.stderr.strip()}",
                 file=sys.stderr,
             )
-            return False
-        return True
+        return False
 
     if backend == "sidecar":
         cmd = ["agentapi", "new-conversation", "--", trigger["prompt"]]
