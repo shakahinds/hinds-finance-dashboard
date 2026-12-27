@@ -97,15 +97,37 @@ def test_stage5_three_tier_routing():
     assert runner == "openrouter"
     assert "12.0%" in reason
 
-    runner, reason = cw.select_stage5_runner(
+    # Default auto prefers OpenRouter over Mac Studio LAN even when both are configured
+    runner, _ = cw.select_stage5_runner(
         stage5_mode="auto",
         claude_quota_pct=10.0,
         min_quota_pct=20.0,
         has_openrouter_key=True,
         has_local_llm=True,
     )
+    assert runner == "openrouter"
+
+    # Opt-in prefer_local=True uses Mac Studio LAN first
+    runner, reason = cw.select_stage5_runner(
+        stage5_mode="auto",
+        claude_quota_pct=10.0,
+        min_quota_pct=20.0,
+        has_openrouter_key=True,
+        has_local_llm=True,
+        prefer_local=True,
+    )
     assert runner == "local"
     assert "Mac Studio" in reason
+
+    # If OpenRouter key is missing, local LLM still serves as fallback
+    runner, _ = cw.select_stage5_runner(
+        stage5_mode="auto",
+        claude_quota_pct=10.0,
+        min_quota_pct=20.0,
+        has_openrouter_key=False,
+        has_local_llm=True,
+    )
+    assert runner == "local"
 
     runner, _ = cw.select_stage5_runner(
         stage5_mode="auto",
@@ -424,7 +446,54 @@ def test_parse_real_agy_usage_json_claude_and_gemini():
         has_local_llm=True,
         has_openrouter_key=True,
     )
-    assert runner == "local"
+    assert runner == "openrouter"
+
+    runner_local, _ = cw.select_stage5_runner(
+        stage5_mode="auto",
+        claude_quota_pct=cw.parse_claude_quota_pct(real_payload),
+        has_local_llm=True,
+        has_openrouter_key=True,
+        prefer_local=True,
+    )
+    assert runner_local == "local"
+
+
+def test_dispatch_local_falls_back_to_openrouter(monkeypatch, tmp_path):
+    import subprocess
+
+    providers_tried: list[str] = []
+
+    def fake_run(cmd, cwd=None, timeout=300):
+        idx = cmd.index("--provider") + 1
+        prov = cmd[idx]
+        providers_tried.append(prov)
+        if prov == "local":
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Connection refused")
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    monkeypatch.setattr(cw, "PRE_REVIEW_GATE_ENABLED", False)
+    monkeypatch.setattr(cw, "ensure_worktree_synced", lambda wt, ref: None)
+    monkeypatch.setattr(cw, "run_cmd", fake_run)
+
+    ok = cw.dispatch_trigger(
+        {
+            "key": "pr:51:stage5:abc",
+            "work_unit": "pr:51",
+            "stage": "stage5",
+            "runner": "local",
+            "pr_number": 51,
+            "spec_path": "specs/030-backup.md",
+            "head_ref": "feat/030-backup",
+            "worktree": str(tmp_path),
+            "reason": "test",
+            "prompt": "",
+        },
+        backend="sidecar",
+        dry_run=False,
+    )
+    assert ok is True
+    assert providers_tried == ["local", "openrouter"]
 
 
 def test_gemini_quota_guard_and_pr_priority():
