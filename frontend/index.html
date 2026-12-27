@@ -435,6 +435,138 @@
   @media (max-width: 600px) {
     .ret-seg-btn { padding: 0.35rem 0.55rem; font-size: 0.78rem; }
   }
+
+  /* ── Backup & Printable Plan Report ── */
+  .report-card-header {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem;
+  }
+  .report-card-header h2 { margin-bottom: 0; }
+  .report-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+  .report-actions .btn { margin-top: 0; }
+  .report-header {
+    border-bottom: 2px solid var(--border); padding-bottom: 0.75rem; margin-bottom: 1.25rem;
+  }
+  .report-header h2 { font-size: 1.35rem; margin-bottom: 0.25rem; }
+  .report-meta { font-size: 0.85rem; color: var(--muted); }
+  .report-section { margin-top: 1.5rem; }
+  .report-section:first-of-type { margin-top: 0.75rem; }
+  .report-section h3 {
+    font-size: 1rem; color: var(--text); border-bottom: 1px solid var(--border);
+    padding-bottom: 0.35rem; margin-bottom: 0.75rem;
+  }
+  .report-section h4 {
+    font-size: 0.88rem; color: var(--muted); margin: 1rem 0 0.45rem;
+    text-transform: uppercase; letter-spacing: 0.03em;
+  }
+  .report-table-wrap { overflow-x: auto; max-width: 100%; }
+  .report-table-wrap table { min-width: 0; }
+  .report-table-wrap th, .report-table-wrap td { padding: 0.5rem 0.5rem; }
+  .report-num { text-align: right; white-space: nowrap; }
+  .report-note {
+    margin-top: 0.75rem; padding: 0.6rem 0.85rem; border-radius: 10px;
+    background: var(--bg); border: 1px solid var(--border); font-size: 0.86rem; color: var(--muted);
+  }
+  .report-warn {
+    background: rgba(255,159,10,0.12); border: 1px solid rgba(255,159,10,0.4);
+    border-radius: 10px; padding: 0.75rem 0.9rem; font-size: 0.88rem; margin-bottom: 1rem;
+  }
+  .report-metrics-grid {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+  .report-metric {
+    background: var(--bg); border-radius: 12px; padding: 0.85rem; min-width: 0;
+  }
+  .report-metric .label { font-size: 0.76rem; color: var(--muted); }
+  .report-metric .value { font-size: 1.2rem; font-weight: 700; margin-top: 0.2rem; overflow-wrap: anywhere; }
+  .report-metric .sub { font-size: 0.75rem; color: var(--muted); margin-top: 0.2rem; }
+  .report-kv-table td:first-child { width: 52%; color: var(--muted); }
+  .report-kv-table td:last-child { font-weight: 600; }
+  .report-total-row td { font-weight: 700; border-top: 2px solid var(--border); }
+  #restore-form input[type=password] {
+    width: 100%; padding: 0.6rem 0.8rem; border-radius: 10px; border: 1px solid var(--border);
+    font-size: 0.9rem; outline: none; background: var(--card); color: var(--text);
+    transition: border-color 0.2s;
+  }
+  #restore-form input[type=password]:focus { border-color: var(--accent); }
+  .ret-top-actions {
+    display: flex; justify-content: flex-end; margin-bottom: 1rem;
+  }
+  .ret-top-actions .btn { margin-top: 0; }
+  @media (max-width: 760px) {
+    .report-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 600px) {
+    .dash-body { padding: 1rem; }
+    .dash-header { padding: 0.85rem 1rem; gap: 0.75rem; }
+    .report-metrics-grid { grid-template-columns: 1fr; }
+    .report-card-header { flex-direction: column; align-items: flex-start; }
+  }
+
+  /* ── Print stylesheet ── */
+  @media print {
+    @page { margin: 0.6in; }
+    :root { color-scheme: light; }
+    body {
+      background: #ffffff !important;
+      color: #111111 !important;
+      color-scheme: light;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .dash-header, .pin-overlay, .toast, .idle-warning, .no-print, .tab-page:not(#tab-backup) {
+      display: none !important;
+    }
+    #tab-backup { display: block !important; }
+    .dash-body { padding: 0 !important; max-width: none !important; margin: 0 !important; }
+    #plan-report-card {
+      background: #ffffff !important;
+      color: #111111 !important;
+      box-shadow: none !important;
+      border: none !important;
+      border-radius: 0 !important;
+      padding: 0 !important;
+      margin: 0 !important;
+    }
+    #plan-report-view { color: #111111 !important; }
+    .report-header { border-bottom: 2px solid #111111 !important; }
+    .report-meta, .report-section h4, .stat-box .label, .report-metric .label,
+    .report-metric .sub, .report-kv-table td:first-child {
+      color: #4b5563 !important;
+    }
+    .report-section h3 {
+      color: #111111 !important;
+      border-bottom: 1px solid #cccccc !important;
+    }
+    .report-section, .stat-row, .report-metrics-grid, .report-note, tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .report-section h3, .report-section h4 {
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+    .stat-box, .report-metric, .report-note {
+      background: #f9fafb !important;
+      border: 1px solid #cccccc !important;
+      color: #111111 !important;
+    }
+    .stat-box.assets .value { color: #15803d !important; }
+    .stat-box.liabilities .value, .amount-neg { color: #b91c1c !important; }
+    .amount-pos { color: #15803d !important; }
+    .report-table-wrap { overflow: visible !important; }
+    thead { display: table-header-group; }
+    table { border-collapse: collapse !important; width: 100% !important; font-size: 0.78rem !important; }
+    th, td {
+      border: 1px solid #cccccc !important;
+      color: #111111 !important;
+      padding: 0.35rem 0.45rem !important;
+    }
+    th { background: #f3f4f6 !important; color: #111111 !important; }
+    tbody tr:hover { background: transparent !important; }
+    .report-total-row td { border-top: 2px solid #999999 !important; background: #f9fafb !important; }
+  }
 </style>
 </head>
 <body>
@@ -473,6 +605,7 @@
       <button class="tab-btn" data-tab="investments" onclick="showTab('investments')">Investments</button>
       <button class="tab-btn" data-tab="rental" onclick="showTab('rental')">Rental</button>
       <button class="tab-btn" data-tab="retirement" onclick="showTab('retirement')">Retirement</button>
+      <button class="tab-btn" data-tab="backup" onclick="showTab('backup')">Backup &amp; Report</button>
     </nav>
   </div>
 
@@ -1081,6 +1214,10 @@
     <!-- ═══════════ RETIREMENT TAB ═══════════ -->
     <section id="tab-retirement" class="tab-page">
 
+      <div class="ret-top-actions no-print">
+        <button type="button" class="btn secondary" onclick="showTab('backup')">🖨️ Print Plan Report</button>
+      </div>
+
       <div class="card">
         <h2>🏦 Your Retirement Accounts</h2>
         <div id="ret-accounts-list"><p class="empty-state">Loading…</p></div>
@@ -1312,6 +1449,51 @@
       </div>
     </section>
 
+    <!-- ═══════════ BACKUP & REPORT TAB ═══════════ -->
+    <section id="tab-backup" class="tab-page">
+
+      <div class="card" id="plan-report-card">
+        <div class="report-card-header no-print">
+          <h2>🖨️ Plan Summary Report</h2>
+          <div class="report-actions">
+            <button type="button" class="btn secondary" onclick="loadPlanReport()">Refresh</button>
+            <button type="button" class="btn" onclick="window.print()">Print / Save as PDF</button>
+          </div>
+        </div>
+        <div id="plan-report-view">
+          <p class="empty-state">Loading plan report…</p>
+        </div>
+      </div>
+
+      <div class="card no-print" id="backup-card">
+        <h2>💾 Database Backup</h2>
+        <p style="font-size:0.9rem; color:var(--muted); margin-bottom:0.5rem;">
+          Download a complete, atomic SQLite (<code>.db</code>) copy of your household finance database.
+          Save it anywhere safe — such as iCloud Drive or an external drive — for offline protection.
+        </p>
+        <button type="button" class="btn" id="backup-download-btn" onclick="downloadBackup()">Download Backup (.db)</button>
+        <div class="status-msg" id="backup-status"></div>
+      </div>
+
+      <div class="card no-print" id="restore-card">
+        <h2>♻️ Restore Database</h2>
+        <div class="report-warn">
+          <strong>Heads up:</strong> Restoring replaces the active database with the uploaded file.
+          The file is checked for integrity, core schema, and at least one user account before swapping,
+          and an automatic safety copy is saved to <code>data/backups/pre-restore-&lt;UTC-timestamp&gt;.db</code>.
+        </div>
+        <form id="restore-form" onsubmit="submitRestore(event)">
+          <label for="restore-file">Backup file (.db, .sqlite, .sqlite3)</label>
+          <input type="file" id="restore-file" accept=".db,.sqlite,.sqlite3" required>
+          <label for="restore-pin">Your current PIN</label>
+          <input type="password" id="restore-pin" autocomplete="current-password" placeholder="Enter your PIN to confirm" required>
+          <button type="submit" class="btn" id="restore-submit-btn">Restore Database</button>
+          <div class="status-msg" id="restore-status"></div>
+        </form>
+      </div>
+
+    </section>
+
   </div>
 </div>
 
@@ -1486,6 +1668,7 @@
     if (name === 'investments') loadInvestmentsTab();
     if (name === 'rental') loadRentalTab();
     if (name === 'retirement') loadRetirementTab();
+    if (name === 'backup') loadBackupTab();
   }
 
   function toggleInline(id) {
@@ -4563,6 +4746,467 @@
     } catch (e) {
       statusEl.textContent = `⚠️ ${e.message}`;
       statusEl.className = 'status-msg error';
+    }
+  }
+
+  // ═══════════════════════════════════════════
+  //  BACKUP & PRINTABLE PLAN REPORT TAB
+  // ═══════════════════════════════════════════
+  const TAX_TREATMENT_LABELS = {
+    pretax: 'Pre-tax', roth: 'Roth', taxable: 'Taxable', 'n/a': 'N/A',
+  };
+  const SPENDING_PATTERN_LABELS = {
+    constant: 'Constant (keeps pace with inflation)',
+    smile: 'Spending smile',
+  };
+  const WITHDRAWAL_ORDER_LABELS = {
+    pretax_first: 'Pre-tax first, then Roth',
+    roth_first: 'Roth first, then pre-tax',
+  };
+  const ROTH_CONV_LABELS = {
+    none: 'None',
+    fill_bracket: 'Fill tax bracket',
+    fixed: 'Fixed annual amount',
+  };
+
+  function reportMoneyCents(v) {
+    if (v == null || Number.isNaN(Number(v))) return '—';
+    const n = Number(v);
+    const abs = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return `${n < 0 ? '-' : ''}$${abs}`;
+  }
+
+  function reportMoneyWhole(v) {
+    if (v == null || Number.isNaN(Number(v))) return '—';
+    const n = Math.round(Number(v));
+    const abs = Math.abs(n).toLocaleString('en-US');
+    return `${n < 0 ? '-' : ''}$${abs}`;
+  }
+
+  function reportPct(v, digits = 1) {
+    if (v == null || Number.isNaN(Number(v))) return '—';
+    return `${Number(v).toFixed(digits)}%`;
+  }
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function formatGeneratedAt(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return escapeHtml(iso);
+    return d.toLocaleString('en-US', {
+      year: 'numeric', month: 'long', day: 'numeric',
+      hour: 'numeric', minute: '2-digit',
+    });
+  }
+
+  let planReportLoad = 0;
+
+  function loadBackupTab() {
+    loadPlanReport();
+  }
+
+  async function loadPlanReport() {
+    const load = ++planReportLoad;
+    const view = document.getElementById('plan-report-view');
+    view.innerHTML = '<p class="empty-state">Loading plan report…</p>';
+    let report;
+    try {
+      report = await apiFetch(`${API}/report/plan`);
+    } catch (e) {
+      if (load !== planReportLoad) return;
+      if (e.message === 'Session expired') return;
+      view.innerHTML = `
+        <div class="empty-state">
+          <p>Could not load the plan report.</p>
+          <button type="button" class="btn secondary" onclick="loadPlanReport()">Retry</button>
+        </div>`;
+      return;
+    }
+    if (load !== planReportLoad) return;
+    renderPlanReport(report);
+  }
+
+  function renderPlanReport(report) {
+    const view = document.getElementById('plan-report-view');
+    const nw = report.net_worth || {
+      assets: 0, liabilities: 0, net_worth: 0,
+      as_of_month: null, unvested_equity_value: 0, by_type: [],
+    };
+    const accts = report.accounts || [];
+    const ret = report.retirement || null;
+
+    const asOfText = nw.as_of_month
+      ? `Balances as of ${homeMonth(nw.as_of_month)}`
+      : 'No balances recorded yet';
+
+    const byTypeRows = (nw.by_type || []).length
+      ? nw.by_type.map(item => `
+          <tr>
+            <td>${escapeHtml(TYPE_LABELS[item.type] || item.type)}</td>
+            <td class="report-num ${item.total < 0 ? 'amount-neg' : ''}">${reportMoneyCents(item.total)}</td>
+          </tr>`).join('')
+      : '<tr><td colspan="2" class="empty-state">No balances recorded yet.</td></tr>';
+
+    const unvestedHtml = nw.unvested_equity_value > 0
+      ? `<div class="report-note">Unvested equity compensation: <strong>${reportMoneyCents(nw.unvested_equity_value)}</strong> (not included in net worth totals above).</div>`
+      : '';
+
+    const accountRows = accts.length
+      ? accts.map(a => {
+          const balCell = a.needs_snapshot || a.net_worth_contribution == null
+            ? '<span style="color:var(--muted);">No snapshot</span>'
+            : `<span class="${a.net_worth_contribution < 0 ? 'amount-neg' : ''}">${reportMoneyCents(a.net_worth_contribution)}</span>`;
+          const asOfCell = a.as_of_month ? escapeHtml(homeMonth(a.as_of_month)) : '—';
+          const taxCell = a.tax_treatment ? escapeHtml(TAX_TREATMENT_LABELS[a.tax_treatment] || a.tax_treatment) : '—';
+          return `
+            <tr>
+              <td>${escapeHtml(accountDisplayName(a))}</td>
+              <td>${escapeHtml(TYPE_LABELS[a.type] || a.type)}</td>
+              <td>${a.owner ? escapeHtml(a.owner) : '—'}</td>
+              <td>${taxCell}</td>
+              <td>${asOfCell}</td>
+              <td class="report-num">${balCell}</td>
+            </tr>`;
+        }).join('')
+      : '<tr><td colspan="6" class="empty-state">No accounts yet.</td></tr>';
+
+    let retirementSectionHtml = '<p class="empty-state">No retirement plan saved yet. Configure one on the Retirement tab.</p>';
+    let assumptionsSectionHtml = '<p class="empty-state">No retirement plan saved yet. Configure one on the Retirement tab.</p>';
+
+    if (ret) {
+      const b = ret.balances || {};
+      const s = ret.summary || {};
+      const a = ret.assumptions || {};
+      const people = ret.people || [];
+
+      const lastsText = !s.drawdown_configured
+        ? 'Spending goal not set'
+        : s.depletion_year
+          ? `Until ${s.depletion_year}`
+          : 'Through plan end';
+      const lastsSub = s.depletion_year
+        ? 'Portfolio depletes before plan end'
+        : `Plan ends ${s.plan_end_year || '—'}`;
+      const successText = s.monte_carlo_success_pct != null
+        ? `${Math.round(Number(s.monte_carlo_success_pct))}%`
+        : '—';
+      const successSub = s.monte_carlo_runs != null
+        ? `of ${Number(s.monte_carlo_runs).toLocaleString('en-US')} runs`
+        : 'Needs a spending goal';
+      const atRetVal = s.balance_at_first_retirement_real != null
+        ? reportMoneyWhole(s.balance_at_first_retirement_real)
+        : reportMoneyWhole(b.current_balance);
+      const atRetSub = s.first_retirement_year != null
+        ? `End of ${s.first_retirement_year}`
+        : 'Already retired';
+      const endVal = reportMoneyWhole(s.balance_at_plan_end_real);
+      const afterTaxVal = reportMoneyWhole(s.after_tax_wealth_at_plan_end_real);
+      const coverageText = s.income_coverage_pct != null
+        ? reportPct(s.income_coverage_pct, 1)
+        : '—';
+      const penaltyText = s.first_penalty_year != null
+        ? `Yes (starts ${s.first_penalty_year})`
+        : 'None';
+
+      retirementSectionHtml = `
+        <div class="report-metrics-grid">
+          <div class="report-metric">
+            <div class="label">Money lasts</div>
+            <div class="value">${escapeHtml(lastsText)}</div>
+            <div class="sub">${escapeHtml(lastsSub)}</div>
+          </div>
+          <div class="report-metric">
+            <div class="label">Chance of success</div>
+            <div class="value">${escapeHtml(successText)}</div>
+            <div class="sub">${escapeHtml(successSub)}</div>
+          </div>
+          <div class="report-metric">
+            <div class="label">Balance at retirement (today's $)</div>
+            <div class="value">${atRetVal}</div>
+            <div class="sub">${escapeHtml(atRetSub)}</div>
+          </div>
+          <div class="report-metric">
+            <div class="label">End-of-plan / After-tax wealth</div>
+            <div class="value">${endVal}</div>
+            <div class="sub">After-tax: ${afterTaxVal} (today's $)</div>
+          </div>
+        </div>
+
+        <h4>Starting Portfolio by Tax Bucket</h4>
+        <div class="report-table-wrap">
+          <table>
+            <thead><tr><th>Tax Bucket</th><th class="report-num">Balance</th></tr></thead>
+            <tbody>
+              <tr><td>Pre-tax</td><td class="report-num">${reportMoneyWhole(b.pretax_total)}</td></tr>
+              <tr><td>Roth</td><td class="report-num">${reportMoneyWhole(b.roth_total)}</td></tr>
+              <tr><td>Taxable</td><td class="report-num">${reportMoneyWhole(b.taxable_investable_total)}</td></tr>
+              <tr class="report-total-row">
+                <td>Total${b.balance_derived ? ' (derived from accounts)' : ' (manual entry)'}</td>
+                <td class="report-num">${reportMoneyWhole(b.current_balance)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h4>Key Plan Figures (Today's Dollars)</h4>
+        <div class="report-table-wrap">
+          <table class="report-kv-table">
+            <tbody>
+              <tr><td>Income coverage (SS + other / spending)</td><td>${escapeHtml(coverageText)}</td></tr>
+              <tr><td>Lifetime taxes &amp; penalties</td><td>${reportMoneyWhole(s.lifetime_taxes_real)}</td></tr>
+              <tr><td>Total RMDs</td><td>${reportMoneyWhole(s.total_rmds_real)}</td></tr>
+              <tr><td>Peak yearly RMD</td><td>${reportMoneyWhole(s.peak_rmd_real)}</td></tr>
+              <tr><td>Total Roth conversions</td><td>${reportMoneyWhole(s.total_roth_conversions_real)}</td></tr>
+              <tr><td>Early-withdrawal penalty</td><td>${escapeHtml(penaltyText)}</td></tr>
+              <tr><td>Guardrail cut years</td><td>${s.guardrail_years != null ? Number(s.guardrail_years) : 0}</td></tr>
+            </tbody>
+          </table>
+        </div>`;
+
+      const peopleRows = people.length
+        ? people.map(p => {
+            const contribs = [];
+            if (p.contrib_pretax_monthly > 0) contribs.push(`${reportMoneyWhole(p.contrib_pretax_monthly)} pre-tax`);
+            if (p.contrib_roth_monthly > 0) contribs.push(`${reportMoneyWhole(p.contrib_roth_monthly)} Roth`);
+            if (p.contrib_taxable_monthly > 0) contribs.push(`${reportMoneyWhole(p.contrib_taxable_monthly)} taxable`);
+            const contribText = contribs.length ? contribs.join(', ') : '$0';
+            const ssText = p.ss_claim_age && p.ss_monthly_benefit
+              ? `${reportMoneyWhole(p.ss_monthly_benefit)}/mo at ${p.ss_claim_age}`
+              : 'None';
+            const healthText = p.pre_medicare_health_monthly > 0
+              ? `${reportMoneyWhole(p.pre_medicare_health_monthly)}/mo`
+              : '$0/mo';
+            return `
+              <tr>
+                <td>${escapeHtml(p.name)}</td>
+                <td class="report-num">${p.current_age}</td>
+                <td class="report-num">${p.retirement_age}</td>
+                <td class="report-num">${p.life_expectancy}</td>
+                <td class="report-num">${p.rmd_age}</td>
+                <td>${escapeHtml(contribText)}</td>
+                <td>${escapeHtml(ssText)}</td>
+                <td class="report-num">${escapeHtml(healthText)}</td>
+              </tr>`;
+          }).join('')
+        : '<tr><td colspan="8" class="empty-state">No household members configured.</td></tr>';
+
+      const spendingText = a.retirement_spending_monthly != null
+        ? `${reportMoneyWhole(a.retirement_spending_monthly)}/mo`
+        : 'Not set';
+      const stopAgeText = a.roth_conversion_stop_age != null
+        ? `Age ${a.roth_conversion_stop_age}`
+        : 'RMD age';
+
+      const assumptionRows = [
+        ['Expected annual return', reportPct(a.annual_return_pct, 1)],
+        ['Return volatility (std. dev.)', reportPct(a.return_volatility_pct, 1)],
+        ['Inflation', reportPct(a.inflation_pct, 1)],
+        ['Healthcare inflation', reportPct(a.healthcare_inflation_pct, 1)],
+        ['Monthly retirement spending (today\'s $)', spendingText],
+        ['Other monthly income (today\'s $)', `${reportMoneyWhole(a.other_income_monthly)}/mo`],
+        ['Spending pattern', SPENDING_PATTERN_LABELS[a.spending_pattern] || String(a.spending_pattern || '—')],
+        ['Withdrawal order', WITHDRAWAL_ORDER_LABELS[a.withdrawal_order] || String(a.withdrawal_order || '—')],
+        ['Guardrail trigger (% below retirement balance)', reportPct(a.guardrail_trigger_pct, 1)],
+        ['Guardrail spending cut', reportPct(a.guardrail_cut_pct, 1)],
+        ['State income tax rate', reportPct(a.state_tax_rate_pct, 1)],
+        ['Heirs\' tax rate on pre-tax balance', reportPct(a.heir_tax_rate_pct, 1)],
+        ['Capital gains tax rate', reportPct(a.capital_gains_tax_rate_pct, 1)],
+        ['Taxable brokerage cost basis', reportPct(a.taxable_cost_basis_pct, 1)],
+        ['RSU vest tax withholding rate', reportPct(a.rsu_vest_tax_rate_pct, 1)],
+        ['Roth conversion strategy', ROTH_CONV_LABELS[a.roth_conversion_strategy] || String(a.roth_conversion_strategy || '—')],
+        ['Roth conversion target bracket', reportPct(a.roth_conversion_bracket_pct, 0)],
+        ['Roth conversion annual amount (today\'s $)', reportMoneyWhole(a.roth_conversion_annual)],
+        ['Roth conversion stop age', stopAgeText],
+      ];
+
+      assumptionsSectionHtml = `
+        <h4>Household Members</h4>
+        <div class="report-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th><th class="report-num">Age</th><th class="report-num">Retire At</th>
+                <th class="report-num">Life Exp.</th><th class="report-num">RMD Age</th>
+                <th>Monthly Contributions</th><th>Social Security</th>
+                <th class="report-num">Pre-Medicare Health/mo</th>
+              </tr>
+            </thead>
+            <tbody>${peopleRows}</tbody>
+          </table>
+        </div>
+
+        <h4>Return, Spending &amp; Tax Assumptions</h4>
+        <div class="report-table-wrap">
+          <table class="report-kv-table">
+            <tbody>
+              ${assumptionRows.map(([k, v]) => `<tr><td>${escapeHtml(k)}</td><td>${escapeHtml(v)}</td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>`;
+    }
+
+    view.innerHTML = `
+      <div class="report-header">
+        <h2>Hinds Family Financial Plan Summary</h2>
+        <div class="report-meta">Generated ${escapeHtml(formatGeneratedAt(report.generated_at))} · ${escapeHtml(asOfText)}</div>
+      </div>
+
+      <section class="report-section">
+        <h3>1. Net Worth Summary</h3>
+        <div class="stat-row">
+          <div class="stat-box assets">
+            <div class="label">Total Assets</div>
+            <div class="value">${reportMoneyCents(nw.assets)}</div>
+          </div>
+          <div class="stat-box liabilities">
+            <div class="label">Total Liabilities</div>
+            <div class="value">${reportMoneyCents(nw.liabilities)}</div>
+          </div>
+          <div class="stat-box">
+            <div class="label">Net Worth</div>
+            <div class="value">${reportMoneyCents(nw.net_worth)}</div>
+          </div>
+        </div>
+        ${unvestedHtml}
+        <h4>Breakdown by Account Type</h4>
+        <div class="report-table-wrap">
+          <table>
+            <thead><tr><th>Account Type</th><th class="report-num">Total</th></tr></thead>
+            <tbody>${byTypeRows}</tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="report-section">
+        <h3>2. Account Balances</h3>
+        <div class="report-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Account</th><th>Type</th><th>Owner</th>
+                <th>Tax Treatment</th><th>As Of</th><th class="report-num">Balance</th>
+              </tr>
+            </thead>
+            <tbody>${accountRows}</tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="report-section">
+        <h3>3. Retirement Plan Summary</h3>
+        ${retirementSectionHtml}
+      </section>
+
+      <section class="report-section">
+        <h3>4. Plan Assumptions</h3>
+        ${assumptionsSectionHtml}
+      </section>`;
+  }
+
+  async function downloadBackup() {
+    const btn = document.getElementById('backup-download-btn');
+    const statusEl = document.getElementById('backup-status');
+    btn.disabled = true;
+    statusEl.className = 'status-msg';
+    statusEl.textContent = 'Preparing backup…';
+    try {
+      const resp = await fetch(`${API}/backup`, { credentials: 'include' });
+      if (resp.status === 401) {
+        statusEl.textContent = '';
+        showLoginScreen();
+        showToast('Session expired — please sign in again');
+        return;
+      }
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: `HTTP ${resp.status}` }));
+        throw new Error(err.detail || `HTTP ${resp.status}`);
+      }
+      const disp = resp.headers.get('Content-Disposition') || '';
+      const match = disp.match(/filename="([^"]+)"/i);
+      const filename = match ? match[1] : 'hinds-finance-backup.db';
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      statusEl.className = 'status-msg success';
+      statusEl.textContent = `Downloaded ${filename} (${formatBytes(blob.size)}).`;
+    } catch (e) {
+      statusEl.className = 'status-msg error';
+      statusEl.textContent = `⚠️ Could not download backup: ${e.message || 'Request failed'}`;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function submitRestore(event) {
+    event.preventDefault();
+    const fileInput = document.getElementById('restore-file');
+    const pinInput = document.getElementById('restore-pin');
+    const btn = document.getElementById('restore-submit-btn');
+    const statusEl = document.getElementById('restore-status');
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) {
+      statusEl.className = 'status-msg error';
+      statusEl.textContent = '⚠️ Select a backup .db file first.';
+      return;
+    }
+    btn.disabled = true;
+    statusEl.className = 'status-msg';
+    statusEl.textContent = 'Validating and restoring backup…';
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('pin', pinInput.value);
+    try {
+      const resp = await fetch(`${API}/restore`, {
+        method: 'POST',
+        credentials: 'include',
+        body: formData,
+      });
+      if (resp.status === 401) {
+        statusEl.textContent = '';
+        showLoginScreen();
+        showToast('Session expired — please sign in again');
+        return;
+      }
+      if (resp.status === 403) {
+        pinInput.value = '';
+        statusEl.className = 'status-msg error';
+        statusEl.textContent = 'Invalid PIN. Database was not changed.';
+        return;
+      }
+      const payload = await resp.json().catch(() => ({ detail: `HTTP ${resp.status}` }));
+      if (!resp.ok) {
+        statusEl.className = 'status-msg error';
+        statusEl.textContent = `⚠️ ${payload.detail || `HTTP ${resp.status}`}`;
+        return;
+      }
+      fileInput.value = '';
+      pinInput.value = '';
+      const c = payload.counts || {};
+      const msg = `Restored ${c.accounts ?? 0} accounts, ${c.transactions ?? 0} transactions, and ${c.net_worth_snapshots ?? 0} snapshots. Safety copy saved as ${payload.safety_backup}.`;
+      statusEl.className = 'status-msg success';
+      statusEl.textContent = msg;
+      if (payload.session_preserved) {
+        await Promise.all([loadAccounts(), loadCategories(), loadPlanReport()]);
+      } else {
+        showToast('Database restored — please sign in with a restored account');
+        showLoginScreen();
+      }
+    } catch (e) {
+      statusEl.className = 'status-msg error';
+      statusEl.textContent = `⚠️ Restore failed: ${e.message || 'Could not reach server'}`;
+    } finally {
+      btn.disabled = false;
     }
   }
 
