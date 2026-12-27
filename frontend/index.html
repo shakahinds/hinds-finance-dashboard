@@ -87,10 +87,10 @@
 
   label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 0.25rem; margin-top: 0.75rem; }
   label:first-child { margin-top: 0; }
-  input[type=text], input[type=number], input[type=month], input[type=file], select {
+  input[type=text], input[type=number], input[type=month], input[type=date], input[type=file], select {
     width: 100%; padding: 0.6rem 0.8rem; border-radius: 10px; border: 1px solid var(--border);
     font-size: 0.9rem; outline: none; background: var(--card); color: var(--text);
-    transition: border-color 0.2s;
+    transition: border-color 0.2s; min-width: 0;
   }
   input:focus, select:focus { border-color: var(--accent); }
   .btn {
@@ -115,7 +115,57 @@
   tbody tr:hover { background: var(--bg); }
   .amount-neg { color: var(--bad); }
   .amount-pos { color: var(--good); }
-  .table-scroll { max-height: 420px; overflow-y: auto; }
+  .table-scroll { max-height: 420px; overflow-x: auto; overflow-y: auto; }
+
+  /* ── Spending: Transactions ledger ── */
+  .tx-filters {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.65rem 0.75rem; margin-bottom: 0.9rem; align-items: end;
+  }
+  .tx-filter-field { min-width: 0; }
+  .tx-filter-field label { margin-top: 0; margin-bottom: 0.25rem; }
+  .tx-filter-search { grid-column: span 2; }
+  .tx-filter-check {
+    display: inline-flex; align-items: center; gap: 0.4rem;
+    padding: 0.55rem 0; font-size: 0.85rem; color: var(--muted);
+    cursor: pointer; margin: 0; white-space: nowrap;
+  }
+  .tx-filter-check input[type=checkbox] {
+    width: auto; accent-color: var(--accent); cursor: pointer;
+  }
+  .tx-toolbar {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem;
+  }
+  .tx-summary { font-size: 0.9rem; color: var(--muted); font-weight: 600; }
+  .tx-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+  .tx-actions .btn { margin-top: 0; padding: 0.45rem 0.9rem; font-size: 0.85rem; }
+  .tx-sort-btn {
+    background: none; border: none; color: inherit; font: inherit;
+    text-transform: inherit; letter-spacing: inherit; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 0.25rem; padding: 0;
+    white-space: nowrap;
+  }
+  .tx-sort-btn:hover { color: var(--text); }
+  .tx-sort-indicator { font-size: 0.7rem; color: var(--accent); min-width: 0.75rem; }
+  .tx-pagination {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 0.75rem; flex-wrap: wrap; margin-top: 0.75rem;
+    font-size: 0.85rem; color: var(--muted);
+  }
+  .tx-pagination-btns { display: flex; gap: 0.5rem; }
+  .tx-pagination-btns .btn { margin-top: 0; padding: 0.35rem 0.8rem; font-size: 0.82rem; }
+  .tx-error-cell { color: var(--bad); text-align: center; padding: 1rem 0.5rem; }
+  .tx-error-cell .btn { display: block; margin: 0.65rem auto 0; }
+  #transactions-table td select { min-width: 140px; }
+  @media (max-width: 760px) {
+    .tx-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tx-filter-search { grid-column: span 2; }
+  }
+  @media (max-width: 420px) {
+    .tx-filters { grid-template-columns: minmax(0, 1fr); }
+    .tx-filter-search { grid-column: auto; }
+  }
 
   .progress-track { background: var(--bg); border-radius: 8px; height: 10px; overflow: hidden; margin-top: 0.3rem; }
   .progress-fill { height: 100%; background: var(--good); transition: width 0.3s; }
@@ -699,17 +749,86 @@
         <canvas id="account-bar-chart" height="260"></canvas>
       </div>
 
-      <div class="card">
+      <div class="card" id="transactions-card">
         <h2>🧾 Transactions</h2>
+        <div class="tx-filters">
+          <div class="tx-filter-field tx-filter-search">
+            <label for="tx-search">Search</label>
+            <input type="text" id="tx-search" placeholder="Search description…">
+          </div>
+          <div class="tx-filter-field">
+            <label for="tx-account">Account</label>
+            <select id="tx-account">
+              <option value="">All accounts</option>
+            </select>
+          </div>
+          <div class="tx-filter-field">
+            <label for="tx-category">Category</label>
+            <select id="tx-category">
+              <option value="">All categories</option>
+            </select>
+          </div>
+          <div class="tx-filter-field">
+            <label for="tx-type">Type</label>
+            <select id="tx-type">
+              <option value="all">All</option>
+              <option value="spending">Spending</option>
+              <option value="income">Income</option>
+              <option value="transfer">Transfers</option>
+            </select>
+          </div>
+          <div class="tx-filter-field">
+            <label for="tx-start-date">Start date</label>
+            <input type="date" id="tx-start-date">
+          </div>
+          <div class="tx-filter-field">
+            <label for="tx-end-date">End date</label>
+            <input type="date" id="tx-end-date">
+          </div>
+          <div class="tx-filter-field">
+            <label class="tx-filter-check" for="tx-all-dates">
+              <input type="checkbox" id="tx-all-dates">
+              <span>All dates</span>
+            </label>
+          </div>
+          <div class="tx-filter-field">
+            <label for="tx-min-amount">Min $</label>
+            <input type="number" id="tx-min-amount" min="0" step="0.01" placeholder="0.00">
+          </div>
+          <div class="tx-filter-field">
+            <label for="tx-max-amount">Max $</label>
+            <input type="number" id="tx-max-amount" min="0" step="0.01" placeholder="Any">
+          </div>
+        </div>
+        <div class="tx-toolbar">
+          <div class="tx-summary" id="tx-summary">—</div>
+          <div class="tx-actions">
+            <button type="button" class="btn secondary" id="tx-clear-btn">Clear filters</button>
+            <button type="button" class="btn secondary" id="tx-export-btn">Export CSV</button>
+          </div>
+        </div>
         <div class="table-scroll">
-          <table>
+          <table id="transactions-table">
             <thead>
-              <tr><th>Date</th><th>Description</th><th>Account</th><th>Amount</th><th>Category</th></tr>
+              <tr>
+                <th data-sort="date" aria-sort="descending"><button type="button" class="tx-sort-btn" data-sort="date">Date <span class="tx-sort-indicator" aria-hidden="true">▼</span></button></th>
+                <th data-sort="description" aria-sort="none"><button type="button" class="tx-sort-btn" data-sort="description">Description <span class="tx-sort-indicator" aria-hidden="true"></span></button></th>
+                <th data-sort="account" aria-sort="none"><button type="button" class="tx-sort-btn" data-sort="account">Account <span class="tx-sort-indicator" aria-hidden="true"></span></button></th>
+                <th data-sort="amount" aria-sort="none"><button type="button" class="tx-sort-btn" data-sort="amount">Amount <span class="tx-sort-indicator" aria-hidden="true"></span></button></th>
+                <th data-sort="category" aria-sort="none"><button type="button" class="tx-sort-btn" data-sort="category">Category <span class="tx-sort-indicator" aria-hidden="true"></span></button></th>
+              </tr>
             </thead>
             <tbody id="transactions-tbody">
               <tr><td colspan="5" class="empty-state">Loading…</td></tr>
             </tbody>
           </table>
+        </div>
+        <div class="tx-pagination" id="tx-pagination" hidden>
+          <span id="tx-page-info"></span>
+          <div class="tx-pagination-btns">
+            <button type="button" class="btn secondary" id="tx-prev-btn">Previous</button>
+            <button type="button" class="btn secondary" id="tx-next-btn">Next</button>
+          </div>
         </div>
       </div>
     </section>
@@ -1655,11 +1774,49 @@
     fill('rental-account',
          accounts.filter(a => a.type === 'real_estate'),
          'No real estate accounts yet');
+
+    const txAcct = document.getElementById('tx-account');
+    if (txAcct) {
+      const prev = txAcct.value;
+      const frag = document.createDocumentFragment();
+      const allOpt = document.createElement('option');
+      allOpt.value = '';
+      allOpt.textContent = 'All accounts';
+      frag.appendChild(allOpt);
+      for (const a of accounts) {
+        const opt = document.createElement('option');
+        opt.value = String(a.id);
+        opt.textContent = accountDisplayName(a);
+        frag.appendChild(opt);
+      }
+      txAcct.replaceChildren(frag);
+      if (accounts.some(a => String(a.id) === prev)) txAcct.value = prev;
+    }
+  }
+
+  function renderCategoryFilterSelect() {
+    const txCat = document.getElementById('tx-category');
+    if (!txCat) return;
+    const prev = txCat.value;
+    const frag = document.createDocumentFragment();
+    const allOpt = document.createElement('option');
+    allOpt.value = '';
+    allOpt.textContent = 'All categories';
+    frag.appendChild(allOpt);
+    for (const c of categories) {
+      const opt = document.createElement('option');
+      opt.value = c.name;
+      opt.textContent = c.name;
+      frag.appendChild(opt);
+    }
+    txCat.replaceChildren(frag);
+    if (categories.some(c => c.name === prev)) txCat.value = prev;
   }
 
   async function loadCategories() {
     try {
       categories = await apiFetch(`${API}/categories`);
+      renderCategoryFilterSelect();
     } catch (e) { /* toast already shown */ }
   }
 
@@ -1712,15 +1869,20 @@
     const picker = document.getElementById('spending-month');
     if (picker.value) {
       const month = picker.value;
-      await Promise.all([loadCashflowCard(), loadSpendingSummary(month), loadTransactions(month)]);
+      await Promise.all([loadCashflowCard(), loadSpendingSummary(month), loadTransactions()]);
       return;
     }
     const month = await loadCashflowCard();
     if (month) {
-      await Promise.all([loadSpendingSummary(month), loadTransactions(month)]);
+      await Promise.all([loadSpendingSummary(month), loadTransactions()]);
     } else if (!picker.value) {
+      transactionsLoad++;
+      txAllRows = [];
+      document.getElementById('tx-summary').textContent = '—';
+      document.getElementById('tx-pagination').hidden = true;
       document.getElementById('transactions-tbody').innerHTML =
-        '<tr><td colspan="5" class="empty-state">Failed to load transactions.</td></tr>';
+        '<tr><td colspan="5" class="tx-error-cell">Could not load transactions.' +
+        '<button type="button" class="btn secondary" onclick="loadSpendingTab()">Retry</button></td></tr>';
     }
   }
 
@@ -1942,36 +2104,318 @@
       <div class="cf-detail-total">Total ${cfMoney(detail.total)}</div>`;
   }
 
-  async function loadTransactions(month) {
+  const TX_PAGE_SIZE = 100;
+  let transactionsLoad = 0;
+  let txAllRows = [];
+  let txPage = 1;
+  let txSortBy = 'date';
+  let txSortDir = 'desc';
+  let txDebounceTimer = null;
+
+  function formatApiErrorDetail(detail, fallback) {
+    if (typeof detail === 'string' && detail) return detail;
+    if (Array.isArray(detail) && detail.length) {
+      return detail.map(d => (d && d.msg ? d.msg : String(d))).join('; ');
+    }
+    return fallback;
+  }
+
+  function clearTransactionDateOverrides() {
+    document.getElementById('tx-start-date').value = '';
+    document.getElementById('tx-end-date').value = '';
+    document.getElementById('tx-all-dates').checked = false;
+  }
+
+  function resetTransactionFilterControls() {
+    document.getElementById('tx-search').value = '';
+    document.getElementById('tx-account').value = '';
+    document.getElementById('tx-category').value = '';
+    document.getElementById('tx-type').value = 'all';
+    clearTransactionDateOverrides();
+    document.getElementById('tx-min-amount').value = '';
+    document.getElementById('tx-max-amount').value = '';
+    txSortBy = 'date';
+    txSortDir = 'desc';
+    txPage = 1;
+    updateTransactionSortHeaders();
+  }
+
+  function hasActiveTransactionFilters() {
+    return Boolean(
+      document.getElementById('tx-search').value.trim() ||
+      document.getElementById('tx-account').value ||
+      document.getElementById('tx-category').value ||
+      document.getElementById('tx-type').value !== 'all' ||
+      document.getElementById('tx-start-date').value ||
+      document.getElementById('tx-end-date').value ||
+      document.getElementById('tx-all-dates').checked ||
+      document.getElementById('tx-min-amount').value.trim() ||
+      document.getElementById('tx-max-amount').value.trim()
+    );
+  }
+
+  function buildTransactionQueryParams() {
+    const params = new URLSearchParams();
+    const spendingMonth = document.getElementById('spending-month').value;
+    const startDate = document.getElementById('tx-start-date').value;
+    const endDate = document.getElementById('tx-end-date').value;
+    const allDates = document.getElementById('tx-all-dates').checked;
+    const q = document.getElementById('tx-search').value.trim();
+    const accountId = document.getElementById('tx-account').value;
+    const category = document.getElementById('tx-category').value;
+    const type = document.getElementById('tx-type').value;
+    const minAmount = document.getElementById('tx-min-amount').value.trim();
+    const maxAmount = document.getElementById('tx-max-amount').value.trim();
+
+    if (!allDates && !startDate && !endDate && spendingMonth) {
+      params.set('month', spendingMonth);
+    }
+    if (startDate) params.set('start_date', startDate);
+    if (endDate) params.set('end_date', endDate);
+    if (accountId) params.set('account_id', accountId);
+    if (category) params.set('category', category);
+    if (q) params.set('q', q);
+    if (type && type !== 'all') params.set('type', type);
+    if (minAmount !== '') params.set('min_amount', minAmount);
+    if (maxAmount !== '') params.set('max_amount', maxAmount);
+    params.set('sort_by', txSortBy);
+    params.set('sort_dir', txSortDir);
+    return params;
+  }
+
+  function computeTransactionsNet(rows) {
+    let cents = 0;
+    for (const t of rows) {
+      const acct = accounts.find(a => a.id === t.account_id);
+      const val = acct && acct.type === 'credit' ? -t.amount : t.amount;
+      cents += Math.round(val * 100);
+    }
+    return cents / 100;
+  }
+
+  function buildRowCategorySelect(txn) {
+    const selected = txn.category ? txn.category : 'Uncategorized';
+    const names = categories.map(c => c.name);
+    if (!names.includes(selected)) names.push(selected);
+    const select = document.createElement('select');
+    for (const name of names) {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      opt.selected = name === selected;
+      select.appendChild(opt);
+    }
+    select.value = selected;
+    select.addEventListener('change', () => patchTransactionCategory(txn.id, select.value));
+    return select;
+  }
+
+  function updateTransactionSortHeaders() {
+    document.querySelectorAll('#transactions-table th[data-sort]').forEach(th => {
+      const col = th.getAttribute('data-sort');
+      const indicator = th.querySelector('.tx-sort-indicator');
+      if (col === txSortBy) {
+        th.setAttribute('aria-sort', txSortDir === 'asc' ? 'ascending' : 'descending');
+        if (indicator) indicator.textContent = txSortDir === 'asc' ? '▲' : '▼';
+      } else {
+        th.setAttribute('aria-sort', 'none');
+        if (indicator) indicator.textContent = '';
+      }
+    });
+  }
+
+  function toggleTransactionSort(col) {
+    if (txSortBy === col) {
+      txSortDir = txSortDir === 'desc' ? 'asc' : 'desc';
+    } else {
+      txSortBy = col;
+      txSortDir = (col === 'date' || col === 'amount') ? 'desc' : 'asc';
+    }
+    txPage = 1;
+    updateTransactionSortHeaders();
+    loadTransactions();
+  }
+
+  function scheduleTransactionsReload() {
+    clearTimeout(txDebounceTimer);
+    txDebounceTimer = setTimeout(() => {
+      txDebounceTimer = null;
+      txPage = 1;
+      loadTransactions();
+    }, 200);
+  }
+
+  function triggerTransactionsReloadNow() {
+    clearTimeout(txDebounceTimer);
+    txDebounceTimer = null;
+    txPage = 1;
+    loadTransactions();
+  }
+
+  function clearTransactionFilters() {
+    clearTimeout(txDebounceTimer);
+    txDebounceTimer = null;
+    resetTransactionFilterControls();
+    loadTransactions();
+  }
+
+  function renderTransactionsPage() {
     const tbody = document.getElementById('transactions-tbody');
+    const summaryEl = document.getElementById('tx-summary');
+    const paginationEl = document.getElementById('tx-pagination');
+    const total = txAllRows.length;
+    const net = computeTransactionsNet(txAllRows);
+    summaryEl.textContent =
+      `${total} transaction${total === 1 ? '' : 's'} · Net ${cfMoney(net)}`;
+
+    if (total === 0) {
+      const msg = hasActiveTransactionFilters()
+        ? 'No transactions match the current filters.'
+        : 'No transactions for this month.';
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-state">${msg}</td></tr>`;
+      paginationEl.hidden = true;
+      return;
+    }
+
+    const totalPages = Math.ceil(total / TX_PAGE_SIZE);
+    if (txPage > totalPages) txPage = totalPages;
+    if (txPage < 1) txPage = 1;
+    const start = (txPage - 1) * TX_PAGE_SIZE;
+    const slice = txAllRows.slice(start, start + TX_PAGE_SIZE);
+
+    const frag = document.createDocumentFragment();
+    for (const t of slice) {
+      const acctName = t.account_name != null
+        ? t.account_name
+        : ((accounts.find(a => a.id === t.account_id) || {}).name || t.account_id);
+      const tr = document.createElement('tr');
+
+      const dateTd = document.createElement('td');
+      dateTd.textContent = t.date;
+      tr.appendChild(dateTd);
+
+      const descTd = document.createElement('td');
+      descTd.textContent = t.description;
+      tr.appendChild(descTd);
+
+      const acctTd = document.createElement('td');
+      acctTd.textContent = String(acctName);
+      tr.appendChild(acctTd);
+
+      const amtTd = document.createElement('td');
+      amtTd.className = t.amount < 0 ? 'amount-neg' : 'amount-pos';
+      amtTd.textContent = cfMoney(t.amount);
+      tr.appendChild(amtTd);
+
+      const catTd = document.createElement('td');
+      catTd.appendChild(buildRowCategorySelect(t));
+      tr.appendChild(catTd);
+
+      frag.appendChild(tr);
+    }
+    tbody.replaceChildren(frag);
+
+    if (totalPages > 1) {
+      paginationEl.hidden = false;
+      document.getElementById('tx-page-info').textContent = `Page ${txPage} of ${totalPages}`;
+      document.getElementById('tx-prev-btn').disabled = txPage <= 1;
+      document.getElementById('tx-next-btn').disabled = txPage >= totalPages;
+    } else {
+      paginationEl.hidden = true;
+    }
+  }
+
+  async function loadTransactions() {
+    const load = ++transactionsLoad;
+    const tbody = document.getElementById('transactions-tbody');
+    const summaryEl = document.getElementById('tx-summary');
+    const paginationEl = document.getElementById('tx-pagination');
+    txAllRows = [];
+    paginationEl.hidden = true;
     tbody.innerHTML = '<tr><td colspan="5" class="empty-state">Loading…</td></tr>';
+
+    const params = buildTransactionQueryParams();
+    const qs = params.toString();
+    const url = qs ? `${API}/transactions?${qs}` : `${API}/transactions`;
+    let resp;
     try {
-      const txs = await apiFetch(`${API}/transactions?month=${encodeURIComponent(month)}`);
-      if (document.getElementById('spending-month').value !== month) return;
-      if (txs.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No transactions for this month. Import a CSV above.</td></tr>';
+      resp = await fetch(url, { credentials: 'include' });
+    } catch (e) {
+      if (load !== transactionsLoad) return;
+      console.error('Transactions fetch error:', e);
+      summaryEl.textContent = '—';
+      showToast('⚠️ Could not load transactions.');
+      tbody.innerHTML = '<tr><td colspan="5" class="tx-error-cell">Could not load transactions.' +
+        '<button type="button" class="btn secondary" onclick="loadTransactions()">Retry</button></td></tr>';
+      return;
+    }
+    if (load !== transactionsLoad) return;
+    if (resp.status === 401) {
+      showLoginScreen();
+      showToast('Session expired — please sign in again');
+      return;
+    }
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ detail: `HTTP ${resp.status}` }));
+      const msg = formatApiErrorDetail(err.detail, `HTTP ${resp.status}`);
+      summaryEl.textContent = '—';
+      showToast(`⚠️ ${msg}`);
+      if (resp.status === 422) {
+        tbody.innerHTML = `<tr><td colspan="5" class="tx-error-cell">${escapeHtml(msg)}</td></tr>`;
+      } else {
+        tbody.innerHTML = '<tr><td colspan="5" class="tx-error-cell">Could not load transactions.' +
+          '<button type="button" class="btn secondary" onclick="loadTransactions()">Retry</button></td></tr>';
+      }
+      return;
+    }
+    let txs;
+    try {
+      txs = await resp.json();
+    } catch (e) {
+      if (load !== transactionsLoad) return;
+      summaryEl.textContent = '—';
+      showToast('⚠️ Could not load transactions.');
+      tbody.innerHTML = '<tr><td colspan="5" class="tx-error-cell">Could not load transactions.' +
+        '<button type="button" class="btn secondary" onclick="loadTransactions()">Retry</button></td></tr>';
+      return;
+    }
+    if (load !== transactionsLoad) return;
+    txAllRows = txs;
+    txPage = 1;
+    renderTransactionsPage();
+  }
+
+  async function exportTransactionsCsv() {
+    const params = buildTransactionQueryParams();
+    const qs = params.toString();
+    const url = qs ? `${API}/transactions/export?${qs}` : `${API}/transactions/export`;
+    try {
+      const resp = await fetch(url, { credentials: 'include' });
+      if (resp.status === 401) {
+        showLoginScreen();
+        showToast('Session expired — please sign in again');
         return;
       }
-      const catOptions = categories.map(c => `<option value="${c.name}">${c.name}</option>`).join('');
-      tbody.innerHTML = txs.map(t => {
-        const account = accounts.find(a => a.id === t.account_id);
-        const amountClass = t.amount < 0 ? 'amount-neg' : 'amount-pos';
-        return `
-          <tr>
-            <td>${t.date}</td>
-            <td>${t.description}</td>
-            <td>${account ? account.name : t.account_id}</td>
-            <td class="${amountClass}">$${t.amount.toFixed(2)}</td>
-            <td>
-              <select onchange="patchTransactionCategory(${t.id}, this.value)">
-                ${catOptions.replace(`value="${t.category}"`, `value="${t.category}" selected`)}
-              </select>
-            </td>
-          </tr>
-        `;
-      }).join('');
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: 'Export failed' }));
+        showToast(`⚠️ ${formatApiErrorDetail(err.detail, `HTTP ${resp.status}`)}`);
+        return;
+      }
+      const disp = resp.headers.get('Content-Disposition') || '';
+      const match = disp.match(/filename="([^"]+)"/i);
+      const filename = match ? match[1] : 'transactions.csv';
+      const blob = await resp.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 0);
     } catch (e) {
-      tbody.innerHTML = '<tr><td colspan="5" class="empty-state">Failed to load transactions.</td></tr>';
+      console.error('CSV export error:', e);
+      showToast('⚠️ Could not export transactions.');
     }
   }
 
@@ -1982,9 +2426,15 @@
         body: JSON.stringify({ category }),
       });
       showToast('✅ Category updated');
-      // The card's figures and lists follow the new category; same month.
+      // Refresh both the Cash Flow card and the filtered Transactions ledger.
       loadCashflowCard();
+      loadTransactions();
     } catch (e) { /* toast already shown */ }
+  }
+
+  function onSpendingMonthChange() {
+    clearTransactionDateOverrides();
+    loadSpendingTab();
   }
 
   // Selecting from one picker clears the other so the two inputs never both
@@ -2397,7 +2847,10 @@
   }
 
   function openFromHome(tab, month) {
-    if (month && tab === 'spending') document.getElementById('spending-month').value = month;
+    if (month && tab === 'spending') {
+      document.getElementById('spending-month').value = month;
+      clearTransactionDateOverrides();
+    }
     if (month && tab === 'budget') document.getElementById('budget-month').value = month;
     showTab(tab);
   }
@@ -4767,12 +5220,51 @@
     document.getElementById('spending-month').value = '';
     document.getElementById('budget-month').value = currentMonthStr();
     document.getElementById('nw-month').value = currentMonthStr();
+    resetTransactionFilterControls();
 
     // initApp runs again after every sign-in; bind the listeners only once.
     if (!pickerListenersBound) {
       pickerListenersBound = true;
-      document.getElementById('spending-month').addEventListener('change', loadSpendingTab);
+      document.getElementById('spending-month').addEventListener('change', onSpendingMonthChange);
       document.getElementById('budget-month').addEventListener('change', loadBudgetTab);
+
+      ['tx-search', 'tx-min-amount', 'tx-max-amount'].forEach(id => {
+        const el = document.getElementById(id);
+        el.addEventListener('input', scheduleTransactionsReload);
+        el.addEventListener('keydown', e => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            triggerTransactionsReloadNow();
+          }
+        });
+      });
+      ['tx-account', 'tx-category', 'tx-type', 'tx-start-date', 'tx-end-date'].forEach(id => {
+        document.getElementById(id).addEventListener('change', triggerTransactionsReloadNow);
+      });
+      document.getElementById('tx-all-dates').addEventListener('change', e => {
+        if (e.target.checked) {
+          document.getElementById('tx-start-date').value = '';
+          document.getElementById('tx-end-date').value = '';
+        }
+        triggerTransactionsReloadNow();
+      });
+      document.getElementById('tx-clear-btn').addEventListener('click', clearTransactionFilters);
+      document.getElementById('tx-export-btn').addEventListener('click', exportTransactionsCsv);
+      document.querySelectorAll('#transactions-table .tx-sort-btn').forEach(btn => {
+        btn.addEventListener('click', () => toggleTransactionSort(btn.getAttribute('data-sort')));
+      });
+      document.getElementById('tx-prev-btn').addEventListener('click', () => {
+        if (txPage > 1) {
+          txPage--;
+          renderTransactionsPage();
+        }
+      });
+      document.getElementById('tx-next-btn').addEventListener('click', () => {
+        if (txPage < Math.ceil(txAllRows.length / TX_PAGE_SIZE)) {
+          txPage++;
+          renderTransactionsPage();
+        }
+      });
     }
 
     await Promise.all([loadAccounts(), loadCategories()]);
