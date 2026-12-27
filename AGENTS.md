@@ -42,7 +42,7 @@ used for each stage in a comment on the issue.
 | 2 | Spec | Spec | Planner (Google — Gemini Neon High) | Issue, code | `specs/NNN-name.md` from `specs/000-template.md`, committed first on branch `feat/NNN-name`; draft PR saying `Spec: specs/NNN-name.md` |
 | 3 | Tests | Ready | Test author (Google — Gemini Carbon High, different model from planner) | Spec only | One commit adding `tests/acceptance/test_NNN_*.py`; the tests must fail |
 | 4 | Build | In progress | Implementer (Google — Orchestrator / Gemini Helium Medium, parallel workers on disjoint files when beneficial) | Spec, tests | Code commits; the PR leaves draft |
-| 5 | Review | Review | Adversarial reviewer (OpenRouter primary; automatic fallback to Google — Gemini Hydrogen High) | Spec, diff | PR review whose first line is `Blocking findings: N` or `No blocking findings`; any new tests go in `tests/`, outside `tests/acceptance/` |
+| 5 | Review | Review | Adversarial reviewer (Google — Gemini Hydrogen High primary; automatic OpenRouter fallback if Gemini quota is low or dispatch fails) | Spec, diff, repo | PR review whose first line is `Blocking findings: N` or `No blocking findings`; any new tests go in `tests/`, outside `tests/acceptance/` |
 | 6 | Verify | Verify | Verifier (Google — Gemini Neon Medium) | Spec, running app on demo data | `specs/NNN-name.verification.md`: each acceptance criterion with pass or fail and a screenshot or response |
 | 7 | Merge | Done | Owner | All of the above | Approve the pull request, which merges it; then restart the :8010 server |
 
@@ -95,10 +95,10 @@ Rules the `pipeline-gate` check enforces:
   it suits anything else the owner has read, such as a typo.
 
 Not checked by a machine: **the implementer and the reviewer never use the same
-model** (Stage 5 tries OpenRouter first for cross-family review and falls back
-to Google `Gemini Hydrogen (High)`, distinct from the `Gemini Helium (Medium)`
-implementer and `Gemini Carbon (High)` test author). The orchestrator picks the
-models and records them on the issue.
+model** (Stage 5 runs agentic Google `Gemini Hydrogen (High)` as primary —
+distinct from the `Gemini Helium (Medium)` implementer and `Gemini Carbon (High)`
+test author — with automatic OpenRouter fallback if Gemini quota is low). The
+orchestrator picks the models and records them on the issue.
 
 Test through the HTTP API with the `client` fixture, as the existing tests do,
 so that a missing feature fails on an assertion, not an import error.

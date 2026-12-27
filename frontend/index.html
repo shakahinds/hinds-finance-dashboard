@@ -282,6 +282,76 @@
     .cf-cat-row.cf-no-share { grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) auto; }
   }
 
+  /* ── Net Worth ── */
+  .nw-toolbar {
+    display: flex; align-items: flex-end; gap: 1rem; flex-wrap: wrap;
+    background: var(--card); border-radius: var(--radius); padding: 1rem 1.25rem;
+    box-shadow: var(--shadow); margin-bottom: 1rem;
+  }
+  .nw-toolbar-range { min-width: 180px; flex: 0 0 auto; }
+  .nw-toolbar-range label { margin-top: 0; }
+  .nw-custom-range { display: grid; grid-template-columns: repeat(2, minmax(140px, 180px)); gap: 0 0.75rem; flex: 1 1 280px; }
+  .nw-custom-range label { margin-top: 0; }
+  .nw-range-error { margin-top: 0.25rem; width: 100%; min-height: 0; }
+  .nw-stat-change { font-size: 0.85rem; font-weight: 600; margin-top: 0.25rem; min-height: 1.2em; }
+  .nw-good { color: var(--good); }
+  .nw-bad { color: var(--bad); }
+  .nw-muted { color: var(--muted); }
+  .nw-chart-header {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem;
+  }
+  .nw-chart-header h2 { margin-bottom: 0; }
+  .nw-zoom-toggle {
+    display: inline-flex; align-items: center; gap: 0.4rem; margin: 0;
+    cursor: pointer; font-size: 0.85rem; color: var(--muted); user-select: none;
+  }
+  .nw-zoom-toggle input[type=checkbox] { width: auto; margin: 0; cursor: pointer; }
+  .nw-section + .nw-section { margin-top: 1.5rem; }
+  .nw-section-header {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem;
+    flex-wrap: wrap; padding-bottom: 0.5rem; border-bottom: 2px solid var(--border);
+    margin-bottom: 0.5rem;
+  }
+  .nw-section-title { font-size: 1rem; font-weight: 700; }
+  .nw-section-totals { display: flex; align-items: baseline; gap: 0.65rem; flex-wrap: wrap; text-align: right; }
+  .nw-section-total { font-size: 1.05rem; font-weight: 700; }
+  .nw-section-change { font-size: 0.85rem; font-weight: 600; }
+  .nw-group { border-bottom: 1px solid var(--border); }
+  .nw-group:last-child { border-bottom: none; }
+  .nw-group-header {
+    display: flex; justify-content: space-between; align-items: center; gap: 0.75rem;
+    width: 100%; background: none; border: none; color: var(--text); font: inherit;
+    padding: 0.7rem 0.4rem; cursor: pointer; text-align: left; border-radius: 8px;
+    transition: background 0.15s;
+  }
+  .nw-group-header:hover { background: var(--bg); }
+  .nw-group-title { display: inline-flex; align-items: center; gap: 0.45rem; font-weight: 600; font-size: 0.92rem; min-width: 0; }
+  .nw-group-chevron { color: var(--muted); width: 0.9rem; display: inline-block; text-align: center; }
+  .nw-group-totals { display: flex; align-items: baseline; gap: 0.65rem; flex-wrap: wrap; justify-content: flex-end; text-align: right; }
+  .nw-group-total { font-weight: 700; font-size: 0.92rem; white-space: nowrap; }
+  .nw-group-change { font-size: 0.82rem; font-weight: 600; white-space: nowrap; }
+  .nw-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .nw-acct-table th, .nw-acct-table td { padding: 0.55rem 0.5rem; }
+  .nw-acct-table th.nw-num, .nw-acct-table td.nw-num { text-align: right; white-space: nowrap; }
+  .nw-acct-name { font-weight: 500; }
+  .nw-acct-meta { color: var(--muted); font-size: 0.8rem; margin-left: 0.35rem; }
+  .nw-badge {
+    display: inline-block; font-size: 0.72rem; font-weight: 600;
+    padding: 0.12rem 0.45rem; border-radius: 999px; white-space: nowrap;
+  }
+  .nw-badge-missing { background: rgba(142,142,147,0.18); color: var(--muted); }
+  .nw-badge-stale { background: rgba(255,159,10,0.16); color: var(--warn); margin-left: 0.35rem; }
+  @media (max-width: 600px) {
+    .dash-body { padding: 1rem; }
+    .card { padding: 1.1rem; }
+    .nw-toolbar { flex-direction: column; align-items: stretch; gap: 0.6rem; }
+    .nw-toolbar-range { min-width: 0; width: 100%; }
+    .nw-custom-range { grid-template-columns: 1fr; gap: 0.5rem 0; flex: none; }
+    .nw-group-header { flex-wrap: wrap; }
+    .nw-group-totals { width: 100%; justify-content: space-between; padding-left: 1.35rem; }
+  }
+
   /* ── Retirement: Lifetime Income & Taxes card ── */
   .ret-income-header {
     display: flex; justify-content: space-between; align-items: center;
@@ -665,61 +735,21 @@
 
     <!-- ═══════════ NET WORTH TAB ═══════════ -->
     <section id="tab-networth" class="tab-page">
-      <div class="stat-row">
-        <div class="stat-box assets"><div class="label">Total Assets</div><div class="value" id="nw-total-assets">—</div></div>
-        <div class="stat-box liabilities"><div class="label">Total Liabilities</div><div class="value" id="nw-total-liabilities">—</div></div>
-        <div class="stat-box"><div class="label">Net Worth</div><div class="value" id="nw-total-net">—</div>
-          <div id="nw-unvested-note" style="display:none; color:var(--muted); font-size:0.78rem; margin-top:0.25rem;"></div>
+      <div class="nw-toolbar">
+        <div class="nw-toolbar-range">
+          <label for="nw-range">Range</label>
+          <select id="nw-range" onchange="onNetWorthRangeChange()">
+            <option value="this_month">This Month</option>
+            <option value="last_month">Last Month</option>
+            <option value="90_days">90 Days</option>
+            <option value="1_year" selected>1 Year</option>
+            <option value="ytd">YTD</option>
+            <option value="last_year">Last Year</option>
+            <option value="all">All Time</option>
+            <option value="custom">Custom Range</option>
+          </select>
         </div>
-      </div>
-
-      <div class="card" style="margin-top:1.5rem;">
-        <h2>🧮 Breakdown by Account Type</h2>
-        <table>
-          <thead><tr><th>Type</th><th>Total</th></tr></thead>
-          <tbody id="nw-by-type-tbody">
-            <tr><td colspan="2" class="empty-state">No data for this range.</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="card">
-        <h2>📈 Net Worth Over Time</h2>
-        <canvas id="networth-line-chart" height="280"></canvas>
-      </div>
-
-      <div class="card" id="insurance-card" style="display:none;">
-        <h2>🛡️ Insurance</h2>
-        <p class="file-hint" style="margin-top:0;">
-          <strong>Coverage amount</strong> is the death benefit — it is <strong>not</strong> money you have and is never counted in net worth.
-          Only the <strong>cash value</strong> of whole life policies is a net-worth asset (tracked as a normal account balance).
-        </p>
-        <table>
-          <thead>
-            <tr><th>Insured</th><th>Policy Type</th><th>Coverage (death benefit — not an asset)</th><th>Cash Value (asset)</th><th>Status</th></tr>
-          </thead>
-          <tbody id="insurance-policies-tbody"></tbody>
-        </table>
-        <div id="insurance-summary" style="margin-top:0.75rem; font-size:0.95rem;"></div>
-      </div>
-
-      <div class="card">
-        <h2>🗓️ Date Range</h2>
-        <div class="form-row">
-          <div>
-            <label for="nw-range">Range</label>
-            <select id="nw-range" onchange="onNetWorthRangeChange()">
-              <option value="this_month">This Month</option>
-              <option value="last_month">Last Month</option>
-              <option value="90_days">90 Days</option>
-              <option value="1_year" selected>1 Year</option>
-              <option value="ytd">YTD</option>
-              <option value="last_year">Last Year</option>
-              <option value="custom">Custom Range</option>
-            </select>
-          </div>
-        </div>
-        <div class="form-row" id="nw-custom-range" style="display:none; margin-top:0.75rem;">
+        <div class="nw-custom-range" id="nw-custom-range" style="display:none;">
           <div>
             <label for="nw-range-start">Start month</label>
             <input type="month" id="nw-range-start" onchange="loadNetWorthData()">
@@ -729,6 +759,61 @@
             <input type="month" id="nw-range-end" onchange="loadNetWorthData()">
           </div>
         </div>
+        <div id="nw-range-error" class="status-msg error nw-range-error" style="display:none;" role="alert"></div>
+      </div>
+
+      <div class="stat-row">
+        <div class="stat-box assets">
+          <div class="label">Total Assets</div>
+          <div class="value" id="nw-total-assets">—</div>
+          <div class="nw-stat-change nw-muted" id="nw-assets-change">—</div>
+        </div>
+        <div class="stat-box liabilities">
+          <div class="label">Total Liabilities</div>
+          <div class="value" id="nw-total-liabilities">—</div>
+          <div class="nw-stat-change nw-muted" id="nw-liabilities-change">—</div>
+        </div>
+        <div class="stat-box">
+          <div class="label">Net Worth</div>
+          <div class="value" id="nw-total-net">—</div>
+          <div class="nw-stat-change nw-muted" id="nw-net-change">—</div>
+          <div id="nw-unvested-note" style="display:none; color:var(--muted); font-size:0.78rem; margin-top:0.25rem;"></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:1.5rem;">
+        <div class="nw-chart-header">
+          <h2>📈 Net Worth Over Time</h2>
+          <label class="nw-zoom-toggle" for="nw-zoom-range">
+            <input type="checkbox" id="nw-zoom-range" onchange="onNetWorthZoomChange()">
+            Zoom to range
+          </label>
+        </div>
+        <canvas id="networth-line-chart" height="280"></canvas>
+      </div>
+
+      <div class="card" id="nw-accounts-card">
+        <h2>🏦 Accounts</h2>
+        <div id="nw-accounts-body">
+          <div class="empty-state">Loading…</div>
+        </div>
+      </div>
+
+      <div class="card" id="insurance-card" style="display:none;">
+        <h2>🛡️ Insurance</h2>
+        <p class="file-hint" style="margin-top:0;">
+          <strong>Coverage amount</strong> is the death benefit — it is <strong>not</strong> money you have and is never counted in net worth.
+          Only the <strong>cash value</strong> of whole life policies is a net-worth asset (tracked as a normal account balance).
+        </p>
+        <div class="nw-table-wrap">
+          <table>
+            <thead>
+              <tr><th>Insured</th><th>Policy Type</th><th>Coverage (death benefit — not an asset)</th><th>Cash Value (asset)</th><th>Status</th></tr>
+            </thead>
+            <tbody id="insurance-policies-tbody"></tbody>
+          </table>
+        </div>
+        <div id="insurance-summary" style="margin-top:0.75rem; font-size:0.95rem;"></div>
       </div>
 
       <div class="card">
@@ -2547,6 +2632,11 @@
   // ═══════════════════════════════════════════
   //  NET WORTH TAB
   // ═══════════════════════════════════════════
+  let nwLoadSeq = 0;
+  let nwRetryTimer = null;
+  let nwLastData = null;
+  const nwCollapsedGroups = new Set();
+
   function monthStr(d) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   }
@@ -2556,30 +2646,88 @@
     return new Date(d.getFullYear(), d.getMonth() - n, 1);
   }
 
+  function nwMoney(v) {
+    const num = Number(v);
+    if (!Number.isFinite(num)) return '—';
+    const clean = Math.abs(num) < 0.005 ? 0 : num;
+    return `${clean < 0 ? '-' : ''}$${Math.abs(clean).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+
+  function nwAxisTick(v) {
+    const rounded = Math.round(Number(v));
+    if (!Number.isFinite(rounded)) return '';
+    const clean = rounded === 0 ? 0 : rounded;
+    return `${clean < 0 ? '-' : ''}$${Math.abs(clean).toLocaleString('en-US')}`;
+  }
+
+  function nwFormatChange(amount, pct) {
+    if (amount == null || !Number.isFinite(amount)) return '—';
+    const cleanAmt = Math.abs(amount) < 0.005 ? 0 : amount;
+    const amtStr = cleanAmt > 0 ? `+${nwMoney(cleanAmt)}` : nwMoney(cleanAmt);
+    let pctStr = '(—)';
+    if (pct != null && Number.isFinite(pct)) {
+      const cleanPct = Math.abs(pct) < 0.05 ? 0 : pct;
+      const sign = cleanPct > 0 ? '+' : '';
+      pctStr = `(${sign}${cleanPct.toFixed(1)}%)`;
+    }
+    return `${amtStr} ${pctStr}`;
+  }
+
+  function nwChangeClass(amount, isLiability = false) {
+    if (amount == null || !Number.isFinite(amount) || Math.abs(amount) < 0.005) return 'nw-muted';
+    if (isLiability) return amount < 0 ? 'nw-good' : 'nw-bad';
+    return amount > 0 ? 'nw-good' : 'nw-bad';
+  }
+
+  function nwShortMonth(ym) {
+    if (!ym || typeof ym !== 'string' || !/^\d{4}-\d{2}$/.test(ym)) return '—';
+    const [year, month] = ym.split('-').map(Number);
+    return new Date(year, month - 1, 1).toLocaleString('en-US', { month: 'short', year: 'numeric' });
+  }
+
+  function setNetWorthRangeError(msg) {
+    const errEl = document.getElementById('nw-range-error');
+    if (msg) {
+      errEl.textContent = msg;
+      errEl.style.display = 'block';
+    } else {
+      errEl.textContent = '';
+      errEl.style.display = 'none';
+    }
+  }
+
   function netWorthRange() {
     const range = document.getElementById('nw-range').value;
     const now = new Date();
+    setNetWorthRangeError('');
     switch (range) {
       case 'this_month':
-        return { start: monthStr(now), end: monthStr(now) };
-      case 'last_month': {
-        const lm = monthsAgo(1);
-        return { start: monthStr(lm), end: monthStr(lm) };
-      }
+        return { start: monthStr(monthsAgo(1)), end: monthStr(now) };
+      case 'last_month':
+        return { start: monthStr(monthsAgo(2)), end: monthStr(monthsAgo(1)) };
       case '90_days':
         return { start: monthStr(monthsAgo(3)), end: monthStr(now) };
       case '1_year':
         return { start: monthStr(monthsAgo(12)), end: monthStr(now) };
       case 'ytd':
-        return { start: `${now.getFullYear()}-01`, end: monthStr(now) };
+        return { start: `${now.getFullYear() - 1}-12`, end: monthStr(now) };
       case 'last_year': {
-        const y = now.getFullYear() - 1;
-        return { start: `${y}-01`, end: `${y}-12` };
+        const y = now.getFullYear();
+        return { start: `${y - 2}-12`, end: `${y - 1}-12` };
       }
+      case 'all':
+        return { all: true };
       case 'custom': {
         const start = document.getElementById('nw-range-start').value;
         const end = document.getElementById('nw-range-end').value;
         if (!start || !end) return null; // wait until both chosen
+        if (start > end) {
+          setNetWorthRangeError('Start month must be on or before end month.');
+          return null;
+        }
         return { start, end };
       }
     }
@@ -2589,7 +2737,12 @@
   function onNetWorthRangeChange() {
     const isCustom = document.getElementById('nw-range').value === 'custom';
     document.getElementById('nw-custom-range').style.display = isCustom ? 'grid' : 'none';
+    setNetWorthRangeError('');
     loadNetWorthData();
+  }
+
+  function onNetWorthZoomChange() {
+    if (nwLastData) renderNetWorthChart(nwLastData);
   }
 
   async function loadNetWorthTab() {
@@ -2600,27 +2753,44 @@
     await loadNetWorthData();
   }
 
-  async function loadNetWorthData(isRetry = false) {
+  async function loadNetWorthData(isRetry = false, expectedSeq = null) {
+    if (isRetry && expectedSeq !== nwLoadSeq) return;
     const range = netWorthRange();
-    if (!range) return; // custom range with missing dates
+    if (!range) return; // custom range with missing or invalid dates
+    if (!isRetry) {
+      if (nwRetryTimer) {
+        clearTimeout(nwRetryTimer);
+        nwRetryTimer = null;
+      }
+      nwLoadSeq += 1;
+    }
+    const seq = isRetry ? expectedSeq : nwLoadSeq;
     try {
-      const params = new URLSearchParams({ start_month: range.start, end_month: range.end });
-      const data = await apiFetch(`${API}/networth?${params.toString()}`);
+      const url = range.all
+        ? `${API}/networth`
+        : `${API}/networth?${new URLSearchParams({ start_month: range.start, end_month: range.end }).toString()}`;
+      const data = await apiFetch(url);
+      if (seq !== nwLoadSeq) return;
       // A malformed response (missing/invalid totals) is treated exactly like
       // a fetch failure: error state, never an uncaught render exception.
       if (!data || typeof data !== 'object' || !data.totals || typeof data.totals !== 'object') {
         throw new Error('Malformed /api/networth response');
       }
+      nwLastData = data;
       renderNetWorthSummary(data);
-      renderNetWorthByType(data);
+      renderNetWorthAccounts(data);
       renderNetWorthChart(data);
     } catch (e) {
+      if (seq !== nwLoadSeq) return;
       // One automatic retry after 1.5s smooths over transient failures (e.g.
       // the backend restarting while the page is open). After that, show an
       // explicit tappable error state — never leave the boxes on the stale
-      // placeholder with no way to recover.
+      // placeholder or old change figures with no way to recover.
       if (!isRetry) {
-        setTimeout(() => loadNetWorthData(true), 1500);
+        nwRetryTimer = setTimeout(() => {
+          nwRetryTimer = null;
+          loadNetWorthData(true, seq);
+        }, 1500);
       } else {
         renderNetWorthSummaryError();
       }
@@ -2634,6 +2804,11 @@
       el.classList.add('stat-error');
       el.style.color = ''; // clear inline color (net worth box) so .stat-error wins
       el.onclick = retryNetWorthData;
+    }
+    for (const id of ['nw-assets-change', 'nw-liabilities-change', 'nw-net-change']) {
+      const el = document.getElementById(id);
+      el.textContent = '';
+      el.className = 'nw-stat-change nw-muted';
     }
     document.getElementById('nw-unvested-note').style.display = 'none';
   }
@@ -2665,18 +2840,28 @@
       return;
     }
     clearNetWorthSummaryError();
-    const fmt = v => `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    document.getElementById('nw-total-assets').textContent = fmt(totals.assets);
-    document.getElementById('nw-total-liabilities').textContent = fmt(totals.liabilities);
+    const change = (data && data.change && typeof data.change === 'object') ? data.change : {};
+    document.getElementById('nw-total-assets').textContent = nwMoney(totals.assets);
+    document.getElementById('nw-total-liabilities').textContent = nwMoney(totals.liabilities);
     const netEl = document.getElementById('nw-total-net');
-    netEl.textContent = fmt(totals.net_worth);
+    netEl.textContent = nwMoney(totals.net_worth);
     netEl.style.color = totals.net_worth >= 0 ? 'var(--good)' : 'var(--bad)';
+
+    const setStatChange = (id, amount, pct, isLiability = false) => {
+      const el = document.getElementById(id);
+      el.textContent = nwFormatChange(amount, pct);
+      el.className = `nw-stat-change ${nwChangeClass(amount, isLiability)}`;
+    };
+    setStatChange('nw-assets-change', change.assets_change, change.assets_change_pct, false);
+    setStatChange('nw-liabilities-change', change.liabilities_change, change.liabilities_change_pct, true);
+    setStatChange('nw-net-change', change.net_worth_change, change.net_worth_change_pct, false);
+
     // Unvested equity comp is reported separately by the API and deliberately
     // NOT part of net_worth — show it as an explicit annotation, never folded in.
     const noteEl = document.getElementById('nw-unvested-note');
     const unvested = data.unvested_equity_value || 0;
     if (unvested > 0) {
-      noteEl.textContent = `+ ${fmt(unvested)} in unvested equity comp (not included)`;
+      noteEl.textContent = `+ ${nwMoney(unvested)} in unvested equity comp (not included)`;
       noteEl.style.display = 'block';
     } else {
       noteEl.style.display = 'none';
@@ -2739,38 +2924,201 @@
     } catch (e) { /* toast already shown */ }
   }
 
-  function renderNetWorthByType(data) {
-    const tbody = document.getElementById('nw-by-type-tbody');
-    const byType = data.by_type || [];
-    if (byType.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="2" class="empty-state">No data for this range.</td></tr>';
-      return;
+  const NW_MIXED_TYPE_GROUPS = new Set(['cash', 'other']);
+
+  function nwSortAccounts(list) {
+    return list.slice().sort((a, b) => {
+      if (!!a.needs_snapshot !== !!b.needs_snapshot) return a.needs_snapshot ? 1 : -1;
+      if (!a.needs_snapshot && !b.needs_snapshot && a.balance !== b.balance) {
+        return b.balance - a.balance;
+      }
+      return String(a.account_name || '').localeCompare(String(b.account_name || ''));
+    });
+  }
+
+  function nwAccountRowHtml(acct, isLiability, showType) {
+    const metaParts = [];
+    if (showType && acct.account_type) {
+      metaParts.push(escapeHtml(TYPE_LABELS[acct.account_type] || acct.account_type));
     }
-    tbody.innerHTML = byType.map(row => {
-      const cls = row.total < 0 ? 'amount-neg' : 'amount-pos';
-      return `<tr>
-        <td>${TYPE_LABELS[row.type] || row.type}</td>
-        <td class="${cls}">$${row.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-      </tr>`;
-    }).join('');
+    if (acct.owner) metaParts.push(escapeHtml(acct.owner));
+    const metaHtml = metaParts.length
+      ? `<span class="nw-acct-meta">${metaParts.join(' · ')}</span>`
+      : '';
+
+    const balanceHtml = acct.needs_snapshot
+      ? '<span class="nw-badge nw-badge-missing">No balance on file</span>'
+      : nwMoney(acct.balance);
+
+    let updatedHtml = '—';
+    if (!acct.needs_snapshot) {
+      updatedHtml = escapeHtml(nwShortMonth(acct.month));
+      if (acct.is_stale) {
+        updatedHtml += '<span class="nw-badge nw-badge-stale">Stale</span>';
+      }
+    }
+
+    const changeHtml = acct.needs_snapshot
+      ? '<span class="nw-muted">—</span>'
+      : `<span class="${nwChangeClass(acct.change_amount, isLiability)}">${escapeHtml(nwFormatChange(acct.change_amount, acct.change_pct))}</span>`;
+
+    return `<tr>
+      <td><span class="nw-acct-name">${escapeHtml(acct.account_name)}</span>${metaHtml}</td>
+      <td class="nw-num">${balanceHtml}</td>
+      <td class="nw-num">${updatedHtml}</td>
+      <td class="nw-num">${changeHtml}</td>
+    </tr>`;
+  }
+
+  function nwAccountTableHtml(list, isLiability, showType) {
+    const rows = nwSortAccounts(list).map(a => nwAccountRowHtml(a, isLiability, showType)).join('');
+    return `<div class="nw-table-wrap">
+      <table class="nw-acct-table">
+        <thead>
+          <tr>
+            <th>Account</th>
+            <th class="nw-num">Balance</th>
+            <th class="nw-num">Updated</th>
+            <th class="nw-num">Range Change</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+  }
+
+  function nwToggleAssetGroup(key) {
+    if (nwCollapsedGroups.has(key)) {
+      nwCollapsedGroups.delete(key);
+    } else {
+      nwCollapsedGroups.add(key);
+    }
+    const expanded = !nwCollapsedGroups.has(key);
+    const btn = document.getElementById(`nw-group-btn-${key}`);
+    const body = document.getElementById(`nw-group-body-${key}`);
+    if (btn) {
+      btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      const chev = btn.querySelector('.nw-group-chevron');
+      if (chev) chev.textContent = expanded ? '▾' : '▸';
+    }
+    if (body) body.hidden = !expanded;
+  }
+
+  function renderNetWorthAccounts(data) {
+    const container = document.getElementById('nw-accounts-body');
+    const totals = (data && data.totals) || { assets: 0, liabilities: 0 };
+    const change = (data && data.change && typeof data.change === 'object') ? data.change : {};
+    const allAccounts = Array.isArray(data && data.accounts) ? data.accounts : [];
+    const groups = Array.isArray(data && data.asset_groups) ? data.asset_groups : [];
+
+    const byGroup = {};
+    const debts = [];
+    for (const acct of allAccounts) {
+      if (acct.is_liability) {
+        debts.push(acct);
+      } else {
+        const key = acct.asset_group || 'other';
+        if (!byGroup[key]) byGroup[key] = [];
+        byGroup[key].push(acct);
+      }
+    }
+
+    let assetsContent;
+    if (groups.length === 0) {
+      assetsContent = '<div class="empty-state">No asset accounts yet.</div>';
+    } else {
+      assetsContent = groups.map(g => {
+        const expanded = !nwCollapsedGroups.has(g.key);
+        const safeKey = escapeHtml(g.key);
+        const groupAccounts = byGroup[g.key] || [];
+        return `<div class="nw-group">
+          <button type="button" class="nw-group-header" id="nw-group-btn-${safeKey}"
+                  aria-expanded="${expanded ? 'true' : 'false'}"
+                  onclick="nwToggleAssetGroup('${safeKey}')">
+            <span class="nw-group-title">
+              <span class="nw-group-chevron">${expanded ? '▾' : '▸'}</span>
+              ${escapeHtml(g.label)}
+            </span>
+            <span class="nw-group-totals">
+              <span class="nw-group-total">${nwMoney(g.total)}</span>
+              <span class="nw-group-change ${nwChangeClass(g.change_amount, false)}">${escapeHtml(nwFormatChange(g.change_amount, g.change_pct))}</span>
+            </span>
+          </button>
+          <div id="nw-group-body-${safeKey}"${expanded ? '' : ' hidden'}>
+            ${nwAccountTableHtml(groupAccounts, false, NW_MIXED_TYPE_GROUPS.has(g.key))}
+          </div>
+        </div>`;
+      }).join('');
+    }
+
+    const debtsContent = debts.length === 0
+      ? '<div class="empty-state">No debt accounts yet.</div>'
+      : nwAccountTableHtml(debts, true, true);
+
+    container.innerHTML = `
+      <div class="nw-section">
+        <div class="nw-section-header">
+          <span class="nw-section-title">Assets</span>
+          <span class="nw-section-totals">
+            <span class="nw-section-total nw-good">${nwMoney(totals.assets)}</span>
+            <span class="nw-section-change ${nwChangeClass(change.assets_change, false)}">${escapeHtml(nwFormatChange(change.assets_change, change.assets_change_pct))}</span>
+          </span>
+        </div>
+        ${assetsContent}
+      </div>
+      <div class="nw-section">
+        <div class="nw-section-header">
+          <span class="nw-section-title">Debts / Liabilities</span>
+          <span class="nw-section-totals">
+            <span class="nw-section-total nw-bad">${nwMoney(totals.liabilities)}</span>
+            <span class="nw-section-change ${nwChangeClass(change.liabilities_change, true)}">${escapeHtml(nwFormatChange(change.liabilities_change, change.liabilities_change_pct))}</span>
+          </span>
+        </div>
+        ${debtsContent}
+      </div>`;
   }
 
   function renderNetWorthChart(data) {
-    renderChart('networth-line-chart', {
-      type: 'line',
-      data: {
-        labels: data.net_worth_by_month.map(m => m.month),
-        datasets: [{
-          label: 'Net Worth',
-          data: data.net_worth_by_month.map(m => m.net_worth),
-          borderColor: '#3498db',
-          backgroundColor: 'rgba(52,152,219,0.15)',
-          fill: true,
-          tension: 0.3,
-        }],
-      },
-      options: { responsive: true, plugins: { legend: { display: false } } },
-    });
+    const zoomCheckbox = document.getElementById('nw-zoom-range');
+    const zoomToRange = Boolean(zoomCheckbox && zoomCheckbox.checked);
+    const series = Array.isArray(data && data.net_worth_by_month) ? data.net_worth_by_month : [];
+    try {
+      renderChart('networth-line-chart', {
+        type: 'line',
+        data: {
+          labels: series.map(m => m.month),
+          datasets: [{
+            label: 'Net Worth',
+            data: series.map(m => m.net_worth),
+            borderColor: '#3498db',
+            backgroundColor: 'rgba(52,152,219,0.15)',
+            fill: true,
+            tension: 0.3,
+          }],
+        },
+        options: {
+          responsive: true,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: ctx => `Net Worth: ${nwMoney(ctx.parsed.y)}`,
+              },
+            },
+          },
+          scales: {
+            y: {
+              beginAtZero: !zoomToRange,
+              ticks: {
+                callback: v => nwAxisTick(v),
+              },
+            },
+          },
+        },
+      });
+    } catch (e) {
+      // Keep summary and Accounts card usable if Chart.js is unavailable.
+    }
   }
 
   async function submitNetWorth(event) {
