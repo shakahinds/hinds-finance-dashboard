@@ -79,6 +79,7 @@ CHAIN_POLL_DELAY = int(os.environ.get("HINDS_CHAIN_DELAY_SECONDS", "5"))
 MAX_CONCURRENT = max(1, int(os.environ.get("HINDS_MAX_CONCURRENT", "2")))
 ACTIVE_TTL_SECONDS = int(os.environ.get("HINDS_ACTIVE_TTL_SECONDS", "1200"))
 CLAUDE_MIN_QUOTA_PCT = float(os.environ.get("HINDS_CLAUDE_MIN_QUOTA_PCT", "20"))
+GEMINI_MIN_QUOTA_PCT = float(os.environ.get("HINDS_GEMINI_MIN_QUOTA_PCT", "5"))
 STAGE5_MODE = os.environ.get("HINDS_STAGE5_MODE", "auto").strip().lower()
 OPENROUTER_MODEL = os.environ.get("HINDS_OPENROUTER_MODEL", "anthropic/claude-sonnet-4.6")
 LOCAL_LLM_URL = os.environ.get("HINDS_LOCAL_LLM_URL", "").strip()
@@ -116,7 +117,8 @@ SPEC_LINK_RE = re.compile(r"Spec:\s*(specs/\d{3}-[\w-]+\.md)")
 ISSUE_NUM_FROM_SPEC_RE = re.compile(r"specs/(\d{3})-([\w-]+)\.md")
 BLOCKING_RE = re.compile(r"^\s*Blocking findings:\s*([1-9]\d*)\b", re.I)
 NO_BLOCKING_RE = re.compile(r"^\s*No blocking findings\b", re.I)
-CLAUDE_BUCKET_RE = re.compile(r"(claude|anthropic|third[_ -]?party|partner)", re.I)
+CLAUDE_BUCKET_RE = re.compile(r"(claude|anthropic|third[_ -]?party|partner|\b3p[-_])", re.I)
+GEMINI_BUCKET_RE = re.compile(r"\bgemini\b", re.I)
 
 
 def run_cmd(
@@ -356,11 +358,12 @@ def _extract_pct(obj: dict[str, Any]) -> float | None:
     return None
 
 
-def parse_claude_quota_pct(raw_output: str) -> float | None:
-    """Return the lowest remaining quota percentage across Claude/Anthropic buckets.
+def parse_quota_pct(raw_output: str, bucket_re: re.Pattern[str]) -> float | None:
+    """Return the lowest active remaining quota percentage matching `bucket_re`.
 
-    Handles both JSON output from `agy usage --json` (list or nested dict) and
-    plain-text fallback output. Returns None if no Claude quota bucket is found.
+    Supports the official `agy usage --json` `command.data.groups[].buckets[]`
+    schema (ignoring `disabled: true` placeholder buckets), generic nested
+    JSON dicts/lists, and plain-text fallback output.
     """
     text = (raw_output or "").strip()
     if not text:
@@ -368,8 +371,10 @@ def parse_claude_quota_pct(raw_output: str) -> float | None:
 
     found: list[float] = []
 
-    def walk(node: Any, parent_key: str = "") -> None:
+    def walk(node: Any, parent_label: str = "") -> None:
         if isinstance(node, dict):
+            if node.get("disabled"):
+                return
             label = " ".join(
                 str(node.get(k, ""))
                 for k in (
@@ -383,23 +388,54 @@ def parse_claude_quota_pct(raw_output: str) -> float | None:
                     "label",
                 )
             )
-            combined_label = f"{parent_key} {label}".strip()
-            if CLAUDE_BUCKET_RE.search(combined_label):
+            combined_label = f"{parent_label} {label}".strip()
+            if bucket_re.search(combined_label):
                 pct = _extract_pct(node)
                 if pct is not None:
                     found.append(pct)
             for k, v in node.items():
-                walk(v, str(k))
+                next_label = combined_label if k == "buckets" else str(k)
+                walk(v, next_label)
         elif isinstance(node, list):
             for item in node:
-                walk(item, parent_key)
+                walk(item, parent_label)
 
     try:
         parsed = json.loads(text)
-        walk(parsed)
+        groups = (
+            ((parsed.get("command") or {}).get("data") or {}).get("groups")
+            if isinstance(parsed, dict)
+            else None
+        )
+        if isinstance(groups, list) and groups:
+            for grp in groups:
+                if not isinstance(grp, dict):
+                    continue
+                grp_label = f"{grp.get('name', '')} {grp.get('description', '')}".strip()
+                buckets = grp.get("buckets") or []
+                grp_found: list[float] = []
+                matched_any = False
+                for b in buckets:
+                    if not isinstance(b, dict):
+                        continue
+                    b_label = f"{grp_label} {b.get('id', '')} {b.get('name', '')}".strip()
+                    if not bucket_re.search(b_label):
+                        continue
+                    matched_any = True
+                    if b.get("disabled"):
+                        continue
+                    pct = _extract_pct(b)
+                    if pct is not None:
+                        grp_found.append(pct)
+                if grp_found:
+                    found.extend(grp_found)
+                elif matched_any:
+                    found.append(0.0)
+        else:
+            walk(parsed)
     except ValueError:
         for line in text.splitlines():
-            if CLAUDE_BUCKET_RE.search(line):
+            if bucket_re.search(line):
                 m = re.search(r"(\d+(?:\.\d+)?)\s*%", line)
                 if m:
                     found.append(float(m.group(1)))
@@ -407,15 +443,30 @@ def parse_claude_quota_pct(raw_output: str) -> float | None:
     return min(found) if found else None
 
 
-def check_claude_quota_pct() -> float | None:
-    """Query `agy usage --json` for remaining Claude/Anthropic quota percentage."""
+def parse_claude_quota_pct(raw_output: str) -> float | None:
+    """Return the lowest active remaining quota percentage across Claude/3P buckets."""
+    return parse_quota_pct(raw_output, CLAUDE_BUCKET_RE)
+
+
+def parse_gemini_quota_pct(raw_output: str) -> float | None:
+    """Return the lowest active remaining quota percentage across Gemini buckets."""
+    return parse_quota_pct(raw_output, GEMINI_BUCKET_RE)
+
+
+def check_quota_snapshot() -> tuple[float | None, float | None]:
+    """Query `agy usage --json` once and return (claude_pct, gemini_pct)."""
     try:
         proc = run_cmd(["agy", "usage", "--json"], timeout=20)
     except (OSError, subprocess.TimeoutExpired):
-        return None
+        return (None, None)
     if proc.returncode != 0:
-        return None
-    return parse_claude_quota_pct(proc.stdout)
+        return (None, None)
+    return (parse_claude_quota_pct(proc.stdout), parse_gemini_quota_pct(proc.stdout))
+
+
+def check_claude_quota_pct() -> float | None:
+    """Query `agy usage --json` for remaining Claude/Anthropic quota percentage."""
+    return check_quota_snapshot()[0]
 
 
 def select_stage5_runner(
@@ -1158,11 +1209,52 @@ def dispatch_trigger(trigger: dict[str, Any], backend: str, dry_run: bool) -> bo
     return True
 
 
+STAGE_PRIORITY: dict[str, int] = {
+    "stage7-ready": 0,
+    "stage6-failed": 1,
+    "stage6": 2,
+    "stage5": 3,
+    "stage4-fix": 4,
+    "stage4": 5,
+    "stage3": 6,
+    "no-spec": 7,
+    "stage2": 8,
+}
+
+
+def prioritize_triggers(triggers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Order triggers so open PRs closest to merge finish before starting new specs."""
+    return sorted(triggers, key=lambda t: STAGE_PRIORITY.get(str(t.get("stage", "")), 99))
+
+
+def filter_batch_by_gemini_quota(
+    batch: list[dict[str, Any]],
+    gemini_quota_pct: float | None,
+    min_quota_pct: float = GEMINI_MIN_QUOTA_PCT,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Pause Antigravity dispatches when Gemini quota is below threshold.
+
+    Local (Mac Studio Ollama) and OpenRouter Stage 5 triggers consume zero
+    Gemini quota and always pass through. Returns (allowed, paused).
+    """
+    if gemini_quota_pct is None or gemini_quota_pct >= min_quota_pct:
+        return (list(batch), [])
+    allowed: list[dict[str, Any]] = []
+    paused: list[dict[str, Any]] = []
+    for trig in batch:
+        if trig.get("runner", "antigravity") in ("local", "openrouter"):
+            allowed.append(trig)
+        else:
+            paused.append(trig)
+    return (allowed, paused)
+
+
 def poll_once(
     backend: str,
     dry_run: bool,
     max_concurrent: int = MAX_CONCURRENT,
     stage5_mode: str = STAGE5_MODE,
+    quota_snapshot_fn: Callable[[], tuple[float | None, float | None]] = check_quota_snapshot,
 ) -> tuple[int, bool]:
     """Run one poll cycle. Returns (dispatched_count, should_fast_chain)."""
     state = load_state()
@@ -1170,13 +1262,21 @@ def poll_once(
     open_issues = fetch_open_issues_rest(state)
     open_prs = fetch_open_prs_rest(state)
 
+    cached_snap: list[tuple[float | None, float | None]] = []
+
+    def get_snapshot() -> tuple[float | None, float | None]:
+        if not cached_snap:
+            cached_snap.append(quota_snapshot_fn())
+        return cached_snap[0]
+
     triggers = evaluate_triggers(
         spec_issues,
         open_issues,
         open_prs,
-        quota_checker=check_claude_quota_pct,
+        quota_checker=lambda: get_snapshot()[0],
         stage5_mode=stage5_mode,
     )
+    triggers = prioritize_triggers(triggers)
     current_keys = {t["key"] for t in triggers}
     state["active"] = prune_active_slots(state.get("active") or {}, current_keys)
 
@@ -1186,6 +1286,18 @@ def poll_once(
         active=state["active"],
         max_concurrent=max_concurrent,
     )
+    if batch and any(t.get("runner", "antigravity") == "antigravity" for t in batch):
+        _, gemini_pct = get_snapshot()
+        batch, paused = filter_batch_by_gemini_quota(batch, gemini_pct)
+        if paused:
+            keys_str = ", ".join(t["key"] for t in paused)
+            print(
+                f"[quota-guard] Gemini quota low ({gemini_pct:.1f}% < {GEMINI_MIN_QUOTA_PCT:.0f}%); "
+                f"pausing Antigravity dispatch ({keys_str}) until quota resets.",
+                file=sys.stderr,
+                flush=True,
+            )
+
     if not batch:
         if not dry_run:
             save_state(state)
