@@ -599,6 +599,9 @@ class RetirementPersonIn(BaseModel):
     pre_medicare_health_monthly: float = Field(
         0.0, description="Today's dollars: health insurance from retirement until Medicare at 65"
     )
+    medicare_monthly: float = Field(
+        0.0, description="Today's dollars: post-65 Medicare premiums + out-of-pocket per month"
+    )
 
 
 class RetirementPersonOut(RetirementPersonIn):
@@ -683,6 +686,18 @@ class RetirementAssumptionsIn(BaseModel):
         None,
         description="Stop net rental income starting the year people[0] reaches this age.",
     )
+    ltc_enabled: bool = Field(
+        False,
+        description="Include late-life long-term care costs in the Base Plan.",
+    )
+    ltc_annual_cost: float = Field(
+        85000.0,
+        description="Today's dollars: annual LTC cost per person.",
+    )
+    ltc_duration_years: int = Field(
+        2,
+        description="Number of final years of each person's life expectancy with LTC costs (1–10).",
+    )
     people: list[RetirementPersonIn] = Field(..., min_length=1)
 
 
@@ -750,6 +765,10 @@ class RetirementProjectionYear(BaseModel):
     contributions: float = 0.0
     need: float = 0.0
     healthcare: float = 0.0
+    healthcare_pre_medicare: float = 0.0
+    healthcare_medicare: float = 0.0
+    healthcare_ltc: float = 0.0
+    healthcare_real: float = 0.0
     ss_income: float = 0.0
     other_income: float = 0.0
     rental_income: float = 0.0
@@ -787,6 +806,10 @@ class RetirementSummary(BaseModel):
     first_penalty_year: Optional[int] = None
     income_coverage_pct: Optional[float] = None
     lifetime_taxes_real: float
+    lifetime_healthcare_real: float
+    lifetime_pre_medicare_real: float
+    lifetime_medicare_real: float
+    lifetime_ltc_real: float
     total_rmds_real: float
     peak_rmd_real: float
     total_roth_conversions_real: float
@@ -930,6 +953,10 @@ class RetirementStressTestsOut(BaseModel):
     people_names: list[str]
     base: StressTestBaseOut
     scenarios: list[StressTestScenarioOut]
+    ltc_in_base_plan: bool = False
+    ltc_annual_cost_tested: float = 85000.0
+    ltc_duration_years_tested: int = 2
+    ltc_scenario: Optional[StressTestScenarioOut] = None
 
 
 class ScenarioPersonLeverIn(BaseModel):
@@ -1283,6 +1310,9 @@ PENALTY_FREE_AGE = 60
 # Pre-Medicare health insurance is paid in retired years before the calendar
 # year a person turns 65.
 MEDICARE_AGE = 65
+DEFAULT_MEDICARE_MONTHLY = 500.0
+DEFAULT_LTC_ANNUAL_COST = 85000.0
+DEFAULT_LTC_DURATION_YEARS = 2
 
 
 def rmd_age_for(birth_year: int) -> int:
@@ -1428,6 +1458,10 @@ _FLOW_KEYS = (
     "contributions",
     "need",
     "healthcare",
+    "healthcare_pre_medicare",
+    "healthcare_medicare",
+    "healthcare_ltc",
+    "healthcare_real",
     "ss_income",
     "other_income",
     "rental_income",
@@ -1500,6 +1534,9 @@ def compute_projection(
     rental_income_growth_pct: Optional[float] = None,
     rental_taxable_pct: float = 100.0,
     rental_income_end_age: Optional[int] = None,
+    ltc_enabled: bool = False,
+    ltc_annual_cost: float = DEFAULT_LTC_ANNUAL_COST,
+    ltc_duration_years: int = DEFAULT_LTC_DURATION_YEARS,
 ) -> list:
     """Deterministic year-by-year household projection from today until the
     last person reaches their life expectancy.
@@ -1639,11 +1676,30 @@ def compute_projection(
         t = cum_infl[i - 1]  # flows happen at the start of the year
         flags: list[str] = []
 
-        healthcare = sum(
-            people[k].get("pre_medicare_health_monthly", 0.0) * 12 * health_infl ** (i - 1)
+        health_factor = health_infl ** (i - 1)
+        healthcare_pre_medicare = sum(
+            people[k].get("pre_medicare_health_monthly", 0.0) * 12 * health_factor
             for k in range(n)
             if in_drawdown and retired[k] and ages[k] < MEDICARE_AGE
         )
+        healthcare_medicare = sum(
+            people[k].get("medicare_monthly", 0.0) * 12 * health_factor
+            for k in range(n)
+            if in_drawdown and retired[k] and ages[k] >= MEDICARE_AGE
+        )
+        ltc_people = [
+            names[k]
+            for k in range(n)
+            if in_drawdown
+            and ltc_enabled
+            and ltc_annual_cost > 0
+            and retired[k]
+            and ages[k] > people[k]["life_expectancy"] - ltc_duration_years
+        ]
+        healthcare_ltc = len(ltc_people) * ltc_annual_cost * health_factor
+        if ltc_people:
+            flags.append(f"LTC: {', '.join(ltc_people)}")
+        healthcare = healthcare_pre_medicare + healthcare_medicare + healthcare_ltc
         guardrail = False
         if in_drawdown and guardrail_cut_pct > 0:
             start_real = (sum(pretax) + sum(roth) + taxable) / t
@@ -1849,6 +1905,10 @@ def compute_projection(
                     "need": need,
                     "living_spending": living_spending,
                     "healthcare": healthcare,
+                    "healthcare_pre_medicare": healthcare_pre_medicare,
+                    "healthcare_medicare": healthcare_medicare,
+                    "healthcare_ltc": healthcare_ltc,
+                    "healthcare_real": healthcare / t,
                     "ss_income": ss,
                     "other_income": other,
                     "rental_income": rental,
@@ -1932,6 +1992,24 @@ def summarize_projection(
         "first_penalty_year": penalty["year"] if penalty else None,
         "income_coverage_pct": round(min(max(coverage), 1.0) * 100, 1) if coverage else None,
         "lifetime_taxes_real": round(sum(real("taxes")) + sum(real("penalties")), 2),
+        "lifetime_pre_medicare_real": round(
+            sum(
+                r["healthcare_pre_medicare"] / cum_infl[i - 1] for i, r in enumerate(rows) if i >= 1
+            ),
+            2,
+        ),
+        "lifetime_medicare_real": round(
+            sum(r["healthcare_medicare"] / cum_infl[i - 1] for i, r in enumerate(rows) if i >= 1),
+            2,
+        ),
+        "lifetime_ltc_real": round(
+            sum(r["healthcare_ltc"] / cum_infl[i - 1] for i, r in enumerate(rows) if i >= 1),
+            2,
+        ),
+        "lifetime_healthcare_real": round(
+            sum(r["healthcare"] / cum_infl[i - 1] for i, r in enumerate(rows) if i >= 1),
+            2,
+        ),
         "total_rmds_real": round(sum(real("rmd")), 2),
         "peak_rmd_real": round(max(real("rmd")), 2),
         "total_roth_conversions_real": round(sum(real("roth_conversion")), 2),
@@ -8945,6 +9023,7 @@ def _prepare_retirement_projection_inputs(
         balance_derived = False
 
     household = {f: data[f] for f in _HOUSEHOLD_FIELDS}
+    household["ltc_enabled"] = bool(household["ltc_enabled"])
     rental_summary = _compute_retirement_rental_summary(conn)
     selected_source = (
         rental_summary.trailing_12m_actual
@@ -9166,6 +9245,13 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
     first_dd = next((i for i, r in enumerate(base_rows) if r["phase"] == "drawdown"), None)
     base_years = len(base_rows) - 1
     people_names = [p["name"] for p in people]
+    ltc_in_base_plan = bool(household["ltc_enabled"])
+    ltc_cost_tested = (
+        household["ltc_annual_cost"]
+        if household["ltc_annual_cost"] > 0
+        else DEFAULT_LTC_ANNUAL_COST
+    )
+    ltc_dur_tested = household["ltc_duration_years"]
 
     if spending is None:
         return RetirementStressTestsOut(
@@ -9189,6 +9275,10 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
                 trajectory=_to_stress_trajectory(base_rows),
             ),
             scenarios=[],
+            ltc_in_base_plan=ltc_in_base_plan,
+            ltc_annual_cost_tested=ltc_cost_tested,
+            ltc_duration_years_tested=ltc_dur_tested,
+            ltc_scenario=None,
         )
 
     base_mc = run_monte_carlo(
@@ -9336,6 +9426,19 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
         )
     )
 
+    ltc_kwargs = {
+        **projection_kwargs,
+        "ltc_enabled": True,
+        "ltc_annual_cost": ltc_cost_tested,
+        "ltc_duration_years": ltc_dur_tested,
+    }
+    unit = "year" if ltc_dur_tested == 1 else "years"
+    ltc_desc = (
+        f"${round(ltc_cost_tested):,}/yr per person for the final {ltc_dur_tested} {unit} "
+        f"of each spouse's plan (inflating at {household['healthcare_inflation_pct']:g}%/yr)."
+    )
+    ltc_scenario = build_scenario("ltc_shock", "Long-Term Care Shock", ltc_desc, ltc_kwargs)
+
     return RetirementStressTestsOut(
         drawdown_configured=True,
         guardrail_configured=household["guardrail_cut_pct"] > 0,
@@ -9357,6 +9460,10 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
             trajectory=_to_stress_trajectory(base_rows),
         ),
         scenarios=scenarios,
+        ltc_in_base_plan=ltc_in_base_plan,
+        ltc_annual_cost_tested=ltc_cost_tested,
+        ltc_duration_years_tested=ltc_dur_tested,
+        ltc_scenario=ltc_scenario,
     )
 
 
@@ -10158,6 +10265,12 @@ def _validate_retirement(assumptions: RetirementAssumptionsIn) -> None:
             bad(f"{p.name}: ss_claim_age must be 62–70")
         if p.pre_medicare_health_monthly < 0:
             bad(f"{p.name}: pre_medicare_health_monthly must be >= 0")
+        if p.medicare_monthly < 0:
+            bad(f"{p.name}: medicare_monthly must be >= 0")
+    if assumptions.ltc_annual_cost < 0:
+        bad("ltc_annual_cost must be >= 0")
+    if not 1 <= assumptions.ltc_duration_years <= 10:
+        bad("ltc_duration_years must be 1–10")
     for field in (
         "state_tax_rate_pct",
         "heir_tax_rate_pct",
@@ -10244,6 +10357,7 @@ def create_retirement(
         "current_age": now_utc.year - first.birth_year,
         "retirement_age": first.retirement_age,
         **{f: getattr(assumptions, f) for f in _HOUSEHOLD_FIELDS},
+        "ltc_enabled": int(assumptions.ltc_enabled),
         "updated_at": updated_at,
     }
     cur = conn.execute(
@@ -10653,6 +10767,9 @@ _PLAN_ASSUMPTION_FIELDS = (
     "rental_taxable_pct",
     "rental_income_end_age",
     "effective_rental_income_monthly_usd",
+    "ltc_enabled",
+    "ltc_annual_cost",
+    "ltc_duration_years",
 )
 
 _PLAN_PERSON_FIELDS = (
@@ -10668,6 +10785,7 @@ _PLAN_PERSON_FIELDS = (
     "ss_claim_age",
     "ss_monthly_benefit",
     "pre_medicare_health_monthly",
+    "medicare_monthly",
 )
 
 
