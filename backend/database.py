@@ -55,8 +55,20 @@ CREATE TABLE IF NOT EXISTS accounts (
 CREATE TABLE IF NOT EXISTS categories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
-    is_income INTEGER NOT NULL DEFAULT 0
+    is_income INTEGER NOT NULL DEFAULT 0,
+    rollover_enabled INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS budget_rollover_resets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    category_id INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    reset_at TEXT NOT NULL,
+    FOREIGN KEY (category_id) REFERENCES categories (id) ON DELETE CASCADE,
+    UNIQUE (category_id, month)
+);
+CREATE INDEX IF NOT EXISTS idx_budget_rollover_resets_cat_month
+    ON budget_rollover_resets (category_id, month);
 
 CREATE TABLE IF NOT EXISTS category_rules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -718,6 +730,14 @@ def _migrate_rental_config_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE rental_config ADD COLUMN property_address TEXT DEFAULT NULL")
 
 
+def _migrate_categories_rollover(conn: sqlite3.Connection) -> None:
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(categories)")}
+    if "rollover_enabled" not in columns:
+        conn.execute(
+            "ALTER TABLE categories ADD COLUMN rollover_enabled INTEGER NOT NULL DEFAULT 0"
+        )
+
+
 def init_db(seed_users: bool = True) -> None:
     """Create all tables (if they do not already exist), run migrations, and seed default categories.
 
@@ -727,6 +747,7 @@ def init_db(seed_users: bool = True) -> None:
     """
     with get_db() as conn:
         conn.executescript(SCHEMA)
+        _migrate_categories_rollover(conn)
         _migrate_accounts_type_check(conn)
         _migrate_accounts_aliases(conn)
         _migrate_accounts_tax_treatment(conn)

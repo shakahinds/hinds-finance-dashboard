@@ -358,12 +358,86 @@ class HoldingOut(BaseModel):
 class BudgetIn(BaseModel):
     category_id: int
     month: str = Field(description="YYYY-MM")
-    amount: float
+    amount: float = Field(..., ge=0, allow_inf_nan=False)
 
 
 class BudgetOut(BudgetIn):
     id: int
     category_name: Optional[str] = None
+
+
+class BudgetRolloverPatch(BaseModel):
+    rollover_enabled: bool
+
+
+class BudgetRolloverOut(BaseModel):
+    category_id: int
+    category_name: str
+    rollover_enabled: bool
+
+
+_BUDGET_MONTH_PATTERN = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
+
+
+class BudgetRolloverResetIn(BaseModel):
+    category_id: int
+    month: str = Field(..., pattern=_BUDGET_MONTH_PATTERN, description="YYYY-MM")
+
+
+class BudgetRolloverResetOut(BaseModel):
+    category_id: int
+    category_name: str
+    month: str
+    rollover_reset: bool
+
+
+class BudgetCopyPreviousIn(BaseModel):
+    month: str = Field(..., pattern=_BUDGET_MONTH_PATTERN, description="YYYY-MM")
+    overwrite: bool = True
+
+
+class BudgetCopyPreviousOut(BaseModel):
+    month: str
+    source_month: str
+    copied_count: int
+    overwrite: bool
+
+
+class BudgetEnvelopeCategoryOut(BaseModel):
+    category_id: int
+    category_name: str
+    rollover_enabled: bool
+    budgeted: float
+    is_inherited: bool
+    inherited_from_month: Optional[str] = None
+    rollover: float
+    rollover_reset: bool
+    available: float
+    actual: float
+    remaining: float
+    over: bool
+    progress_pct: float
+
+
+class BudgetEnvelopeTotalsOut(BaseModel):
+    budgeted: float
+    rollover: float
+    available: float
+    actual: float
+    remaining: float
+    over: bool
+    progress_pct: float
+
+
+class BudgetSummaryOut(BaseModel):
+    month: str
+    previous_month: str
+    has_saved_budgets: bool
+    inherited_from_month: Optional[str] = None
+    can_copy_from_previous: bool
+    copy_source_month: Optional[str] = None
+    categories: list[BudgetEnvelopeCategoryOut]
+    totals: BudgetEnvelopeTotalsOut
 
 
 class NetWorthSnapshotIn(BaseModel):
@@ -4163,6 +4237,356 @@ def create_or_update_budget(budget: BudgetIn, conn: sqlite3.Connection = Depends
         (budget.category_id, budget.month),
     ).fetchone()
     return BudgetOut(**row_to_dict(row))
+
+
+def _month_index(month: str) -> int:
+    return int(month[:4]) * 12 + int(month[5:7]) - 1
+
+
+def _effective_budget(
+    saved_by_cat: dict[int, list[tuple[str, float]]], cat_id: int, month: str
+) -> tuple[float, bool, Optional[str]]:
+    """Return (amount, is_inherited, inherited_from_month) for (cat_id, month)."""
+    latest_prior: Optional[tuple[str, float]] = None
+    for saved_month, amount in saved_by_cat.get(cat_id, ()):
+        if saved_month == month:
+            return amount, False, None
+        if saved_month < month:
+            latest_prior = (saved_month, amount)
+        else:
+            break
+    if latest_prior is not None and latest_prior[1] > 0:
+        return latest_prior[1], True, latest_prior[0]
+    return 0.0, False, None
+
+
+def _envelope_over_and_progress(
+    available: float, actual: float, remaining: float, has_envelope: bool
+) -> tuple[bool, float]:
+    if not has_envelope:
+        return False, 0.0
+    over = remaining < 0
+    if available <= 0:
+        return over, 100.0 if over else 0.0
+    return over, round(max(0.0, min((actual / available) * 100.0, 100.0)), 1) + 0.0
+
+
+def _load_non_income_categories_and_budgets(
+    conn: sqlite3.Connection, max_month: str
+) -> tuple[list[sqlite3.Row], dict[int, list[tuple[str, float]]]]:
+    categories = conn.execute(
+        """
+        SELECT id, name, rollover_enabled
+        FROM categories
+        WHERE is_income = 0
+        ORDER BY name COLLATE NOCASE, name
+        """
+    ).fetchall()
+    saved_by_cat: dict[int, list[tuple[str, float]]] = {}
+    if categories:
+        rows = conn.execute(
+            """
+            SELECT b.category_id, b.month, b.amount
+            FROM budgets b
+            JOIN categories c ON c.id = b.category_id
+            WHERE c.is_income = 0 AND b.month <= ?
+            ORDER BY b.category_id, b.month
+            """,
+            (max_month,),
+        ).fetchall()
+        for r in rows:
+            saved_by_cat.setdefault(r["category_id"], []).append((r["month"], _cents(r["amount"])))
+    return categories, saved_by_cat
+
+
+def _previous_month_copy_targets(
+    categories: list[sqlite3.Row],
+    saved_by_cat: dict[int, list[tuple[str, float]]],
+    prev_month: str,
+) -> tuple[list[tuple[int, float]], Optional[str]]:
+    targets: list[tuple[int, float]] = []
+    source_months: list[str] = []
+    for cat in categories:
+        cat_id = cat["id"]
+        amount, is_inherited, src = _effective_budget(saved_by_cat, cat_id, prev_month)
+        if amount > 0:
+            targets.append((cat_id, amount))
+            source_months.append(src if is_inherited and src is not None else prev_month)
+    return targets, (max(source_months) if source_months else None)
+
+
+@app.get("/api/budgets/summary", response_model=BudgetSummaryOut)
+def get_budget_summary(
+    month: str = Query(..., pattern=_MONTH_PATTERN, description="YYYY-MM"),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    prev_month = _shift_month(month, -1)
+    categories, saved_by_cat = _load_non_income_categories_and_budgets(conn, month)
+
+    resets_by_cat: dict[int, list[str]] = {}
+    if categories:
+        reset_rows = conn.execute(
+            """
+            SELECT r.category_id, r.month
+            FROM budget_rollover_resets r
+            JOIN categories c ON c.id = r.category_id
+            WHERE c.is_income = 0 AND r.month <= ?
+            ORDER BY r.category_id, r.month
+            """,
+            (month,),
+        ).fetchall()
+        for r in reset_rows:
+            resets_by_cat.setdefault(r["category_id"], []).append(r["month"])
+
+    # Determine start month per rollover-enabled category and earliest DB query bound.
+    start_month_by_cat: dict[int, str] = {}
+    earliest_needed = month
+    for cat in categories:
+        cat_id = cat["id"]
+        if not cat["rollover_enabled"]:
+            continue
+        reset_months = resets_by_cat.get(cat_id, [])
+        if month in reset_months:
+            continue
+        first_pos = next((m for m, amt in saved_by_cat.get(cat_id, ()) if amt > 0), None)
+        if first_pos is None or first_pos >= month:
+            continue
+        latest_reset = reset_months[-1] if reset_months else None
+        start_month = (
+            max(first_pos, latest_reset)
+            if latest_reset is not None and latest_reset < month
+            else first_pos
+        )
+        start_month_by_cat[cat_id] = start_month
+        if start_month < earliest_needed:
+            earliest_needed = start_month
+
+    rates = _fx_rate_map(conn)
+    tx_rows = conn.execute(
+        """
+        SELECT t.date, t.category, t.amount, a.type AS account_type, a.currency
+        FROM transactions t
+        JOIN accounts a ON a.id = t.account_id
+        WHERE t.date >= ? AND t.date < ?
+        """,
+        (f"{earliest_needed}-01", f"{month}-32"),
+    ).fetchall()
+    raw_spent: dict[tuple[str, str], float] = {}
+    latest_tx_month_by_cat_name: dict[str, str] = {}
+    for r in tx_rows:
+        cat_name = r["category"]
+        if not cat_name:
+            continue
+        tx_month = r["date"][:7]
+        cur = r["currency"] or "USD"
+        amt_usd = _convert_usd(r["amount"], cur, rates)
+        spent_usd = amt_usd if r["account_type"] == "credit" else -amt_usd
+        key = (tx_month, cat_name)
+        raw_spent[key] = raw_spent.get(key, 0.0) + spent_usd
+        if tx_month <= prev_month:
+            prev_latest = latest_tx_month_by_cat_name.get(cat_name)
+            if prev_latest is None or tx_month > prev_latest:
+                latest_tx_month_by_cat_name[cat_name] = tx_month
+    spent_by_month_cat = {k: _cents(v) for k, v in raw_spent.items()}
+
+    has_saved_budgets = False
+    inherited_sources: list[str] = []
+    rows_out: list[BudgetEnvelopeCategoryOut] = []
+
+    tot_budgeted = 0.0
+    tot_rollover = 0.0
+    tot_actual = 0.0
+
+    for cat in categories:
+        cat_id = cat["id"]
+        cat_name = cat["name"]
+        rollover_enabled = bool(cat["rollover_enabled"])
+        reset_months = resets_by_cat.get(cat_id, [])
+        rollover_reset = month in reset_months
+
+        if any(m == month for m, _ in saved_by_cat.get(cat_id, ())):
+            has_saved_budgets = True
+
+        budgeted, is_inherited, inherited_from = _effective_budget(saved_by_cat, cat_id, month)
+        if is_inherited and inherited_from is not None:
+            inherited_sources.append(inherited_from)
+
+        rollover = 0.0
+        if rollover_enabled and not rollover_reset and cat_id in start_month_by_cat:
+            start_month = start_month_by_cat[cat_id]
+            last_budget_month = max(
+                (m for m, _ in saved_by_cat.get(cat_id, ()) if m <= prev_month),
+                default=start_month,
+            )
+            last_tx_month = latest_tx_month_by_cat_name.get(cat_name, start_month)
+            last_active_month = min(prev_month, max(start_month, last_budget_month, last_tx_month))
+
+            carry = 0.0
+            k = start_month
+            while k <= last_active_month:
+                b_k, _, _ = _effective_budget(saved_by_cat, cat_id, k)
+                s_k = spent_by_month_cat.get((k, cat_name), 0.0)
+                carry = _cents(b_k + carry - s_k)
+                k = _shift_month(k, 1)
+
+            if last_active_month < prev_month:
+                tail_months = _month_index(prev_month) - _month_index(last_active_month)
+                b_tail, _, _ = _effective_budget(saved_by_cat, cat_id, prev_month)
+                carry = _cents(carry + tail_months * b_tail)
+            rollover = carry
+
+        available = _cents(budgeted + rollover)
+        actual = spent_by_month_cat.get((month, cat_name), 0.0)
+        remaining = _cents(available - actual)
+        has_envelope = (budgeted > 0) or (rollover != 0)
+        over, progress_pct = _envelope_over_and_progress(available, actual, remaining, has_envelope)
+
+        tot_budgeted += budgeted
+        tot_rollover += rollover
+        tot_actual += actual
+
+        rows_out.append(
+            BudgetEnvelopeCategoryOut(
+                category_id=cat_id,
+                category_name=cat_name,
+                rollover_enabled=rollover_enabled,
+                budgeted=budgeted,
+                is_inherited=is_inherited,
+                inherited_from_month=inherited_from,
+                rollover=rollover,
+                rollover_reset=rollover_reset,
+                available=available,
+                actual=actual,
+                remaining=remaining,
+                over=over,
+                progress_pct=progress_pct,
+            )
+        )
+
+    tot_budgeted = _cents(tot_budgeted)
+    tot_rollover = _cents(tot_rollover)
+    tot_available = _cents(tot_budgeted + tot_rollover)
+    tot_actual = _cents(tot_actual)
+    tot_remaining = _cents(tot_available - tot_actual)
+    tot_has_envelope = (tot_budgeted > 0) or (tot_rollover != 0)
+    tot_over, tot_progress_pct = _envelope_over_and_progress(
+        tot_available, tot_actual, tot_remaining, tot_has_envelope
+    )
+
+    copy_targets, copy_source_month = _previous_month_copy_targets(
+        categories, saved_by_cat, prev_month
+    )
+
+    return BudgetSummaryOut(
+        month=month,
+        previous_month=prev_month,
+        has_saved_budgets=has_saved_budgets,
+        inherited_from_month=max(inherited_sources) if inherited_sources else None,
+        can_copy_from_previous=bool(copy_targets),
+        copy_source_month=copy_source_month,
+        categories=rows_out,
+        totals=BudgetEnvelopeTotalsOut(
+            budgeted=tot_budgeted,
+            rollover=tot_rollover,
+            available=tot_available,
+            actual=tot_actual,
+            remaining=tot_remaining,
+            over=tot_over,
+            progress_pct=tot_progress_pct,
+        ),
+    )
+
+
+@app.patch("/api/budgets/rollover/{category_id}", response_model=BudgetRolloverOut)
+def update_budget_rollover(
+    category_id: int,
+    body: BudgetRolloverPatch,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    category = conn.execute(
+        "SELECT id, name, is_income FROM categories WHERE id = ?",
+        (category_id,),
+    ).fetchone()
+    if category is None:
+        raise HTTPException(status_code=404, detail="Category not found")
+    if category["is_income"]:
+        raise HTTPException(status_code=400, detail="Income categories cannot use budget rollover")
+    conn.execute(
+        "UPDATE categories SET rollover_enabled = ? WHERE id = ?",
+        (int(body.rollover_enabled), category_id),
+    )
+    return BudgetRolloverOut(
+        category_id=category["id"],
+        category_name=category["name"],
+        rollover_enabled=body.rollover_enabled,
+    )
+
+
+@app.post("/api/budgets/rollover/reset", response_model=BudgetRolloverResetOut)
+def reset_budget_rollover(
+    body: BudgetRolloverResetIn,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    category = conn.execute(
+        "SELECT id, name, is_income FROM categories WHERE id = ?",
+        (body.category_id,),
+    ).fetchone()
+    if category is None:
+        raise HTTPException(status_code=404, detail="Category not found")
+    if category["is_income"]:
+        raise HTTPException(status_code=400, detail="Income categories cannot use budget rollover")
+    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn.execute(
+        """
+        INSERT INTO budget_rollover_resets (category_id, month, reset_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT (category_id, month) DO UPDATE SET reset_at = excluded.reset_at
+        """,
+        (body.category_id, body.month, now_utc),
+    )
+    return BudgetRolloverResetOut(
+        category_id=category["id"],
+        category_name=category["name"],
+        month=body.month,
+        rollover_reset=True,
+    )
+
+
+@app.post("/api/budgets/copy-previous", response_model=BudgetCopyPreviousOut)
+def copy_previous_month_budgets(
+    body: BudgetCopyPreviousIn,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    prev_month = _shift_month(body.month, -1)
+    categories, saved_by_cat = _load_non_income_categories_and_budgets(conn, prev_month)
+    targets, source_month = _previous_month_copy_targets(categories, saved_by_cat, prev_month)
+    if not targets or source_month is None:
+        raise HTTPException(status_code=400, detail="No previous month budgets found to copy")
+
+    copied_count = 0
+    if body.overwrite:
+        sql = """
+            INSERT INTO budgets (category_id, month, amount)
+            VALUES (?, ?, ?)
+            ON CONFLICT (category_id, month) DO UPDATE SET amount = excluded.amount
+        """
+    else:
+        sql = """
+            INSERT INTO budgets (category_id, month, amount)
+            VALUES (?, ?, ?)
+            ON CONFLICT (category_id, month) DO NOTHING
+        """
+    for cat_id, amount in targets:
+        cursor = conn.execute(sql, (cat_id, body.month, amount))
+        if cursor.rowcount > 0:
+            copied_count += cursor.rowcount
+
+    return BudgetCopyPreviousOut(
+        month=body.month,
+        source_month=source_month,
+        copied_count=copied_count,
+        overwrite=body.overwrite,
+    )
 
 
 # ---------------------------------------------------------------------------
