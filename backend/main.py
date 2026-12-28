@@ -20,7 +20,7 @@ from contextlib import asynccontextmanager, closing
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal, NamedTuple, Optional
+from typing import Any, Literal, NamedTuple, Optional
 
 import openpyxl
 import pdfplumber
@@ -8972,6 +8972,7 @@ _MAX_PAYOFF_MONTHS = 1200
 class TrackerSettingsPatch(BaseModel):
     monthly_spending_override: Optional[float] = None
     excluded_cash_account_ids: Optional[list[int]] = None
+    excluded_account_ids: Optional[list[int]] = None
     include_credit_cards: Optional[bool] = None
 
 
@@ -9011,6 +9012,7 @@ def _compute_emergency_fund(
     conn: sqlite3.Connection,
     manual_monthly_spending: Optional[float],
     excluded_ids: set[int],
+    as_of: Optional[date] = None,
 ) -> dict:
     rates = _fx_rate_map(conn)
     acct_rows = conn.execute(
@@ -9087,7 +9089,7 @@ def _compute_emergency_fund(
                 }
             )
 
-    today = date.today()
+    today = as_of if as_of is not None else date.today()
     current_month = f"{today.year:04d}-{today.month:02d}"
     window_start = _shift_month(current_month, -6)
     window_end = _shift_month(current_month, -1)
@@ -9389,13 +9391,18 @@ def patch_networth_tracker_settings(
             )
         include_cc = payload.include_credit_cards
 
-    if "excluded_cash_account_ids" in fields:
-        if payload.excluded_cash_account_ids is None:
+    if "excluded_cash_account_ids" in fields or "excluded_account_ids" in fields:
+        raw_excluded = (
+            payload.excluded_cash_account_ids
+            if "excluded_cash_account_ids" in fields
+            else payload.excluded_account_ids
+        )
+        if raw_excluded is None:
             raise HTTPException(
                 status_code=422,
                 detail="excluded_cash_account_ids must be a list of account IDs",
             )
-        deduped_ids = sorted(set(payload.excluded_cash_account_ids))
+        deduped_ids = sorted(set(raw_excluded))
         if deduped_ids:
             placeholders = ",".join("?" for _ in deduped_ids)
             found_rows = conn.execute(
@@ -10121,3 +10128,1647 @@ def put_checkin_dismissal(
     else:
         conn.execute("DELETE FROM checkin_dismissals WHERE month = ?", (payload.month,))
     return {"month": payload.month, "dismissed": payload.dismissed}
+
+
+# ---------------------------------------------------------------------------
+# Spec 022: Plan Coach (automatic checks and suggestions)
+# ---------------------------------------------------------------------------
+
+_IRS_401K_LIMIT_2026 = 24_500.0
+_IRS_401K_CATCHUP_50_2026 = 8_000.0
+_IRS_401K_CATCHUP_60_63_2026 = 11_250.0
+_IRS_IRA_LIMIT_2026 = 7_500.0
+_IRS_IRA_CATCHUP_50_2026 = 1_100.0
+
+_COACH_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+_COACH_RULE_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_:-]{0,119}$")
+_COACH_401K_NAME_RE = re.compile(r"401|403|457|\btsp\b", re.I)
+
+_COACH_DOMAIN_LABELS: dict[str, str] = {
+    "retirement_tax": "Retirement & Tax",
+    "investments": "Investments",
+    "cash_flow": "Cash Flow & Budget",
+    "debt": "Debt",
+}
+_COACH_DOMAIN_ORDER: dict[str, int] = {
+    "retirement_tax": 0,
+    "investments": 1,
+    "cash_flow": 2,
+    "debt": 3,
+}
+_COACH_SEVERITY_RANK: dict[str, int] = {
+    "action": 0,
+    "opportunity": 1,
+    "info": 2,
+}
+_COACH_SEVERITY_LABEL: dict[str, Literal["Action", "Opportunity", "Info"]] = {
+    "action": "Action",
+    "opportunity": "Opportunity",
+    "info": "Info",
+}
+
+_MUNI_SYMBOLS = {
+    "MUB",
+    "VTEB",
+    "VTEAX",
+    "TFI",
+    "HYD",
+    "SUB",
+    "VWITX",
+    "VMLTX",
+    "SHM",
+}
+_MUNI_KEYWORDS = ("municipal", "muni ", "tax-exempt", "tax exempt")
+
+_CASH_EQUIV_SYMBOLS = {
+    "VMFXX",
+    "SPAXX",
+    "FDRXX",
+    "SWVXX",
+    "SPRXX",
+    "VUSXX",
+    "FZFXX",
+    "SNSXX",
+    "CORE",
+    "CASH",
+    "USD",
+    "MMF",
+    "FCASH",
+    "QACDS",
+}
+_CASH_EQUIV_KEYWORDS = (
+    "money market",
+    "settlement fund",
+    "cash sweep",
+    "federal money",
+    "treasury money",
+)
+
+_TAX_INEFFICIENT_FUND_SYMBOLS = {
+    # Bonds
+    "BND",
+    "AGG",
+    "VBTLX",
+    "FXNAX",
+    "FTBFX",
+    "SCHZ",
+    "TLT",
+    "IEF",
+    "SHY",
+    "TIP",
+    "VTIP",
+    "SCHP",
+    "LQD",
+    "HYG",
+    "JNK",
+    "VCIT",
+    "VCSH",
+    "BSV",
+    "BIV",
+    "BLV",
+    "BNDX",
+    "PIMIX",
+    "DODIX",
+    "SGOV",
+    "BIL",
+    "USFR",
+    # REIT ETFs/funds
+    "VNQ",
+    "VGSLX",
+    "SCHH",
+    "IYR",
+    "XLRE",
+    # High-dividend / income ETFs/funds
+    "JEPI",
+    "JEPQ",
+    "QYLD",
+    "XYLD",
+    "RYLD",
+    "DIVO",
+    "SCHD",
+    "VYM",
+    "VHYAX",
+    "HDV",
+    "SPYD",
+    "DVY",
+    "SDY",
+    "VIG",
+    "DGRO",
+    "PFF",
+    "PGX",
+}
+_TAX_INEFFICIENT_STOCK_SYMBOLS = {
+    "O",
+    "AMT",
+    "PLD",
+    "SPG",
+    "EQIX",
+    "PSA",
+    "DLR",
+    "WELL",
+    "VICI",
+    "MAIN",
+    "ARCC",
+}
+_TAX_INEFFICIENT_SYMBOLS = _TAX_INEFFICIENT_FUND_SYMBOLS | _TAX_INEFFICIENT_STOCK_SYMBOLS
+_TAX_INEFFICIENT_KEYWORDS = (
+    "bond",
+    "fixed income",
+    "treasury",
+    "corporate debt",
+    "high yield",
+    "reit",
+    "real estate",
+    "high dividend",
+    "dividend yield",
+    "equity premium income",
+    "covered call",
+    "income fund",
+    "preferred stock",
+    "inflation-protected",
+)
+
+_TAX_EFFICIENT_INDEX_SYMBOLS = {
+    "VOO",
+    "SPY",
+    "IVV",
+    "SPLG",
+    "VFIAX",
+    "FXAIX",
+    "SWPPX",
+    "VTI",
+    "VTSAX",
+    "ITOT",
+    "SCHB",
+    "FSKAX",
+    "SWTSX",
+    "VXUS",
+    "VTIAX",
+    "IXUS",
+    "SCHF",
+    "FSPSX",
+    "VEA",
+    "VWO",
+    "IEMG",
+    "VT",
+    "VTWAX",
+    "QQQ",
+    "QQQM",
+    "VUG",
+    "VTV",
+    "SCHX",
+    "SCHG",
+}
+_TAX_EFFICIENT_INDEX_KEYWORDS = (
+    "s&p 500",
+    "total stock",
+    "total market",
+    "500 index",
+    "international stock",
+    "developed markets",
+    "emerging markets",
+    "index",
+)
+
+_SINGLE_STOCK_EXCLUDED_SYMBOLS = (
+    _CASH_EQUIV_SYMBOLS
+    | _TAX_EFFICIENT_INDEX_SYMBOLS
+    | _MUNI_SYMBOLS
+    | _TAX_INEFFICIENT_FUND_SYMBOLS
+)
+_SINGLE_STOCK_EXCLUDED_KEYWORDS = (
+    "etf",
+    "index",
+    "fund",
+    "target date",
+    "target retirement",
+    "money market",
+    "settlement",
+    "bond",
+    "treasury",
+    "municipal",
+    "s&p 500",
+    "total stock",
+    "total market",
+)
+
+
+class PlanCoachJumpOut(BaseModel):
+    tab: Literal[
+        "home",
+        "spending",
+        "budget",
+        "networth",
+        "investments",
+        "rental",
+        "retirement",
+        "backup",
+    ]
+    section_id: Optional[str] = None
+    label: str
+    account_id: Optional[int] = None
+    month: Optional[str] = None
+
+
+class PlanCoachItemOut(BaseModel):
+    rule_key: str
+    rule_type: Literal[
+        "retirement_contrib_room",
+        "roth_conversion_window",
+        "asset_location",
+        "single_stock_concentration",
+        "cash_drag",
+        "budget_overrun",
+        "emergency_fund_low",
+        "high_apr_debt",
+    ]
+    domain: Literal["retirement_tax", "investments", "cash_flow", "debt"]
+    domain_label: str
+    severity: Literal["action", "opportunity", "info"]
+    severity_label: Literal["Action", "Opportunity", "Info", "Passing"]
+    state: Literal["active", "dismissed", "snoozed", "passing"]
+    has_data: bool = True
+    snoozed_until: Optional[str] = None
+    title: str
+    explanation: str
+    impact_usd: Optional[float] = None
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    jump: PlanCoachJumpOut
+
+
+class PlanCoachSummaryOut(BaseModel):
+    active_count: int
+    action_count: int
+    opportunity_count: int
+    info_count: int
+    dismissed_count: int
+    snoozed_count: int
+    passing_count: int
+
+
+class PlanCoachOut(BaseModel):
+    as_of: str
+    summary: PlanCoachSummaryOut
+    active: list[PlanCoachItemOut]
+    dismissed: list[PlanCoachItemOut]
+    passing: list[PlanCoachItemOut]
+
+
+class PlanCoachRuleActionIn(BaseModel):
+    action: Literal["dismiss", "snooze"]
+    as_of: Optional[str] = Field(
+        None,
+        description=(
+            "Optional YYYY-MM-DD reference date for computing the 90-day "
+            "snooze window; defaults to today"
+        ),
+    )
+
+
+class PlanCoachRuleStateOut(BaseModel):
+    rule_key: str
+    status: Literal["dismissed", "snoozed"]
+    snoozed_until: Optional[str] = None
+    updated_at: str
+
+
+def _parse_coach_date(raw: Optional[str], field_name: str = "as_of") -> date:
+    if raw is None:
+        return date.today()
+    s = raw.strip()
+    if not _COACH_DATE_RE.match(s):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid {field_name} date {raw!r}; expected YYYY-MM-DD",
+        )
+    try:
+        return datetime.strptime(s, "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid {field_name} calendar date {raw!r}",
+        ) from exc
+
+
+def _validate_coach_rule_key(rule_key: str) -> str:
+    key = rule_key.strip()
+    if not _COACH_RULE_KEY_RE.match(key):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Invalid rule_key {rule_key!r}; expected lowercase ASCII slug "
+                "with optional ':', '-', or '_'"
+            ),
+        )
+    return key
+
+
+def _coach_slug(raw: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", raw.lower()).strip("-")
+    return slug or "item"
+
+
+def _coach_money(value: float) -> str:
+    rounded = round(float(value))
+    if rounded < 0:
+        return f"-${abs(rounded):,d}"
+    return f"${rounded:,d}"
+
+
+def _coach_pct(value: float) -> str:
+    return f"{float(value):.1f}%"
+
+
+def _coach_active_item(
+    *,
+    rule_key: str,
+    rule_type: Any,
+    domain: Any,
+    severity: Literal["action", "opportunity", "info"],
+    title: str,
+    explanation: str,
+    impact_usd: Optional[float],
+    metrics: dict[str, Any],
+    jump: PlanCoachJumpOut,
+) -> PlanCoachItemOut:
+    return PlanCoachItemOut(
+        rule_key=rule_key,
+        rule_type=rule_type,
+        domain=domain,
+        domain_label=_COACH_DOMAIN_LABELS[domain],
+        severity=severity,
+        severity_label=_COACH_SEVERITY_LABEL[severity],
+        state="active",
+        has_data=True,
+        snoozed_until=None,
+        title=title,
+        explanation=explanation,
+        impact_usd=impact_usd,
+        metrics=metrics,
+        jump=jump,
+    )
+
+
+def _coach_passing_item(
+    *,
+    rule_key: str,
+    rule_type: Any,
+    domain: Any,
+    has_data: bool,
+    title: str,
+    explanation: str,
+    jump: PlanCoachJumpOut,
+    metrics: Optional[dict[str, Any]] = None,
+) -> PlanCoachItemOut:
+    return PlanCoachItemOut(
+        rule_key=rule_key,
+        rule_type=rule_type,
+        domain=domain,
+        domain_label=_COACH_DOMAIN_LABELS[domain],
+        severity="info",
+        severity_label="Passing",
+        state="passing",
+        has_data=has_data,
+        snoozed_until=None,
+        title=title,
+        explanation=explanation,
+        impact_usd=None,
+        metrics=metrics or {},
+        jump=jump,
+    )
+
+
+def _classify_holding_tax_efficiency(symbol: Optional[str], description: Optional[str]) -> str:
+    symbol_up = (symbol or "").strip().upper()
+    desc_low = (description or "").strip().lower()
+    if symbol_up in _MUNI_SYMBOLS or any(kw in desc_low for kw in _MUNI_KEYWORDS):
+        return "tax_efficient_muni"
+    if symbol_up in _CASH_EQUIV_SYMBOLS or any(kw in desc_low for kw in _CASH_EQUIV_KEYWORDS):
+        return "cash_equivalent"
+    if symbol_up in _TAX_INEFFICIENT_SYMBOLS or any(
+        kw in desc_low for kw in _TAX_INEFFICIENT_KEYWORDS
+    ):
+        return "tax_inefficient"
+    if symbol_up in _TAX_EFFICIENT_INDEX_SYMBOLS or any(
+        kw in desc_low for kw in _TAX_EFFICIENT_INDEX_KEYWORDS
+    ):
+        return "tax_efficient_index"
+    return "other_equity"
+
+
+def _is_diversified_or_cash_holding(symbol: Optional[str], description: Optional[str]) -> bool:
+    symbol_up = (symbol or "").strip().upper()
+    desc_low = (description or "").strip().lower()
+    if symbol_up in _SINGLE_STOCK_EXCLUDED_SYMBOLS:
+        return True
+    return any(kw in desc_low for kw in _SINGLE_STOCK_EXCLUDED_KEYWORDS)
+
+
+def _latest_holdings_usd(conn: sqlite3.Connection, rates: dict[str, float]) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT h.account_id, a.name AS account_name, a.type AS account_type,
+               a.tax_treatment, a.currency, h.symbol, h.description,
+               h.shares, h.price, h.value, h.as_of_date
+        FROM holdings h
+        JOIN accounts a ON a.id = h.account_id
+        JOIN (
+            SELECT account_id, MAX(as_of_date) AS max_date
+            FROM holdings
+            GROUP BY account_id
+        ) latest
+          ON latest.account_id = h.account_id AND latest.max_date = h.as_of_date
+        WHERE a.type IN ('investment', 'retirement', '529')
+        ORDER BY h.account_id ASC, h.symbol ASC
+        """
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        raw_val = r["value"]
+        if raw_val is not None:
+            native_val = float(raw_val)
+        elif r["shares"] is not None and r["price"] is not None:
+            native_val = float(r["shares"]) * float(r["price"])
+        else:
+            continue
+        if native_val <= 0:
+            continue
+        cur = r["currency"] or "USD"
+        usd_val = _convert_usd(native_val, cur, rates)
+        if usd_val <= 0:
+            continue
+        out.append(
+            {
+                "account_id": int(r["account_id"]),
+                "account_name": r["account_name"],
+                "account_type": r["account_type"],
+                "tax_treatment": r["tax_treatment"],
+                "symbol": (r["symbol"] or "").strip().upper(),
+                "description": r["description"] or "",
+                "usd_value": usd_val,
+                "as_of_date": r["as_of_date"],
+            }
+        )
+    return out
+
+
+def _invested_portfolio_usd(
+    conn: sqlite3.Connection,
+    holdings: list[dict[str, Any]],
+    rates: dict[str, float],
+) -> float:
+    holdings_sum_by_acct: dict[int, float] = {}
+    for h in holdings:
+        aid = h["account_id"]
+        holdings_sum_by_acct[aid] = holdings_sum_by_acct.get(aid, 0.0) + h["usd_value"]
+
+    acct_rows = conn.execute(
+        """
+        SELECT a.id, a.type, a.currency,
+               (SELECT n.balance FROM net_worth_snapshots n
+                WHERE n.account_id = a.id ORDER BY n.month DESC LIMIT 1) AS balance
+        FROM accounts a
+        WHERE a.type IN ('investment', 'retirement', '529')
+        """
+    ).fetchall()
+    breakdowns = _contribution_source_breakdowns(conn)
+
+    total = 0.0
+    for a in acct_rows:
+        aid = int(a["id"])
+        if holdings_sum_by_acct.get(aid, 0.0) > 0:
+            total += holdings_sum_by_acct[aid]
+            continue
+        cur = a["currency"] or "USD"
+        if a["type"] == "retirement" and breakdowns.get(aid):
+            src_total = sum(_convert_usd(float(s["balance"]), cur, rates) for s in breakdowns[aid])
+            if src_total > 0:
+                total += src_total
+            continue
+        if a["balance"] is not None:
+            bal_usd = _convert_usd(float(a["balance"]), cur, rates)
+            if bal_usd > 0:
+                total += bal_usd
+    return _cents(total)
+
+
+def _coach_eval_retirement_contrib_room(
+    *,
+    as_of: date,
+    people: list[dict],
+    buckets: RetirementAccountsOut,
+    active_out: list[PlanCoachItemOut],
+    passing_out: list[PlanCoachItemOut],
+) -> None:
+    jump = PlanCoachJumpOut(tab="retirement", section_id="ret-people", label="Adjust Contributions")
+    if not people:
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="retirement_contrib_room",
+                rule_type="retirement_contrib_room",
+                domain="retirement_tax",
+                has_data=False,
+                title="401(k) / IRA contribution room",
+                explanation=(
+                    "Save your retirement plan with household members to check for unused "
+                    "2026 tax-advantaged contribution room."
+                ),
+                jump=jump,
+            )
+        )
+        return
+
+    names = [p["name"] for p in people]
+    working_people = [p for p in people if (as_of.year - p["birth_year"]) <= p["retirement_age"]]
+    if not working_people:
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="retirement_contrib_room",
+                rule_type="retirement_contrib_room",
+                domain="retirement_tax",
+                has_data=True,
+                title="401(k) / IRA contribution room",
+                explanation="All household members are past their target retirement age.",
+                jump=jump,
+            )
+        )
+        return
+
+    for p in working_people:
+        age = as_of.year - p["birth_year"]
+        matched_accounts = [
+            a for a in buckets.accounts if _match_person(a.owner, names) == p["name"]
+        ]
+        has_401k_plan = (p["contrib_pretax_monthly"] > 0) or any(
+            bool(_COACH_401K_NAME_RE.search(a.name)) or bool(a.sources) for a in matched_accounts
+        )
+        if has_401k_plan:
+            plan_kind = "401(k)"
+            if 60 <= age <= 63:
+                cap = _IRS_401K_LIMIT_2026 + _IRS_401K_CATCHUP_60_63_2026
+            elif age >= 50:
+                cap = _IRS_401K_LIMIT_2026 + _IRS_401K_CATCHUP_50_2026
+            else:
+                cap = _IRS_401K_LIMIT_2026
+        else:
+            plan_kind = "IRA"
+            cap = _IRS_IRA_LIMIT_2026 + (_IRS_IRA_CATCHUP_50_2026 if age >= 50 else 0.0)
+
+        annual_contrib = round((p["contrib_pretax_monthly"] + p["contrib_roth_monthly"]) * 12.0, 2)
+        unused_room = round(cap - annual_contrib, 2)
+        slug = _coach_slug(p["name"])
+        rule_key = f"retirement_contrib_room:{slug}"
+        metrics = {
+            "person": p["name"],
+            "age": age,
+            "plan_kind": plan_kind,
+            "annual_contrib_usd": annual_contrib,
+            "annual_limit_usd": cap,
+            "unused_room_usd": max(0.0, unused_room),
+        }
+        if unused_room >= 500.0:
+            active_out.append(
+                _coach_active_item(
+                    rule_key=rule_key,
+                    rule_type="retirement_contrib_room",
+                    domain="retirement_tax",
+                    severity="opportunity",
+                    title=f"{p['name']} has {_coach_money(unused_room)} unused {plan_kind} room",
+                    explanation=(
+                        f"{p['name']} (age {age}) is contributing {_coach_money(annual_contrib)}/yr "
+                        f"against the 2026 IRS {plan_kind} limit of {_coach_money(cap)}, leaving "
+                        f"{_coach_money(unused_room)} of unused tax-advantaged space."
+                    ),
+                    impact_usd=unused_room,
+                    metrics=metrics,
+                    jump=jump,
+                )
+            )
+        else:
+            passing_out.append(
+                _coach_passing_item(
+                    rule_key=rule_key,
+                    rule_type="retirement_contrib_room",
+                    domain="retirement_tax",
+                    has_data=True,
+                    title=f"{p['name']} {plan_kind} contributions on track",
+                    explanation=(
+                        f"{p['name']} (age {age}) is contributing {_coach_money(annual_contrib)}/yr "
+                        f"against the 2026 IRS {plan_kind} limit of {_coach_money(cap)}."
+                    ),
+                    metrics=metrics,
+                    jump=jump,
+                )
+            )
+
+
+def _coach_eval_roth_conversion_window(
+    *,
+    as_of: date,
+    assumptions: Optional[sqlite3.Row],
+    people: list[dict],
+    buckets: RetirementAccountsOut,
+    active_out: list[PlanCoachItemOut],
+    passing_out: list[PlanCoachItemOut],
+) -> None:
+    if assumptions is None or not people:
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="roth_conversion_window",
+                rule_type="roth_conversion_window",
+                domain="retirement_tax",
+                has_data=False,
+                title="Roth conversion window",
+                explanation=(
+                    "Save your retirement plan and household members to evaluate "
+                    "pre-RMD Roth conversion opportunities."
+                ),
+                jump=PlanCoachJumpOut(
+                    tab="retirement",
+                    section_id="retirement-form",
+                    label="Set Up Retirement Plan",
+                ),
+            )
+        )
+        return
+
+    jump = PlanCoachJumpOut(
+        tab="retirement",
+        section_id="ret-conv-strategy",
+        label="Explore Roth Conversions",
+    )
+    names = [p["name"] for p in people]
+    pretax_by, _ = _assign_owners(buckets, names)
+    if not buckets.has_linked_accounts and names:
+        pretax_by[names[0]] = float(assumptions["current_balance"] or 0.0)
+
+    eligible_pretax = 0.0
+    max_window_years = 0
+    best_start_age = 0
+    best_rmd_age = 0
+    for p in people:
+        pretax_bal = float(pretax_by.get(p["name"], 0.0))
+        current_age = as_of.year - p["birth_year"]
+        rmd_age = rmd_age_for(p["birth_year"])
+        window_start_age = max(current_age, p["retirement_age"] + 1)
+        window_years = max(0, rmd_age - window_start_age)
+        if pretax_bal > 0 and window_years >= 2:
+            eligible_pretax += pretax_bal
+            if window_years > max_window_years:
+                max_window_years = window_years
+                best_start_age = window_start_age
+                best_rmd_age = rmd_age
+
+    eligible_pretax = round(eligible_pretax, 2)
+    strategy = assumptions["roth_conversion_strategy"] or "none"
+    annual_conv = float(assumptions["roth_conversion_annual"] or 0.0)
+    conversions_enabled = (strategy == "fill_bracket") or (strategy == "fixed" and annual_conv > 0)
+
+    metrics = {
+        "eligible_pretax_usd": eligible_pretax,
+        "window_years": max_window_years,
+        "window_start_age": best_start_age,
+        "rmd_age": best_rmd_age,
+        "current_strategy": strategy,
+    }
+    if (not conversions_enabled) and eligible_pretax >= 100_000.0 and max_window_years >= 2:
+        impact = round(eligible_pretax / max_window_years, 2)
+        active_out.append(
+            _coach_active_item(
+                rule_key="roth_conversion_window",
+                rule_type="roth_conversion_window",
+                domain="retirement_tax",
+                severity="opportunity",
+                title=f"Roth conversion window ({max_window_years} years before RMDs)",
+                explanation=(
+                    f"You have {_coach_money(eligible_pretax)} in pre-tax retirement accounts "
+                    f"and a {max_window_years}-year window (ages {best_start_age} to {best_rmd_age}) "
+                    f"before RMDs begin at age {best_rmd_age}, with Roth conversions currently off."
+                ),
+                impact_usd=impact,
+                metrics=metrics,
+                jump=jump,
+            )
+        )
+    else:
+        if conversions_enabled:
+            detail = f"Roth conversion strategy is active ({strategy})."
+        elif eligible_pretax < 100_000.0:
+            detail = (
+                f"Eligible pre-tax balance ({_coach_money(eligible_pretax)}) is below the "
+                "$100,000 threshold for this check."
+            )
+        else:
+            detail = "Pre-RMD conversion window is shorter than 2 years."
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="roth_conversion_window",
+                rule_type="roth_conversion_window",
+                domain="retirement_tax",
+                has_data=True,
+                title="Roth conversion window",
+                explanation=detail,
+                metrics=metrics,
+                jump=jump,
+            )
+        )
+
+
+def _coach_eval_asset_location(
+    *,
+    holdings: list[dict[str, Any]],
+    buckets: RetirementAccountsOut,
+    active_out: list[PlanCoachItemOut],
+    passing_out: list[PlanCoachItemOut],
+) -> None:
+    taxable_total = 0.0
+    tax_ineff_total = 0.0
+    tax_ineff_by_acct: dict[int, float] = {}
+    flagged_by_symbol: dict[str, float] = {}
+    tax_adv_holdings_total = 0.0
+    tax_adv_index_total = 0.0
+    tax_adv_index_by_symbol: dict[str, float] = {}
+
+    for h in holdings:
+        acct_type = h["account_type"]
+        treatment = h["tax_treatment"]
+        is_tax_adv = (acct_type == "retirement") or (treatment in ("pretax", "roth"))
+        is_taxable = (acct_type == "investment" and treatment in (None, "", "taxable")) or (
+            treatment == "taxable"
+        )
+        cls = _classify_holding_tax_efficiency(h["symbol"], h["description"])
+        val = h["usd_value"]
+
+        if is_tax_adv:
+            tax_adv_holdings_total += val
+            if cls == "tax_efficient_index":
+                tax_adv_index_total += val
+                sym = h["symbol"] or "INDEX"
+                tax_adv_index_by_symbol[sym] = tax_adv_index_by_symbol.get(sym, 0.0) + val
+        elif is_taxable:
+            taxable_total += val
+            if cls == "tax_inefficient":
+                tax_ineff_total += val
+                aid = h["account_id"]
+                tax_ineff_by_acct[aid] = tax_ineff_by_acct.get(aid, 0.0) + val
+                sym = h["symbol"] or "HOLDING"
+                flagged_by_symbol[sym] = flagged_by_symbol.get(sym, 0.0) + val
+
+    taxable_total = round(taxable_total, 2)
+    tax_ineff_total = round(tax_ineff_total, 2)
+    tax_adv_space = round(max(buckets.pretax_total + buckets.roth_total, tax_adv_holdings_total), 2)
+    tax_adv_index_total = round(tax_adv_index_total, 2)
+
+    if taxable_total <= 0:
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="asset_location",
+                rule_type="asset_location",
+                domain="retirement_tax",
+                has_data=False,
+                title="Asset location across tax buckets",
+                explanation="Import taxable account holdings to check asset location efficiency.",
+                jump=PlanCoachJumpOut(
+                    tab="backup",
+                    section_id="import-holdings-card",
+                    label="Import Holdings",
+                ),
+            )
+        )
+        return
+
+    flagged_symbols = [
+        sym for sym, _ in sorted(flagged_by_symbol.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+    ]
+    tax_adv_index_symbols = [
+        sym
+        for sym, _ in sorted(tax_adv_index_by_symbol.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+    ]
+    share_pct = round(100.0 * tax_ineff_total / taxable_total, 1) if taxable_total > 0 else 0.0
+    metrics = {
+        "tax_inefficient_in_taxable_usd": tax_ineff_total,
+        "taxable_holdings_total_usd": taxable_total,
+        "tax_inefficient_share_pct": share_pct,
+        "tax_advantaged_space_usd": tax_adv_space,
+        "flagged_symbols": flagged_symbols,
+        "tax_adv_index_usd": tax_adv_index_total,
+        "tax_adv_index_symbols": tax_adv_index_symbols,
+    }
+
+    if tax_ineff_total >= 5_000.0 and tax_adv_space > 0.0:
+        largest_acct_id = max(tax_ineff_by_acct.items(), key=lambda kv: (kv[1], -kv[0]))[0]
+        sym_str = ", ".join(flagged_symbols)
+        swap_note = ""
+        if tax_adv_index_total > 0 and tax_adv_index_symbols:
+            swap_str = ", ".join(tax_adv_index_symbols)
+            swap_note = (
+                f" You also hold {_coach_money(tax_adv_index_total)} of broad index funds "
+                f"({swap_str}) in tax-advantaged accounts as a potential swap candidate."
+            )
+        active_out.append(
+            _coach_active_item(
+                rule_key="asset_location",
+                rule_type="asset_location",
+                domain="retirement_tax",
+                severity="opportunity",
+                title=(
+                    f"{_coach_money(tax_ineff_total)} of tax-inefficient holdings "
+                    "in taxable accounts"
+                ),
+                explanation=(
+                    f"Taxable accounts hold {_coach_money(tax_ineff_total)} "
+                    f"({_coach_pct(share_pct)} of taxable holdings) in tax-inefficient assets "
+                    f"({sym_str}) while you have {_coach_money(tax_adv_space)} in tax-advantaged "
+                    f"accounts.{swap_note}"
+                ),
+                impact_usd=tax_ineff_total,
+                metrics=metrics,
+                jump=PlanCoachJumpOut(
+                    tab="investments",
+                    account_id=largest_acct_id,
+                    label="Review Holdings",
+                ),
+            )
+        )
+    else:
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="asset_location",
+                rule_type="asset_location",
+                domain="retirement_tax",
+                has_data=True,
+                title="Asset location across tax buckets",
+                explanation=(
+                    "No significant tax-inefficient holdings need relocation from taxable "
+                    "to tax-advantaged accounts."
+                ),
+                metrics=metrics,
+                jump=PlanCoachJumpOut(tab="investments", label="Review Investments"),
+            )
+        )
+
+
+def _coach_eval_single_stock_concentration(
+    *,
+    holdings: list[dict[str, Any]],
+    invested_portfolio_usd: float,
+    active_out: list[PlanCoachItemOut],
+    passing_out: list[PlanCoachItemOut],
+) -> None:
+    if not holdings:
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="single_stock_concentration",
+                rule_type="single_stock_concentration",
+                domain="investments",
+                has_data=False,
+                title="Single-stock concentration",
+                explanation=(
+                    "Import holdings for your investment or retirement accounts to check "
+                    "for positions above 15% of your invested portfolio."
+                ),
+                jump=PlanCoachJumpOut(
+                    tab="backup",
+                    section_id="import-holdings-card",
+                    label="Import Holdings",
+                ),
+            )
+        )
+        return
+
+    by_symbol_total: dict[str, float] = {}
+    by_symbol_acct: dict[str, dict[int, float]] = {}
+    for h in holdings:
+        sym = h["symbol"]
+        if not sym or _is_diversified_or_cash_holding(sym, h["description"]):
+            continue
+        val = h["usd_value"]
+        by_symbol_total[sym] = by_symbol_total.get(sym, 0.0) + val
+        acct_map = by_symbol_acct.setdefault(sym, {})
+        acct_map[h["account_id"]] = acct_map.get(h["account_id"], 0.0) + val
+
+    triggered = 0
+    for sym, total_val in sorted(by_symbol_total.items()):
+        if invested_portfolio_usd <= 0:
+            break
+        share = total_val / invested_portfolio_usd
+        if share > 0.15 + 1e-9:
+            triggered += 1
+            share_pct = round(100.0 * share, 1)
+            total_val_r = round(total_val, 2)
+            excess_usd = round(total_val - 0.15 * invested_portfolio_usd, 2)
+            largest_acct_id = max(by_symbol_acct[sym].items(), key=lambda kv: (kv[1], -kv[0]))[0]
+            active_out.append(
+                _coach_active_item(
+                    rule_key=f"single_stock_concentration:{_coach_slug(sym)}",
+                    rule_type="single_stock_concentration",
+                    domain="investments",
+                    severity="action",
+                    title=f"{sym} is {_coach_pct(share_pct)} of your invested portfolio",
+                    explanation=(
+                        f"{sym} totals {_coach_money(total_val_r)} out of "
+                        f"{_coach_money(invested_portfolio_usd)} invested "
+                        f"({_coach_pct(share_pct)}), above the 15.0% single-stock guideline "
+                        f"by {_coach_money(excess_usd)}."
+                    ),
+                    impact_usd=excess_usd,
+                    metrics={
+                        "symbol": sym,
+                        "value_usd": total_val_r,
+                        "invested_portfolio_usd": invested_portfolio_usd,
+                        "share_pct": share_pct,
+                        "threshold_pct": 15.0,
+                    },
+                    jump=PlanCoachJumpOut(
+                        tab="investments",
+                        account_id=largest_acct_id,
+                        label="Review Holdings",
+                    ),
+                )
+            )
+
+    if triggered == 0:
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="single_stock_concentration",
+                rule_type="single_stock_concentration",
+                domain="investments",
+                has_data=True,
+                title="Single-stock concentration",
+                explanation="No single stock exceeds 15.0% of your invested portfolio.",
+                jump=PlanCoachJumpOut(tab="investments", label="Review Investments"),
+            )
+        )
+
+
+def _coach_eval_cash_drag(
+    *,
+    ef: dict,
+    holdings: list[dict[str, Any]],
+    invested_portfolio_usd: float,
+    active_out: list[PlanCoachItemOut],
+    passing_out: list[PlanCoachItemOut],
+) -> None:
+    brokerage_cash_usd = round(
+        sum(
+            h["usd_value"]
+            for h in holdings
+            if _classify_holding_tax_efficiency(h["symbol"], h["description"]) == "cash_equivalent"
+        ),
+        2,
+    )
+    bank_cash_usd = float(ef["cash_balance"])
+    total_cash_usd = round(bank_cash_usd + brokerage_cash_usd, 2)
+    liquid_plus_invested_usd = round(bank_cash_usd + invested_portfolio_usd, 2)
+    cash_share_pct = (
+        round(100.0 * total_cash_usd / liquid_plus_invested_usd, 1)
+        if liquid_plus_invested_usd > 0
+        else 0.0
+    )
+    target_6m = ef["target_6m"]
+    excess_cash_usd = round(total_cash_usd - float(target_6m), 2) if target_6m is not None else None
+
+    if liquid_plus_invested_usd == 0 and total_cash_usd == 0:
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="cash_drag",
+                rule_type="cash_drag",
+                domain="investments",
+                has_data=False,
+                title="Cash drag",
+                explanation="Add checking, savings, or investment balances to check idle cash.",
+                jump=PlanCoachJumpOut(
+                    tab="backup",
+                    section_id="bulk-balance-card",
+                    label="Update Balances",
+                ),
+            )
+        )
+        return
+
+    metrics = {
+        "total_cash_usd": total_cash_usd,
+        "bank_cash_usd": bank_cash_usd,
+        "brokerage_cash_usd": brokerage_cash_usd,
+        "target_6m_usd": target_6m,
+        "excess_cash_usd": excess_cash_usd,
+        "liquid_plus_invested_usd": liquid_plus_invested_usd,
+        "cash_share_pct": cash_share_pct,
+    }
+    jump = PlanCoachJumpOut(
+        tab="investments",
+        section_id="inv-accounts-table",
+        label="Review Investments",
+    )
+
+    if target_6m is not None and excess_cash_usd is not None:
+        if excess_cash_usd >= 10_000.0 and (liquid_plus_invested_usd == 0 or cash_share_pct > 10.0):
+            severity: Literal["opportunity", "info"] = (
+                "opportunity" if (excess_cash_usd >= 25_000.0 or cash_share_pct >= 20.0) else "info"
+            )
+            active_out.append(
+                _coach_active_item(
+                    rule_key="cash_drag",
+                    rule_type="cash_drag",
+                    domain="investments",
+                    severity=severity,
+                    title=f"{_coach_money(excess_cash_usd)} cash above 6-month target",
+                    explanation=(
+                        f"You hold {_coach_money(total_cash_usd)} in cash "
+                        f"({_coach_pct(cash_share_pct)} of liquid + invested assets), which is "
+                        f"{_coach_money(excess_cash_usd)} above your 6-month emergency fund "
+                        f"target of {_coach_money(target_6m)}."
+                    ),
+                    impact_usd=excess_cash_usd,
+                    metrics=metrics,
+                    jump=jump,
+                )
+            )
+            return
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="cash_drag",
+                rule_type="cash_drag",
+                domain="investments",
+                has_data=True,
+                title="Cash drag",
+                explanation=(
+                    f"Cash is {_coach_money(total_cash_usd)} ({_coach_pct(cash_share_pct)} of "
+                    f"liquid + invested assets) versus your 6-month target of "
+                    f"{_coach_money(target_6m)}."
+                ),
+                metrics=metrics,
+                jump=jump,
+            )
+        )
+        return
+
+    # No spending baseline available
+    if total_cash_usd >= 25_000.0 and liquid_plus_invested_usd > 0 and cash_share_pct > 20.0:
+        active_out.append(
+            _coach_active_item(
+                rule_key="cash_drag",
+                rule_type="cash_drag",
+                domain="investments",
+                severity="info",
+                title=f"Cash is {_coach_pct(cash_share_pct)} of liquid + invested assets",
+                explanation=(
+                    f"You hold {_coach_money(total_cash_usd)} in cash "
+                    f"({_coach_pct(cash_share_pct)} of liquid + invested assets). "
+                    "Add spending history or a monthly override for an exact 6-month target."
+                ),
+                impact_usd=total_cash_usd,
+                metrics=metrics,
+                jump=jump,
+            )
+        )
+    else:
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="cash_drag",
+                rule_type="cash_drag",
+                domain="investments",
+                has_data=True,
+                title="Cash drag",
+                explanation=(
+                    f"Cash is {_coach_money(total_cash_usd)} ({_coach_pct(cash_share_pct)} of "
+                    "liquid + invested assets), within the no-baseline guideline."
+                ),
+                metrics=metrics,
+                jump=jump,
+            )
+        )
+
+
+def _coach_eval_budget_overrun(
+    *,
+    conn: sqlite3.Connection,
+    as_of: date,
+    active_out: list[PlanCoachItemOut],
+    passing_out: list[PlanCoachItemOut],
+) -> None:
+    current_month = f"{as_of.year:04d}-{as_of.month:02d}"
+    tx_anchor = conn.execute(
+        f"""
+        SELECT MAX(SUBSTR(t.date, 1, 7))
+        FROM transactions t
+        JOIN accounts a ON a.id = t.account_id
+        WHERE a.type IN {_BANK_TYPES_SQL} AND t.date < ?
+        """,
+        (f"{current_month}-01",),
+    ).fetchone()[0]
+    b_anchor = conn.execute(
+        """
+        SELECT MAX(b.month)
+        FROM budgets b
+        JOIN categories c ON c.id = b.category_id
+        WHERE c.is_income = 0 AND ROUND(b.amount, 2) > 0 AND b.month < ?
+        """,
+        (current_month,),
+    ).fetchone()[0]
+    candidates = [m for m in (tx_anchor, b_anchor) if m]
+    if not candidates:
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="budget_overrun",
+                rule_type="budget_overrun",
+                domain="cash_flow",
+                has_data=False,
+                title="Consecutive over-budget streaks",
+                explanation="Add monthly budgets and transactions to track over-budget streaks.",
+                jump=PlanCoachJumpOut(tab="budget", label="Open Budget"),
+            )
+        )
+        return
+
+    anchor_month = max(candidates)
+    months = [_shift_month(anchor_month, i - 11) for i in range(12)]
+    flows = _cash_flow_by_month(conn, anchor_month, count=12)
+    placeholders = ",".join("?" for _ in months)
+    budget_rows = conn.execute(
+        f"""
+        SELECT b.category_id, c.name, b.month, b.amount
+        FROM budgets b
+        JOIN categories c ON c.id = b.category_id
+        WHERE c.is_income = 0 AND b.month IN ({placeholders})
+        """,
+        tuple(months),
+    ).fetchall()
+
+    positive_budgets: dict[tuple[int, str], float] = {}
+    cat_names: dict[int, str] = {}
+    for r in budget_rows:
+        amt = round(float(r["amount"]), 2)
+        if amt > 0:
+            cid = int(r["category_id"])
+            positive_budgets[(cid, str(r["month"]))] = amt
+            cat_names[cid] = str(r["name"])
+
+    if not positive_budgets:
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="budget_overrun",
+                rule_type="budget_overrun",
+                domain="cash_flow",
+                has_data=False,
+                title="Consecutive over-budget streaks",
+                explanation="Set positive monthly expense budgets to track over-budget streaks.",
+                jump=PlanCoachJumpOut(tab="budget", month=anchor_month, label="Open Budget"),
+            )
+        )
+        return
+
+    slug_counts: dict[str, int] = {}
+    for cname in cat_names.values():
+        sl = _coach_slug(cname)
+        slug_counts[sl] = slug_counts.get(sl, 0) + 1
+
+    triggered = 0
+    for cid, cname in sorted(cat_names.items(), key=lambda kv: kv[1]):
+        if (cid, anchor_month) not in positive_budgets:
+            continue
+        streak: list[tuple[str, float, float]] = []
+        for m in reversed(months):
+            budget_amt = positive_budgets.get((cid, m))
+            if budget_amt is None:
+                break
+            spent_amt = round(flows[m].spending.get(cname, 0.0), 2)
+            if spent_amt > budget_amt:
+                streak.append((m, spent_amt, budget_amt))
+            else:
+                break
+        if len(streak) < 3:
+            continue
+
+        triggered += 1
+        streak_chrono = list(reversed(streak))
+        start_month = streak_chrono[0][0]
+        end_month = streak_chrono[-1][0]
+        count = len(streak_chrono)
+        total_spent = sum(s for _, s, _ in streak_chrono)
+        total_budget = sum(b for _, _, b in streak_chrono)
+        avg_spent = round(total_spent / count, 2)
+        avg_budget = round(total_budget / count, 2)
+        total_overrun = round(total_spent - total_budget, 2)
+        overrun_pct = round(100.0 * total_overrun / total_budget, 1) if total_budget > 0 else 0.0
+
+        sl = _coach_slug(cname)
+        rule_key = (
+            f"budget_overrun:{sl}-{cid}" if slug_counts.get(sl, 0) > 1 else f"budget_overrun:{sl}"
+        )
+        active_out.append(
+            _coach_active_item(
+                rule_key=rule_key,
+                rule_type="budget_overrun",
+                domain="cash_flow",
+                severity="action",
+                title=f"{cname} over budget {count} months in a row",
+                explanation=(
+                    f"{cname} exceeded its budget for {count} consecutive months "
+                    f"({start_month} to {end_month}), averaging {_coach_money(avg_spent)}/mo "
+                    f"vs {_coach_money(avg_budget)}/mo budgeted "
+                    f"({_coach_money(total_overrun)} total overrun, {_coach_pct(overrun_pct)})."
+                ),
+                impact_usd=total_overrun,
+                metrics={
+                    "category": cname,
+                    "streak_months": count,
+                    "start_month": start_month,
+                    "end_month": end_month,
+                    "avg_spent_usd": avg_spent,
+                    "avg_budget_usd": avg_budget,
+                    "total_overrun_usd": total_overrun,
+                    "overrun_pct": overrun_pct,
+                },
+                jump=PlanCoachJumpOut(
+                    tab="budget",
+                    month=anchor_month,
+                    label="Review Budget",
+                ),
+            )
+        )
+
+    if triggered == 0:
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="budget_overrun",
+                rule_type="budget_overrun",
+                domain="cash_flow",
+                has_data=True,
+                title="Consecutive over-budget streaks",
+                explanation=f"No expense category is 3+ months over budget through {anchor_month}.",
+                jump=PlanCoachJumpOut(tab="budget", month=anchor_month, label="Review Budget"),
+            )
+        )
+
+
+def _coach_eval_emergency_fund_low(
+    *,
+    ef: dict,
+    active_out: list[PlanCoachItemOut],
+    passing_out: list[PlanCoachItemOut],
+) -> None:
+    jump = PlanCoachJumpOut(
+        tab="networth",
+        section_id="nw-emergency-fund-card",
+        label="Open Emergency Fund",
+    )
+    eff_spending = ef["effective_monthly_spending"]
+    if eff_spending is None:
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="emergency_fund_low",
+                rule_type="emergency_fund_low",
+                domain="cash_flow",
+                has_data=False,
+                title="Emergency fund runway",
+                explanation=(
+                    "Add spending history or a manual monthly spending override to check "
+                    "your emergency fund runway."
+                ),
+                jump=jump,
+            )
+        )
+        return
+
+    cash_bal = float(ef["cash_balance"])
+    target_3m = float(ef["target_3m"])
+    runway = float(ef["months_of_runway"])
+    if cash_bal < target_3m:
+        shortfall = round(target_3m - cash_bal, 2)
+        active_out.append(
+            _coach_active_item(
+                rule_key="emergency_fund_low",
+                rule_type="emergency_fund_low",
+                domain="cash_flow",
+                severity="action",
+                title=f"Emergency fund below 3 months ({runway:.1f} mo)",
+                explanation=(
+                    f"Cash balance is {_coach_money(cash_bal)} ({runway:.1f} months of runway) "
+                    f"at {_coach_money(eff_spending)}/mo spending — {_coach_money(shortfall)} "
+                    f"below your 3-month target of {_coach_money(target_3m)}."
+                ),
+                impact_usd=shortfall,
+                metrics={
+                    "cash_balance_usd": cash_bal,
+                    "monthly_spending_usd": eff_spending,
+                    "months_of_runway": runway,
+                    "target_3m_usd": target_3m,
+                    "shortfall_usd": shortfall,
+                },
+                jump=jump,
+            )
+        )
+    else:
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="emergency_fund_low",
+                rule_type="emergency_fund_low",
+                domain="cash_flow",
+                has_data=True,
+                title="Emergency fund runway",
+                explanation=(
+                    f"Emergency fund holds {_coach_money(cash_bal)} ({runway:.1f} months of "
+                    f"runway), meeting your 3-month target of {_coach_money(target_3m)}."
+                ),
+                metrics={
+                    "cash_balance_usd": cash_bal,
+                    "monthly_spending_usd": eff_spending,
+                    "months_of_runway": runway,
+                    "target_3m_usd": target_3m,
+                    "shortfall_usd": 0.0,
+                },
+                jump=jump,
+            )
+        )
+
+
+def _coach_eval_high_apr_debt(
+    *,
+    conn: sqlite3.Connection,
+    rates: dict[str, float],
+    active_out: list[PlanCoachItemOut],
+    passing_out: list[PlanCoachItemOut],
+) -> None:
+    rows = conn.execute(
+        """
+        SELECT a.id, a.name, a.type, a.currency,
+               d.apr_pct,
+               (SELECT n.balance FROM net_worth_snapshots n
+                WHERE n.account_id = a.id ORDER BY n.month DESC LIMIT 1) AS balance
+        FROM accounts a
+        LEFT JOIN debt_paydown_config d ON d.account_id = a.id
+        WHERE a.type IN ('loan', 'credit')
+        ORDER BY a.id ASC
+        """
+    ).fetchall()
+
+    active_debt_count = 0
+    configured_low_apr_count = 0
+    triggered = 0
+    for r in rows:
+        if r["balance"] is None:
+            continue
+        cur = r["currency"] or "USD"
+        bal_usd = _convert_usd(abs(float(r["balance"])), cur, rates)
+        if bal_usd <= 0.0:
+            continue
+        active_debt_count += 1
+        apr_raw = r["apr_pct"]
+        if apr_raw is None:
+            continue
+        apr_pct = float(apr_raw)
+        if apr_pct <= 7.0:
+            configured_low_apr_count += 1
+            continue
+        triggered += 1
+        aid = int(r["id"])
+        est_interest = round(bal_usd * (apr_pct / 100.0), 2)
+        active_out.append(
+            _coach_active_item(
+                rule_key=f"high_apr_debt:{aid}",
+                rule_type="high_apr_debt",
+                domain="debt",
+                severity="action",
+                title=f"{r['name']} carries {_coach_pct(apr_pct)} APR",
+                explanation=(
+                    f"{r['name']} has a {_coach_money(bal_usd)} balance at "
+                    f"{_coach_pct(apr_pct)} APR, costing roughly "
+                    f"{_coach_money(est_interest)}/yr in estimated interest."
+                ),
+                impact_usd=est_interest,
+                metrics={
+                    "account_id": aid,
+                    "account_name": r["name"],
+                    "account_type": r["type"],
+                    "balance_usd": bal_usd,
+                    "apr_pct": apr_pct,
+                    "est_annual_interest_usd": est_interest,
+                    "threshold_apr_pct": 7.0,
+                },
+                jump=PlanCoachJumpOut(
+                    tab="networth",
+                    section_id="nw-debt-paydown-card",
+                    account_id=aid,
+                    label="Open Debt Paydown",
+                ),
+            )
+        )
+
+    if triggered == 0:
+        has_data = (len(rows) > 0 and active_debt_count == 0) or configured_low_apr_count > 0
+        explanation = (
+            "No debt accounts carry an APR above 7.0%."
+            if has_data
+            else "Enter APRs in Debt Paydown to check for high-APR debt above 7.0%."
+        )
+        passing_out.append(
+            _coach_passing_item(
+                rule_key="high_apr_debt",
+                rule_type="high_apr_debt",
+                domain="debt",
+                has_data=has_data,
+                title="High-APR debt (> 7%)",
+                explanation=explanation,
+                jump=PlanCoachJumpOut(
+                    tab="networth",
+                    section_id="nw-debt-paydown-card",
+                    label="Open Debt Paydown",
+                ),
+            )
+        )
+
+
+@app.get("/api/plan-coach", response_model=PlanCoachOut)
+def get_plan_coach(
+    as_of: Optional[str] = Query(
+        None,
+        description="Reference date YYYY-MM-DD; defaults to today",
+    ),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    as_of_date = _parse_coach_date(as_of, "as_of")
+    as_of_iso = as_of_date.isoformat()
+
+    rates = _fx_rate_map(conn)
+    buckets = _retirement_buckets(conn)
+    people = _load_people(conn)
+    assumptions = conn.execute(
+        "SELECT * FROM retirement_assumptions ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    manual_override, _, excluded_ids = _load_tracker_settings(conn)
+    ef = _compute_emergency_fund(conn, manual_override, excluded_ids, as_of=as_of_date)
+    holdings = _latest_holdings_usd(conn, rates)
+    invested_portfolio_usd = _invested_portfolio_usd(conn, holdings, rates)
+
+    raw_active: list[PlanCoachItemOut] = []
+    passing_items: list[PlanCoachItemOut] = []
+
+    _coach_eval_retirement_contrib_room(
+        as_of=as_of_date,
+        people=people,
+        buckets=buckets,
+        active_out=raw_active,
+        passing_out=passing_items,
+    )
+    _coach_eval_roth_conversion_window(
+        as_of=as_of_date,
+        assumptions=assumptions,
+        people=people,
+        buckets=buckets,
+        active_out=raw_active,
+        passing_out=passing_items,
+    )
+    _coach_eval_asset_location(
+        holdings=holdings,
+        buckets=buckets,
+        active_out=raw_active,
+        passing_out=passing_items,
+    )
+    _coach_eval_single_stock_concentration(
+        holdings=holdings,
+        invested_portfolio_usd=invested_portfolio_usd,
+        active_out=raw_active,
+        passing_out=passing_items,
+    )
+    _coach_eval_cash_drag(
+        ef=ef,
+        holdings=holdings,
+        invested_portfolio_usd=invested_portfolio_usd,
+        active_out=raw_active,
+        passing_out=passing_items,
+    )
+    _coach_eval_budget_overrun(
+        conn=conn,
+        as_of=as_of_date,
+        active_out=raw_active,
+        passing_out=passing_items,
+    )
+    _coach_eval_emergency_fund_low(
+        ef=ef,
+        active_out=raw_active,
+        passing_out=passing_items,
+    )
+    _coach_eval_high_apr_debt(
+        conn=conn,
+        rates=rates,
+        active_out=raw_active,
+        passing_out=passing_items,
+    )
+
+    state_rows = conn.execute(
+        "SELECT rule_key, status, snoozed_until FROM plan_coach_rule_states"
+    ).fetchall()
+    saved_states = {str(r["rule_key"]): r for r in state_rows}
+
+    active_items: list[PlanCoachItemOut] = []
+    dismissed_items: list[PlanCoachItemOut] = []
+    for item in raw_active:
+        saved = saved_states.get(item.rule_key)
+        if saved is None:
+            active_items.append(item)
+            continue
+        status = str(saved["status"])
+        snoozed_until = saved["snoozed_until"]
+        if status == "dismissed":
+            dismissed_items.append(
+                item.model_copy(update={"state": "dismissed", "snoozed_until": None})
+            )
+        elif status == "snoozed" and snoozed_until is not None and as_of_iso < str(snoozed_until):
+            dismissed_items.append(
+                item.model_copy(update={"state": "snoozed", "snoozed_until": str(snoozed_until)})
+            )
+        else:
+            # Expired snooze: read-only check, never mutate DB inside GET.
+            active_items.append(item)
+
+    active_items.sort(
+        key=lambda x: (
+            _COACH_SEVERITY_RANK[x.severity],
+            -(x.impact_usd or 0.0),
+            x.rule_key,
+        )
+    )
+    dismissed_items.sort(
+        key=lambda x: (
+            0 if x.state == "snoozed" else 1,
+            _COACH_SEVERITY_RANK[x.severity],
+            -(x.impact_usd or 0.0),
+            x.rule_key,
+        )
+    )
+    passing_items.sort(
+        key=lambda x: (
+            0 if x.has_data else 1,
+            _COACH_DOMAIN_ORDER[x.domain],
+            x.rule_key,
+        )
+    )
+
+    summary = PlanCoachSummaryOut(
+        active_count=len(active_items),
+        action_count=sum(1 for x in active_items if x.severity == "action"),
+        opportunity_count=sum(1 for x in active_items if x.severity == "opportunity"),
+        info_count=sum(1 for x in active_items if x.severity == "info"),
+        dismissed_count=sum(1 for x in dismissed_items if x.state == "dismissed"),
+        snoozed_count=sum(1 for x in dismissed_items if x.state == "snoozed"),
+        passing_count=len(passing_items),
+    )
+
+    return PlanCoachOut(
+        as_of=as_of_iso,
+        summary=summary,
+        active=active_items,
+        dismissed=dismissed_items,
+        passing=passing_items,
+    )
+
+
+@app.put("/api/plan-coach/rules/{rule_key}", response_model=PlanCoachRuleStateOut)
+def put_plan_coach_rule_state(
+    rule_key: str,
+    payload: PlanCoachRuleActionIn,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    validated_key = _validate_coach_rule_key(rule_key)
+    updated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if payload.action == "dismiss":
+        status: Literal["dismissed", "snoozed"] = "dismissed"
+        snoozed_until: Optional[str] = None
+    else:
+        ref_date = _parse_coach_date(payload.as_of, "as_of")
+        status = "snoozed"
+        snoozed_until = (ref_date + timedelta(days=90)).strftime("%Y-%m-%d")
+
+    conn.execute(
+        """
+        INSERT INTO plan_coach_rule_states (rule_key, status, snoozed_until, updated_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(rule_key) DO UPDATE SET
+            status = excluded.status,
+            snoozed_until = excluded.snoozed_until,
+            updated_at = excluded.updated_at
+        """,
+        (validated_key, status, snoozed_until, updated_at),
+    )
+    return PlanCoachRuleStateOut(
+        rule_key=validated_key,
+        status=status,
+        snoozed_until=snoozed_until,
+        updated_at=updated_at,
+    )
+
+
+@app.delete("/api/plan-coach/rules/{rule_key}")
+def delete_plan_coach_rule_state(
+    rule_key: str,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    validated_key = _validate_coach_rule_key(rule_key)
+    cur = conn.execute(
+        "DELETE FROM plan_coach_rule_states WHERE rule_key = ?",
+        (validated_key,),
+    )
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Rule state not found")
+    return {"status": "ok", "rule_key": validated_key}
