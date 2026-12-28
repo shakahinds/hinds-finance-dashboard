@@ -125,8 +125,77 @@ CREATE TABLE IF NOT EXISTS rental_config (
     monthly_rent REAL,
     purchase_price REAL,
     notes TEXT,
+    cash_invested REAL DEFAULT NULL,
+    auto_link_transactions INTEGER NOT NULL DEFAULT 1,
+    property_address TEXT DEFAULT NULL,
     FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS rental_transaction_assignments (
+    transaction_id INTEGER PRIMARY KEY,
+    property_account_id INTEGER NOT NULL,
+    FOREIGN KEY (transaction_id) REFERENCES transactions (id) ON DELETE CASCADE,
+    FOREIGN KEY (property_account_id) REFERENCES accounts (id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_rental_tx_assign_property
+    ON rental_transaction_assignments (property_account_id);
+
+CREATE TABLE IF NOT EXISTS rental_fixed_costs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    schedule_e_line TEXT NOT NULL,
+    amount REAL NOT NULL CHECK (amount > 0),
+    frequency TEXT NOT NULL CHECK (frequency IN ('monthly', 'quarterly', 'semi_annual', 'annual')),
+    is_mortgage INTEGER NOT NULL DEFAULT 0,
+    interest_portion REAL DEFAULT NULL,
+    effective_start TEXT DEFAULT NULL,
+    effective_end TEXT DEFAULT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    notes TEXT DEFAULT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_rental_fixed_costs_account
+    ON rental_fixed_costs (account_id);
+
+CREATE TABLE IF NOT EXISTS rental_pm_statements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    manager_name TEXT DEFAULT NULL,
+    source_filename TEXT DEFAULT NULL,
+    accounting_mode TEXT NOT NULL DEFAULT 'gross_statement'
+        CHECK (accounting_mode IN ('gross_statement', 'net_bank')),
+    owner_draw REAL DEFAULT NULL,
+    reconciled_transaction_id INTEGER DEFAULT NULL,
+    notes TEXT DEFAULT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE,
+    FOREIGN KEY (reconciled_transaction_id) REFERENCES transactions (id) ON DELETE SET NULL,
+    UNIQUE (account_id, month)
+);
+
+CREATE INDEX IF NOT EXISTS idx_rental_pm_statements_account_month
+    ON rental_pm_statements (account_id, month);
+
+CREATE TABLE IF NOT EXISTS rental_pm_statement_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    statement_id INTEGER NOT NULL,
+    line_type TEXT NOT NULL CHECK (line_type IN ('income', 'expense')),
+    date TEXT DEFAULT NULL,
+    description TEXT NOT NULL,
+    category TEXT NOT NULL,
+    schedule_e_line TEXT DEFAULT NULL,
+    amount REAL NOT NULL CHECK (amount >= 0),
+    FOREIGN KEY (statement_id) REFERENCES rental_pm_statements (id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_rental_pm_lines_statement
+    ON rental_pm_statement_lines (statement_id);
 
 CREATE TABLE IF NOT EXISTS retirement_assumptions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -664,6 +733,19 @@ def _migrate_sessions_last_active_at(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE sessions SET last_active_at = created_at WHERE last_active_at IS NULL")
 
 
+def _migrate_rental_config_columns(conn: sqlite3.Connection) -> None:
+    """Add cash_invested, auto_link_transactions, and property_address to rental_config."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(rental_config)")}
+    if "cash_invested" not in columns:
+        conn.execute("ALTER TABLE rental_config ADD COLUMN cash_invested REAL DEFAULT NULL")
+    if "auto_link_transactions" not in columns:
+        conn.execute(
+            "ALTER TABLE rental_config ADD COLUMN auto_link_transactions INTEGER NOT NULL DEFAULT 1"
+        )
+    if "property_address" not in columns:
+        conn.execute("ALTER TABLE rental_config ADD COLUMN property_address TEXT DEFAULT NULL")
+
+
 def _migrate_categories_rollover(conn: sqlite3.Connection) -> None:
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(categories)")}
     if "rollover_enabled" not in columns:
@@ -697,6 +779,7 @@ def init_db(seed_users: bool = True) -> None:
         _migrate_retirement_drawdown_columns(conn)
         _migrate_retirement_people(conn)
         _migrate_sessions_last_active_at(conn)
+        _migrate_rental_config_columns(conn)
         now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         for currency, rate_to_usd in DEFAULT_FX_RATES:
             conn.execute(

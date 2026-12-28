@@ -1561,7 +1561,96 @@
     th { background: #f3f4f6 !important; color: #111111 !important; }
     tbody tr:hover { background: transparent !important; }
     .report-total-row td { border-top: 2px solid #999999 !important; background: #f9fafb !important; }
-  }
+    body.printing-schedule-e #tab-backup { display: none !important; }
+    body.printing-schedule-e .tab-page:not(#tab-rental) { display: none !important; }
+    body.printing-schedule-e #tab-rental { display: block !important; }
+    body.printing-schedule-e #tab-rental > *:not(#rental-schedule-e-card) { display: none !important; }
+    body.printing-schedule-e #rental-schedule-e-card {
+      display: block !important;
+      background: #ffffff !important;
+      color: #111111 !important;
+      box-shadow: none !important;
+      border: none !important;
+      border-radius: 0 !important;
+      padding: 0 !important;
+      margin: 0 !important;
+    }
+    body.printing-schedule-e #rental-schedule-e-card .no-print { display: none !important; }
+    body.printing-schedule-e #rental-schedule-e-card .rental-warning-box {
+      color: #111111 !important;
+      background: #fffbeb !important;
+      border-color: #d97706 !important;
+    }
+    body.printing-schedule-e #rental-schedule-e-card .rental-kpi-sub {
+      color: #4b5563 !important;
+    }
+    body.printing-schedule-e .table-scroll { overflow: visible !important; }
+    }
+    .rental-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: flex-end;
+    justify-content: space-between;
+    }
+    .rental-topbar-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: flex-end;
+    }
+    .rental-card-header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.75rem;
+    }
+    .rental-card-header h2, .rental-card-header h3 { margin: 0; }
+    .rental-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 0.85rem;
+    }
+    .rental-kpi-sub {
+    font-size: 0.75rem;
+    color: var(--muted);
+    margin-top: 0.25rem;
+    font-variant-numeric: tabular-nums;
+    }
+    .rental-badge {
+    display: inline-block;
+    padding: 0.12rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    background: rgba(148, 163, 184, 0.18);
+    color: var(--text);
+    white-space: nowrap;
+    }
+    .rental-badge.direct { background: rgba(56, 189, 248, 0.18); color: #38bdf8; }
+    .rental-badge.auto { background: rgba(48, 209, 88, 0.16); color: #30d158; }
+    .rental-badge.excluded { background: rgba(255, 159, 10, 0.18); color: #ff9f0a; }
+    .rental-badge.mode-net { background: rgba(168, 85, 247, 0.18); color: #c084fc; }
+    .rental-row-excluded { opacity: 0.62; }
+    .rental-row-excluded td.rental-amt-cell { text-decoration: line-through; }
+    .rental-amt-cell, .tabular-nums { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .rental-mode-toggle { display: inline-flex; gap: 0.25rem; }
+    .rental-mode-toggle button.active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+    }
+    .rental-warning-box {
+    margin-top: 0.75rem;
+    padding: 0.6rem 0.85rem;
+    border-radius: 8px;
+    background: rgba(255, 159, 10, 0.12);
+    border: 1px solid rgba(255, 159, 10, 0.35);
+    font-size: 0.82rem;
+    color: var(--text);
+    }
   .cat-modal-backdrop {
     position: fixed;
     inset: 0;
@@ -2568,93 +2657,195 @@
     <section id="tab-rental" class="tab-page">
 
       <div class="card">
-        <h2>🏘️ Rental Property</h2>
-        <label for="rental-account">Real estate account</label>
-        <select id="rental-account" onchange="loadRentalTab()"></select>
-        <div class="form-row" style="margin-top:0.75rem;">
-          <div>
-            <label for="rental-year">Year</label>
-            <input type="number" id="rental-year" step="1" style="max-width:140px;" onchange="loadRentalTab()">
+        <div class="rental-topbar">
+          <div class="rental-topbar-fields">
+            <div>
+              <label for="rental-account">Real estate account</label>
+              <select id="rental-account" onchange="onRentalAccountChange(this.value)"></select>
+            </div>
+            <div>
+              <label for="rental-year">Year</label>
+              <input type="number" id="rental-year" step="1" style="max-width:120px;" onchange="loadRentalTab()">
+            </div>
           </div>
+          <button type="button" class="btn secondary" id="rental-manage-data-btn" onclick="openRentalDataSettings('rental-data-selector-card')">Manage Rental Data &amp; Statements →</button>
+        </div>
+        <div id="rental-empty-state" class="empty-state" style="display:none; margin-top:1rem;">
+          No real estate accounts yet.
+          <button type="button" class="btn-link" onclick="openDataSettingsSection('manage-accounts-card')">Add a real estate account in Data &amp; Settings →</button>
         </div>
       </div>
 
-      <div class="card">
-        <h2>⚙️ Rental Config</h2>
-        <form id="rental-config-form" onsubmit="submitRentalConfig(event)">
-          <div class="form-row">
-            <div>
-              <label for="rental-cfg-rent">Target monthly rent ($)</label>
-              <input type="number" id="rental-cfg-rent" step="0.01">
-            </div>
-            <div>
-              <label for="rental-cfg-price">Purchase price ($, optional)</label>
-              <input type="number" id="rental-cfg-price" step="0.01">
-            </div>
+      <div class="rental-kpi-grid" style="margin-top:1rem;">
+        <div class="stat-box assets">
+          <div class="label">Gross Rent (Annualized)</div>
+          <div class="value tabular-nums" id="rental-income">—</div>
+          <div class="rental-kpi-sub" id="rental-income-ytd"></div>
+        </div>
+        <div class="stat-box liabilities">
+          <div class="label">Operating Expenses (Annualized)</div>
+          <div class="value tabular-nums" id="rental-opex">—</div>
+          <div class="rental-kpi-sub" id="rental-opex-ytd"></div>
+        </div>
+        <div class="stat-box">
+          <div class="label">NOI (Net Operating Income)</div>
+          <div class="value tabular-nums" id="rental-noi">—</div>
+          <div class="rental-kpi-sub" id="rental-noi-ytd"></div>
+        </div>
+        <div class="stat-box">
+          <div class="label">Net Cash Flow (After Mortgage)</div>
+          <div class="value tabular-nums" id="rental-net-cashflow">—</div>
+          <div class="rental-kpi-sub" id="rental-net-cashflow-ytd"></div>
+        </div>
+      </div>
+
+      <div class="rental-kpi-grid" style="margin-top:0.85rem;">
+        <div class="stat-box">
+          <div class="label">Property Value</div>
+          <div class="value tabular-nums" id="rental-value" style="font-size:1.2rem;">—</div>
+          <div class="rental-kpi-sub" id="rental-expenses-sub"></div>
+        </div>
+        <div class="stat-box">
+          <div class="label">Cap Rate</div>
+          <div class="value tabular-nums" id="rental-cap-rate">—</div>
+          <div class="rental-kpi-sub">NOI / Property Value</div>
+        </div>
+        <div class="stat-box">
+          <div class="label">Cash-on-Cash Return</div>
+          <div class="value tabular-nums" id="rental-coc-return">—</div>
+          <div class="rental-kpi-sub" id="rental-coc-sub">Set Cash Invested in Data &amp; Settings</div>
+        </div>
+        <div class="stat-box">
+          <div class="label">Gross / Net Yield</div>
+          <div class="value tabular-nums" style="font-size:1.05rem;">
+            <span id="rental-gross-yield">—</span> / <span id="rental-net-yield">—</span>
           </div>
-          <label for="rental-cfg-notes">Notes</label>
-          <input type="text" id="rental-cfg-notes" placeholder="e.g. tenant name, lease terms">
-          <button type="submit" class="btn">Save Config</button>
-          <div class="status-msg" id="rental-cfg-status"></div>
-        </form>
+          <div class="rental-kpi-sub">Annualized basis</div>
+        </div>
       </div>
 
-      <div class="stat-row">
-        <div class="stat-box assets"><div class="label">Annualized Income</div><div class="value" id="rental-income">—</div></div>
-        <div class="stat-box liabilities"><div class="label">Annualized Expenses</div><div class="value" id="rental-expenses">—</div></div>
-        <div class="stat-box"><div class="label">Annualized Net Profit</div><div class="value" id="rental-profit">—</div></div>
-      </div>
-      <div class="stat-row" style="margin-top:1rem;">
-        <div class="stat-box"><div class="label">Property Value</div><div class="value" id="rental-value" style="font-size:1.2rem;">—</div></div>
-        <div class="stat-box"><div class="label">Gross Rental Yield</div><div class="value" id="rental-gross-yield">—</div></div>
-        <div class="stat-box"><div class="label">Net Rental Yield</div><div class="value" id="rental-net-yield">—</div></div>
-      </div>
-
-      <div class="card" style="margin-top:1.5rem;">
-        <h2>➕ Log Rent / Expense</h2>
-        <form id="rental-txn-form" onsubmit="submitRentalTransaction(event)">
-          <div class="form-row">
-            <div>
-              <label for="rental-txn-date">Date</label>
-              <input type="text" id="rental-txn-date" placeholder="YYYY-MM-DD" required>
-            </div>
-            <div>
-              <label for="rental-txn-amount">Amount ($)</label>
-              <input type="number" id="rental-txn-amount" step="0.01" placeholder="positive = rent received, negative = expense" required>
-            </div>
-          </div>
-          <label for="rental-txn-desc">Description</label>
-          <input type="text" id="rental-txn-desc" placeholder="e.g. Rent — December, Property tax Q4" required>
-          <label for="rental-txn-category">Category (optional)</label>
-          <input type="text" id="rental-txn-category" placeholder="e.g. Rental Income, Property Tax, Insurance, Maintenance">
-          <button type="submit" class="btn">Add Entry</button>
-          <div class="status-msg" id="rental-txn-status"></div>
-        </form>
-      </div>
-
-      <div class="grid-2">
+      <div class="grid-2" style="margin-top:1.25rem;">
         <div class="card">
           <h3>Expenses by Category</h3>
           <div class="chart-scroll-wrap"><div class="chart-scroll-inner"><canvas id="rental-expense-chart" height="240"></canvas></div></div>
         </div>
         <div class="card">
-          <h3>Monthly Cash Flow</h3>
+          <div class="rental-card-header">
+            <h3>Monthly P&amp;L</h3>
+            <div class="rental-mode-toggle" id="rental-chart-mode-wrap" style="display:none;">
+              <button type="button" class="btn secondary active" style="padding:0.25rem 0.6rem; font-size:0.78rem;" id="rental-chart-actual-btn" onclick="setRentalChartMode('actual')">Actual</button>
+              <button type="button" class="btn secondary" style="padding:0.25rem 0.6rem; font-size:0.78rem;" id="rental-chart-normalized-btn" onclick="setRentalChartMode('normalized')">Normalized</button>
+            </div>
+          </div>
           <div class="chart-scroll-wrap"><div class="chart-scroll-inner chart-scroll-wide"><canvas id="rental-cashflow-chart" height="240"></canvas></div></div>
         </div>
       </div>
 
-      <div class="card">
-        <h2>🧾 Rental Transactions (this year)</h2>
+      <div class="card" id="rental-pm-summary-card">
+        <div class="rental-card-header">
+          <h2>📄 Property Manager Statements</h2>
+          <button type="button" class="btn-link" onclick="openRentalDataSettings('rental-pm-import-card')">Import / Edit Statements in Data &amp; Settings →</button>
+        </div>
         <div class="table-scroll">
           <table>
             <thead>
-              <tr><th>Date</th><th>Description</th><th>Category</th><th>Amount</th><th></th></tr>
+              <tr>
+                <th>Month</th>
+                <th>Manager</th>
+                <th>Gross Rent</th>
+                <th>PM Expenses</th>
+                <th>Owner Draw</th>
+                <th>Linked Deposit</th>
+                <th>Accounting Mode</th>
+              </tr>
             </thead>
-            <tbody id="rental-txn-tbody">
-              <tr><td colspan="5" class="empty-state">Select a real estate account above.</td></tr>
+            <tbody id="rental-pm-summary-tbody">
+              <tr><td colspan="7" class="empty-state">No PM statements saved for this year yet.</td></tr>
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div class="card" id="rental-fixed-costs-summary-card">
+        <div class="rental-card-header">
+          <h2>🗓️ Scheduled Fixed Costs</h2>
+          <button type="button" class="btn-link" onclick="openRentalDataSettings('rental-fixed-costs-card')">Manage Fixed Costs in Data &amp; Settings →</button>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Name / Category</th>
+                <th>Frequency</th>
+                <th>Monthly Accrual</th>
+                <th>Annual Total</th>
+                <th>Schedule E Line</th>
+              </tr>
+            </thead>
+            <tbody id="rental-fixed-costs-summary-tbody">
+              <tr><td colspan="5" class="empty-state">No active scheduled fixed costs configured.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="rental-fixed-costs-subtotals" class="rental-kpi-sub" style="margin-top:0.5rem;"></div>
+      </div>
+
+      <div class="card">
+        <div class="rental-card-header">
+          <h2>🧾 Rental Transactions (this year)</h2>
+          <button type="button" class="btn-link" onclick="openRentalDataSettings('rental-direct-entry-card')">Log Direct Entry in Data &amp; Settings →</button>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Source</th>
+                <th>Description</th>
+                <th>Category / Schedule E</th>
+                <th>Impact</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="rental-txn-tbody">
+              <tr><td colspan="6" class="empty-state">Select a real estate account above.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" id="rental-schedule-e-card">
+        <div class="rental-card-header">
+          <div>
+            <h2>🏛️ Year-End IRS Schedule E Summary</h2>
+            <div class="rental-kpi-sub" id="rental-se-subtitle">Select a real estate account above.</div>
+          </div>
+          <div class="no-print" style="display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center;">
+            <label style="display:inline-flex; align-items:center; gap:0.35rem; margin:0; font-size:0.82rem; font-weight:normal;">
+              <input type="checkbox" id="rental-se-fallback" onchange="loadRentalScheduleE()">
+              Include scheduled fixed costs for lines with $0 actuals
+            </label>
+            <button type="button" class="btn secondary" onclick="downloadScheduleECsv()">Download Schedule E CSV</button>
+            <button type="button" class="btn" onclick="printScheduleE()">Print Schedule E</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>IRS Line</th>
+                <th>Category</th>
+                <th style="text-align:right;">Actual (YTD)</th>
+                <th style="text-align:right;">Scheduled (Annual)</th>
+                <th style="text-align:right;">Tax Summary Amount</th>
+              </tr>
+            </thead>
+            <tbody id="rental-se-tbody">
+              <tr><td colspan="5" class="empty-state">Loading Schedule E summary…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="rental-se-warnings"></div>
       </div>
     </section>
 
@@ -3048,6 +3239,7 @@
         <button type="button" class="data-settings-pill" onclick="openDataSettingsSection('manage-accounts-card')">Accounts</button>
         <button type="button" class="data-settings-pill" onclick="openDataSettingsSection('fx-rates-card')">FX Rates</button>
         <button type="button" class="data-settings-pill" onclick="openDataSettingsSection('manage-categories-card')">Categories</button>
+        <button type="button" class="data-settings-pill" onclick="openDataSettingsSection('rental-data-selector-card')">Rental</button>
         <button type="button" class="data-settings-pill" onclick="openDataSettingsSection('plan-report-card')">Backup &amp; Report</button>
       </nav>
 
@@ -3385,6 +3577,286 @@
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div class="card no-print" id="rental-data-selector-card">
+        <div class="rental-card-header">
+          <h2>🏘️ Rental Property Data</h2>
+          <button type="button" class="btn secondary" onclick="showTab('rental')">← View Rental Dashboard</button>
+        </div>
+        <div class="form-row">
+          <div>
+            <label for="rental-data-account">Selected Rental Property</label>
+            <select id="rental-data-account" onchange="onRentalAccountChange(this.value)"></select>
+          </div>
+        </div>
+        <div id="rental-data-empty-hint" class="empty-state" style="display:none; margin-top:0.5rem;">
+          No real estate accounts yet.
+          <button type="button" class="btn-link" onclick="openDataSettingsSection('manage-accounts-card')">Add one in Manage Accounts above →</button>
+        </div>
+      </div>
+
+      <div class="card no-print" id="rental-pm-import-card">
+        <h2>📄 Import Property Manager Statement</h2>
+        <div class="form-row" style="align-items:flex-end;">
+          <div>
+            <label for="rental-pm-file">PM Statement File (.pdf or .csv)</label>
+            <input type="file" id="rental-pm-file" accept=".pdf,.csv">
+          </div>
+          <div>
+            <label for="rental-pm-month-hint">Month hint (optional, YYYY-MM)</label>
+            <input type="month" id="rental-pm-month-hint">
+          </div>
+          <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+            <button type="button" class="btn" onclick="parsePmStatementUpload()">Parse PM Statement</button>
+            <button type="button" class="btn secondary" onclick="openManualPmEditor()">Manual PM Entry</button>
+          </div>
+        </div>
+        <div class="status-msg" id="rental-pm-status"></div>
+
+        <div id="rental-pm-editor" style="display:none; margin-top:1rem; padding-top:1rem; border-top:1px solid var(--border);">
+          <h3 id="rental-pm-editor-title">Review PM Statement</h3>
+          <div id="rental-pm-warnings"></div>
+          <div class="form-row" style="margin-top:0.5rem;">
+            <div>
+              <label for="rental-pm-month">Statement Month (YYYY-MM)</label>
+              <input type="month" id="rental-pm-month" required>
+            </div>
+            <div>
+              <label for="rental-pm-manager">Property Manager Name</label>
+              <input type="text" id="rental-pm-manager" placeholder="e.g. Oakwood PM">
+            </div>
+            <div>
+              <label for="rental-pm-owner-draw">Owner Draw (optional)</label>
+              <input type="number" id="rental-pm-owner-draw" step="0.01" placeholder="Auto-calculated if blank">
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
+              <label for="rental-pm-reconcile-select">Reconcile Checking Deposit</label>
+              <select id="rental-pm-reconcile-select">
+                <option value="">None (auto-match if unique exact amount)</option>
+              </select>
+            </div>
+            <div>
+              <label for="rental-pm-mode">Accounting Mode</label>
+              <select id="rental-pm-mode">
+                <option value="gross_statement">Gross Statement (itemize income &amp; expenses)</option>
+                <option value="net_bank">Net Bank (use bank deposit only)</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-scroll" style="margin-top:0.75rem;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th>Date</th>
+                  <th>Description</th>
+                  <th>Category</th>
+                  <th>Schedule E Line</th>
+                  <th>Amount</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="rental-pm-lines-tbody"></tbody>
+            </table>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-top:0.75rem; justify-content:space-between;">
+            <div style="display:flex; gap:0.5rem;">
+              <button type="button" class="btn secondary" onclick="addPmEditorLine('income')">+ Add Income Line</button>
+              <button type="button" class="btn secondary" onclick="addPmEditorLine('expense')">+ Add Expense Line</button>
+            </div>
+            <div style="display:flex; gap:0.5rem;">
+              <button type="button" class="btn secondary" onclick="closePmEditor()">Cancel</button>
+              <button type="button" class="btn" onclick="savePmStatement()">Save Statement</button>
+            </div>
+          </div>
+        </div>
+
+        <h3 style="margin-top:1.25rem;">Saved PM Statements</h3>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Month</th>
+                <th>Manager</th>
+                <th>Gross Rent</th>
+                <th>PM Expenses</th>
+                <th>Owner Draw</th>
+                <th>Linked Deposit</th>
+                <th>Mode</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="rental-pm-manage-tbody">
+              <tr><td colspan="8" class="empty-state">No PM statements saved yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card no-print" id="rental-config-card">
+        <h2>⚙️ Rental Property Config</h2>
+        <form id="rental-config-form" onsubmit="submitRentalConfig(event)">
+          <div class="form-row">
+            <div>
+              <label for="rental-cfg-rent">Target monthly rent ($)</label>
+              <input type="number" id="rental-cfg-rent" step="0.01">
+            </div>
+            <div>
+              <label for="rental-cfg-price">Purchase price ($, optional)</label>
+              <input type="number" id="rental-cfg-price" step="0.01">
+            </div>
+            <div>
+              <label for="rental-cfg-cash-invested">Total cash invested ($)</label>
+              <input type="number" id="rental-cfg-cash-invested" step="0.01" min="0">
+            </div>
+          </div>
+          <label for="rental-cfg-address">Property address (optional, for Schedule E)</label>
+          <input type="text" id="rental-cfg-address" maxlength="200" placeholder="e.g. 123 Oak St, Austin, TX 78701">
+          <label style="display:inline-flex; align-items:center; gap:0.4rem; font-weight:normal; margin:0.5rem 0;">
+            <input type="checkbox" id="rental-cfg-auto-link" checked>
+            Auto-link rental transactions across Checking, Savings &amp; Credit Cards
+          </label>
+          <label for="rental-cfg-notes">Notes</label>
+          <input type="text" id="rental-cfg-notes" placeholder="e.g. tenant name, lease terms">
+          <button type="submit" class="btn">Save Config</button>
+          <div class="status-msg" id="rental-cfg-status"></div>
+        </form>
+      </div>
+
+      <div class="card no-print" id="rental-fixed-costs-card">
+        <h2>🗓️ Recurring &amp; Annual Fixed Costs</h2>
+        <form id="rental-fixed-cost-form" onsubmit="submitRentalFixedCost(event)">
+          <input type="hidden" id="rental-fc-id" value="">
+          <div class="form-row">
+            <div>
+              <label for="rental-fc-name">Name</label>
+              <input type="text" id="rental-fc-name" maxlength="120" placeholder="e.g. County Property Tax" required>
+            </div>
+            <div>
+              <label for="rental-fc-category">Category</label>
+              <input type="text" id="rental-fc-category" list="rental-category-list" maxlength="80" placeholder="e.g. Property Tax" required>
+            </div>
+            <div>
+              <label for="rental-fc-se-line">Schedule E Line</label>
+              <select id="rental-fc-se-line">
+                <option value="advertising">Line 5 — Advertising</option>
+                <option value="auto_travel">Line 6 — Auto and travel</option>
+                <option value="cleaning_maintenance">Line 7 — Cleaning and maintenance</option>
+                <option value="commissions">Line 8 — Commissions</option>
+                <option value="insurance">Line 9 — Insurance</option>
+                <option value="legal_professional">Line 10 — Legal &amp; professional</option>
+                <option value="management_fees">Line 11 — Management fees</option>
+                <option value="mortgage_interest">Line 12 — Mortgage interest</option>
+                <option value="repairs">Line 14 — Repairs</option>
+                <option value="supplies">Line 15 — Supplies</option>
+                <option value="taxes" selected>Line 16 — Taxes</option>
+                <option value="utilities">Line 17 — Utilities</option>
+                <option value="other">Line 19 — Other</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
+              <label for="rental-fc-amount">Billing Amount</label>
+              <input type="number" id="rental-fc-amount" step="0.01" min="0.01" required>
+            </div>
+            <div>
+              <label for="rental-fc-frequency">Frequency</label>
+              <select id="rental-fc-frequency">
+                <option value="monthly">Monthly</option>
+                <option value="quarterly">Quarterly</option>
+                <option value="semi_annual">Semi-Annual</option>
+                <option value="annual">Annual</option>
+              </select>
+            </div>
+            <div>
+              <label for="rental-fc-start">Effective Start (optional)</label>
+              <input type="month" id="rental-fc-start">
+            </div>
+            <div>
+              <label for="rental-fc-end">Effective End (optional)</label>
+              <input type="month" id="rental-fc-end">
+            </div>
+          </div>
+          <div class="form-row" style="align-items:center;">
+            <label style="display:inline-flex; align-items:center; gap:0.4rem; font-weight:normal; margin:0;">
+              <input type="checkbox" id="rental-fc-is-mortgage" onchange="toggleFcInterestField()">
+              Mortgage P&amp;I payment
+            </label>
+            <div id="rental-fc-interest-wrap" style="display:none;">
+              <label for="rental-fc-interest">Interest Portion (per billing period)</label>
+              <input type="number" id="rental-fc-interest" step="0.01" min="0">
+            </div>
+          </div>
+          <div style="display:flex; gap:0.5rem; margin-top:0.5rem;">
+            <button type="submit" class="btn" id="rental-fc-submit-btn">Add Fixed Cost</button>
+            <button type="button" class="btn secondary" id="rental-fc-cancel-btn" style="display:none;" onclick="resetFixedCostForm()">Cancel Edit</button>
+          </div>
+          <div class="status-msg" id="rental-fc-status"></div>
+        </form>
+
+        <div class="table-scroll" style="margin-top:1rem;">
+          <table>
+            <thead>
+              <tr>
+                <th>Name / Category</th>
+                <th>Billing Amount</th>
+                <th>Frequency</th>
+                <th>Monthly Accrual</th>
+                <th>Annual Total</th>
+                <th>Schedule E</th>
+                <th>Active</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="rental-fc-manage-tbody">
+              <tr><td colspan="8" class="empty-state">No fixed costs configured yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card no-print" id="rental-direct-entry-card">
+        <h2>➕ Log Direct Rental Entry</h2>
+        <form id="rental-txn-form" onsubmit="submitRentalTransaction(event)">
+          <div class="form-row">
+            <div>
+              <label for="rental-txn-date">Date</label>
+              <input type="text" id="rental-txn-date" placeholder="YYYY-MM-DD" required>
+            </div>
+            <div>
+              <label for="rental-txn-amount">Amount</label>
+              <input type="number" id="rental-txn-amount" step="0.01" placeholder="positive = rent received, negative = expense" required>
+            </div>
+          </div>
+          <label for="rental-txn-desc">Description</label>
+          <input type="text" id="rental-txn-desc" placeholder="e.g. Rent — December, Property tax Q4" required>
+          <label for="rental-txn-category">Category (optional)</label>
+          <input type="text" id="rental-txn-category" list="rental-category-list" placeholder="e.g. Rental Income, Property Tax, Insurance, Maintenance">
+          <datalist id="rental-category-list">
+            <option value="Rental Income"></option>
+            <option value="Property Tax"></option>
+            <option value="Property Insurance"></option>
+            <option value="HOA"></option>
+            <option value="Repairs &amp; Maintenance"></option>
+            <option value="Cleaning &amp; Maintenance"></option>
+            <option value="Property Management Fee"></option>
+            <option value="Rental Mortgage"></option>
+            <option value="Rental Mortgage Interest"></option>
+            <option value="Rental Utilities"></option>
+            <option value="Rental Advertising"></option>
+            <option value="Rental Auto &amp; Travel"></option>
+            <option value="Rental Commissions"></option>
+            <option value="Rental Legal &amp; Professional"></option>
+            <option value="Rental Supplies"></option>
+            <option value="Rental Expenses"></option>
+          </datalist>
+          <button type="submit" class="btn">Add Entry</button>
+          <div class="status-msg" id="rental-txn-status"></div>
+        </form>
       </div>
 
       <div class="card" id="plan-report-card">
@@ -4297,6 +4769,9 @@
          accounts.filter(a => a.type === 'real_estate'),
          'No real estate accounts yet — create one below');
     fill('rental-account',
+         accounts.filter(a => a.type === 'real_estate'),
+         'No real estate accounts yet');
+    fill('rental-data-account',
          accounts.filter(a => a.type === 'real_estate'),
          'No real estate accounts yet');
     updateBalanceCurrencyLabel('nw-account', 'nw-balance-label', 'Balance');
@@ -8609,26 +9084,122 @@
   // ═══════════════════════════════════════════
   const fmtMoney = v => formatExactMoney(v ?? 0, 'USD');
 
-  async function loadRentalTab() {
+  let rentalChartMode = 'actual';
+  let rentalLastSummary = null;
+  let rentalFixedCostsCache = [];
+  let rentalPmStatementsCache = [];
+  let rentalPmEditingId = null;
+  let rentalPmSourceFilename = null;
+
+  const RENTAL_SE_LINE_LABELS = {
+    advertising: 'Line 5 — Advertising',
+    auto_travel: 'Line 6 — Auto and travel',
+    cleaning_maintenance: 'Line 7 — Cleaning & maintenance',
+    commissions: 'Line 8 — Commissions',
+    insurance: 'Line 9 — Insurance',
+    legal_professional: 'Line 10 — Legal & professional',
+    management_fees: 'Line 11 — Management fees',
+    mortgage_interest: 'Line 12 — Mortgage interest',
+    repairs: 'Line 14 — Repairs',
+    supplies: 'Line 15 — Supplies',
+    taxes: 'Line 16 — Taxes',
+    utilities: 'Line 17 — Utilities',
+    other: 'Line 19 — Other',
+  };
+
+  function rentalDualWhole(nativeVal, usdVal, cur, fx) {
+    if (nativeVal == null || Number.isNaN(Number(nativeVal))) return '—';
+    return isForeignCurrency(cur)
+      ? formatDualNativePrimary(nativeVal, usdVal != null ? usdVal : (nativeVal * fx), cur, { decimals: 0 })
+      : escapeHtml(formatWholeMoney(nativeVal, 'USD'));
+  }
+
+  function rentalDualExact(nativeVal, usdVal, cur, fx) {
+    if (nativeVal == null || Number.isNaN(Number(nativeVal))) return '—';
+    return isForeignCurrency(cur)
+      ? formatDualNativePrimary(nativeVal, usdVal != null ? usdVal : (nativeVal * fx), cur, { decimals: 2 })
+      : escapeHtml(formatExactMoney(nativeVal, 'USD'));
+  }
+
+  function syncRentalAccountSelectors(value) {
+    const sel1 = document.getElementById('rental-account');
+    const sel2 = document.getElementById('rental-data-account');
+    if (sel1 && sel1.value !== String(value)) sel1.value = String(value);
+    if (sel2 && sel2.value !== String(value)) sel2.value = String(value);
+  }
+
+  async function onRentalAccountChange(value) {
+    syncRentalAccountSelectors(value);
+    await Promise.all([loadRentalTab(), loadRentalDataSettings(value)]);
+  }
+
+  async function openRentalDataSettings(sectionId = 'rental-data-selector-card') {
     await loadAccounts();
-    if (!document.getElementById('rental-year').value) {
-      document.getElementById('rental-year').value = new Date().getFullYear();
+    const acctEl = document.getElementById('rental-account');
+    const dataAcctEl = document.getElementById('rental-data-account');
+    const activeId = (acctEl && acctEl.value) || (dataAcctEl && dataAcctEl.value) || '';
+    if (activeId) {
+      syncRentalAccountSelectors(activeId);
+      await loadRentalDataSettings(activeId);
+    } else {
+      const hint = document.getElementById('rental-data-empty-hint');
+      if (hint) hint.style.display = 'block';
     }
-    const accountId = document.getElementById('rental-account').value;
-    if (!accountId) {
-      document.getElementById('rental-txn-tbody').innerHTML =
-        '<tr><td colspan="5" class="empty-state">Create a real estate account in Data &amp; Settings first.</td></tr>';
+    await openDataSettingsSection(sectionId);
+  }
+
+  async function loadRentalDataSettings(accountId) {
+    const acctId = accountId || (document.getElementById('rental-data-account') || {}).value || (document.getElementById('rental-account') || {}).value;
+    const hint = document.getElementById('rental-data-empty-hint');
+    if (!acctId) {
+      if (hint) hint.style.display = 'block';
       return;
     }
-    await Promise.all([loadRentalConfig(accountId), loadRentalSummary(accountId)]);
+    if (hint) hint.style.display = 'none';
+    syncRentalAccountSelectors(acctId);
+    await Promise.all([
+      loadRentalConfig(acctId),
+      loadRentalFixedCosts(acctId),
+      loadPmStatementsList(acctId),
+    ]);
+  }
+
+  async function loadRentalTab() {
+    await loadAccounts();
+    const yearEl = document.getElementById('rental-year');
+    if (yearEl && !yearEl.value) {
+      yearEl.value = new Date().getFullYear();
+    }
+    const acctEl = document.getElementById('rental-account');
+    const accountId = acctEl ? acctEl.value : '';
+    const emptyState = document.getElementById('rental-empty-state');
+    if (!accountId) {
+      if (emptyState) emptyState.style.display = 'block';
+      document.getElementById('rental-txn-tbody').innerHTML =
+        '<tr><td colspan="6" class="empty-state">Create a real estate account in Data &amp; Settings first.</td></tr>';
+      return;
+    }
+    if (emptyState) emptyState.style.display = 'none';
+    syncRentalAccountSelectors(accountId);
+    await Promise.all([
+      loadRentalConfig(accountId),
+      loadRentalFixedCosts(accountId),
+      loadRentalSummary(accountId),
+      loadRentalScheduleE(accountId),
+    ]);
   }
 
   async function loadRentalConfig(accountId) {
     try {
       const cfg = await apiFetch(`${API}/rental/config?account_id=${accountId}`);
-      document.getElementById('rental-cfg-rent').value = cfg.monthly_rent ?? '';
-      document.getElementById('rental-cfg-price').value = cfg.purchase_price ?? '';
-      document.getElementById('rental-cfg-notes').value = cfg.notes ?? '';
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+      setVal('rental-cfg-rent', cfg.monthly_rent);
+      setVal('rental-cfg-price', cfg.purchase_price);
+      setVal('rental-cfg-cash-invested', cfg.cash_invested);
+      setVal('rental-cfg-address', cfg.property_address);
+      setVal('rental-cfg-notes', cfg.notes);
+      const autoEl = document.getElementById('rental-cfg-auto-link');
+      if (autoEl) autoEl.checked = cfg.auto_link_transactions !== false;
     } catch (e) { /* toast already shown */ }
   }
 
@@ -8636,44 +9207,126 @@
     event.preventDefault();
     const statusEl = document.getElementById('rental-cfg-status');
     statusEl.textContent = ''; statusEl.className = 'status-msg';
-    const accountId = document.getElementById('rental-account').value;
+    const accountId = (document.getElementById('rental-data-account') || {}).value || (document.getElementById('rental-account') || {}).value;
     if (!accountId) { statusEl.textContent = 'Select a real estate account first.'; statusEl.className = 'status-msg error'; return; }
-    const rent = document.getElementById('rental-cfg-rent').value;
-    const price = document.getElementById('rental-cfg-price').value;
+    const numOrNull = id => { const v = document.getElementById(id).value; return v === '' ? null : parseFloat(v); };
     try {
       await apiFetch(`${API}/rental/config`, {
         method: 'POST',
         body: JSON.stringify({
           account_id: parseInt(accountId),
-          monthly_rent: rent === '' ? null : parseFloat(rent),
-          purchase_price: price === '' ? null : parseFloat(price),
+          monthly_rent: numOrNull('rental-cfg-rent'),
+          purchase_price: numOrNull('rental-cfg-price'),
+          cash_invested: numOrNull('rental-cfg-cash-invested'),
+          property_address: document.getElementById('rental-cfg-address').value.trim() || null,
+          auto_link_transactions: document.getElementById('rental-cfg-auto-link').checked,
           notes: document.getElementById('rental-cfg-notes').value || null,
         }),
       });
       statusEl.textContent = '✅ Config saved.'; statusEl.className = 'status-msg success';
-      loadRentalSummary(accountId);
+      await Promise.all([loadRentalSummary(accountId), loadRentalScheduleE(accountId)]);
     } catch (e) {
       statusEl.textContent = `⚠️ ${e.message}`; statusEl.className = 'status-msg error';
     }
   }
 
+  function setRentalChartMode(mode) {
+    rentalChartMode = mode === 'normalized' ? 'normalized' : 'actual';
+    const aBtn = document.getElementById('rental-chart-actual-btn');
+    const nBtn = document.getElementById('rental-chart-normalized-btn');
+    if (aBtn) aBtn.classList.toggle('active', rentalChartMode === 'actual');
+    if (nBtn) nBtn.classList.toggle('active', rentalChartMode === 'normalized');
+    if (rentalLastSummary) renderRentalCashflowChart(rentalLastSummary);
+  }
+
+  function renderRentalCashflowChart(data) {
+    const cur = normalizeCurrencyCode(data.currency);
+    const rows = data.monthly_cashflow || [];
+    const useNorm = rentalChartMode === 'normalized' && data.has_fixed_costs;
+    renderChart('rental-cashflow-chart', {
+      type: 'bar',
+      data: {
+        labels: rows.map(m => m.month),
+        datasets: [
+          {
+            label: 'Gross Rent',
+            data: rows.map(m => m.income),
+            backgroundColor: '#30d158',
+            stack: 'pnl',
+          },
+          {
+            label: useNorm ? 'Normalized Operating Exp.' : 'Operating Expenses',
+            data: rows.map(m => -(useNorm ? Math.max(0, m.normalized_expenses - ((m.scheduled_mortgage > 0 || data.has_fixed_costs) ? (m.scheduled_mortgage || 0) : (m.mortgage || 0))) : (m.operating_expenses ?? m.expenses))),
+            backgroundColor: '#ff9f0a',
+            stack: 'pnl',
+          },
+          {
+            label: useNorm ? 'Scheduled Mortgage' : 'Mortgage',
+            data: rows.map(m => -(useNorm ? (m.scheduled_mortgage || 0) : (m.mortgage || 0))),
+            backgroundColor: '#ff453a',
+            stack: 'pnl',
+          },
+          {
+            type: 'line',
+            label: useNorm ? 'Normalized Net' : 'Net Cash Flow',
+            data: rows.map(m => useNorm ? m.normalized_net : m.net),
+            borderColor: '#38bdf8',
+            backgroundColor: '#38bdf8',
+            tension: 0.25,
+            fill: false,
+            pointRadius: 3,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        plugins: {
+          legend: { position: 'bottom' },
+          tooltip: {
+            callbacks: {
+              label: ctx => `${ctx.dataset.label}: ${formatWholeMoney(ctx.parsed.y, cur)}`,
+            },
+          },
+        },
+        scales: {
+          x: { stacked: true },
+          y: {
+            stacked: true,
+            ticks: { callback: v => formatWholeMoney(v, cur) },
+          },
+        },
+      },
+    });
+  }
+
   async function loadRentalSummary(accountId) {
-    const year = document.getElementById('rental-year').value || new Date().getFullYear();
+    const year = (document.getElementById('rental-year') || {}).value || new Date().getFullYear();
     try {
       const data = await apiFetch(`${API}/rental/summary?account_id=${accountId}&year=${year}`);
+      rentalLastSummary = data;
       const cur = normalizeCurrencyCode(data.currency);
       const fx = Number(data.fx_rate_to_usd || 1);
-      const dualRental = (nativeVal, usdVal) => isForeignCurrency(cur)
-        ? formatDualNativePrimary(nativeVal, usdVal != null ? usdVal : (nativeVal * fx), cur, { decimals: 0 })
-        : escapeHtml(formatWholeMoney(nativeVal, 'USD'));
-      document.getElementById('rental-income').innerHTML = dualRental(data.annualized_income, data.annualized_income_usd);
-      document.getElementById('rental-expenses').innerHTML = dualRental(data.annualized_expenses, data.annualized_expenses_usd);
-      document.getElementById('rental-profit').innerHTML = dualRental(data.annualized_net_profit, data.annualized_net_profit_usd);
+
+      document.getElementById('rental-income').innerHTML = rentalDualWhole(data.annualized_gross_rent ?? data.annualized_income, data.annualized_gross_rent_usd ?? data.annualized_income_usd, cur, fx);
+      document.getElementById('rental-income-ytd').textContent = `YTD: ${formatWholeMoney(data.ytd_income, cur)}`;
+      document.getElementById('rental-opex').innerHTML = rentalDualWhole(data.annualized_operating_expenses ?? data.annualized_expenses, data.annualized_operating_expenses_usd ?? data.annualized_expenses_usd, cur, fx);
+      document.getElementById('rental-opex-ytd').textContent = `YTD: ${formatWholeMoney(data.actual_operating_expenses ?? data.ytd_expenses, cur)}`;
+      document.getElementById('rental-noi').innerHTML = rentalDualWhole(data.annualized_noi, data.annualized_noi_usd, cur, fx);
+      document.getElementById('rental-noi-ytd').textContent = `YTD: ${formatWholeMoney(data.ytd_noi, cur)}`;
+      document.getElementById('rental-net-cashflow').innerHTML = rentalDualWhole(data.annualized_net_cash_flow ?? data.annualized_net_profit, data.annualized_net_cash_flow_usd ?? data.annualized_net_profit_usd, cur, fx);
+      document.getElementById('rental-net-cashflow-ytd').textContent = `YTD: ${formatWholeMoney(data.ytd_net_profit, cur)}`;
       document.getElementById('rental-value').innerHTML = data.property_value
-        ? dualRental(data.property_value, data.property_value_usd)
+        ? rentalDualWhole(data.property_value, data.property_value_usd, cur, fx)
         : '—';
+      document.getElementById('rental-expenses-sub').textContent = `Mortgage YTD: ${formatWholeMoney(data.actual_mortgage_payments || 0, cur)}`;
+      document.getElementById('rental-cap-rate').textContent = data.cap_rate_pct != null ? `${data.cap_rate_pct}%` : '—';
+      document.getElementById('rental-coc-return').textContent = data.cash_on_cash_return_pct != null ? `${data.cash_on_cash_return_pct}%` : '—';
+      document.getElementById('rental-coc-sub').textContent = data.cash_invested ? `On ${formatWholeMoney(data.cash_invested, cur)} cash invested` : 'Set Cash Invested in Data & Settings';
       document.getElementById('rental-gross-yield').textContent = data.gross_rental_yield_pct != null ? `${data.gross_rental_yield_pct}%` : '—';
       document.getElementById('rental-net-yield').textContent = data.net_rental_yield_pct != null ? `${data.net_rental_yield_pct}%` : '—';
+
+      const modeWrap = document.getElementById('rental-chart-mode-wrap');
+      if (modeWrap) modeWrap.style.display = data.has_fixed_costs ? 'inline-flex' : 'none';
 
       renderChart('rental-expense-chart', {
         type: 'pie',
@@ -8681,71 +9334,135 @@
           labels: data.expense_by_category.map(c => c.category),
           datasets: [{ data: data.expense_by_category.map(c => c.total), backgroundColor: PALETTE }],
         },
-        options: { responsive: true, plugins: { legend: { position: 'bottom' } } },
-      });
-
-      renderChart('rental-cashflow-chart', {
-        type: 'bar',
-        data: {
-          labels: data.monthly_cashflow.map(m => m.month),
-          datasets: [
-            { label: 'Income', data: data.monthly_cashflow.map(m => m.income), backgroundColor: '#30d158' },
-            { label: 'Expenses', data: data.monthly_cashflow.map(m => -m.expenses), backgroundColor: '#ff453a' },
-          ],
-        },
         options: {
           responsive: true,
           plugins: {
             legend: { position: 'bottom' },
             tooltip: {
               callbacks: {
-                label: ctx => `${ctx.dataset.label}: ${formatWholeMoney(ctx.parsed.y, cur)}`,
+                label: ctx => `${ctx.label}: ${formatWholeMoney(ctx.parsed, cur)}`,
               },
-            },
-          },
-          scales: {
-            x: { stacked: true },
-            y: {
-              stacked: true,
-              ticks: { callback: v => formatWholeMoney(v, cur) },
             },
           },
         },
       });
 
+      renderRentalCashflowChart(data);
+      renderRentalPmSummary(data.pm_statements || [], cur, fx);
       renderRentalTransactions(data.transactions, cur, fx);
+    } catch (e) { /* toast already shown */ }
+  }
+
+  function renderRentalPmSummary(statements, cur, fx) {
+    rentalPmStatementsCache = statements || [];
+    const tbody = document.getElementById('rental-pm-summary-tbody');
+    if (!tbody) return;
+    if (!statements || statements.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No PM statements saved for this year yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = statements.map(s => {
+      const reconBadge = s.reconciled_transaction
+        ? `<span class="rental-badge auto" title="${escapeHtml(s.reconciled_transaction.description)}">Linked ${escapeHtml(s.reconciled_transaction.date)}</span>`
+        : '<span class="rental-badge">Unlinked</span>';
+      const isGross = s.accounting_mode === 'gross_statement';
+      const nextMode = isGross ? 'net_bank' : 'gross_statement';
+      return `
+        <tr>
+          <td class="tabular-nums">${escapeHtml(s.month)}</td>
+          <td>${escapeHtml(s.manager_name || '—')}</td>
+          <td class="rental-amt-cell amount-pos">${rentalDualExact(s.gross_rent, null, cur, fx)}</td>
+          <td class="rental-amt-cell amount-neg">${rentalDualExact(-s.total_expenses, null, cur, fx)}</td>
+          <td class="rental-amt-cell">${rentalDualExact(s.owner_draw, null, cur, fx)}</td>
+          <td>${reconBadge}</td>
+          <td>
+            <button type="button" class="btn secondary" style="padding:0.2rem 0.55rem; font-size:0.75rem;" onclick="togglePmAccountingMode(${s.id}, '${nextMode}')">
+              ${isGross ? 'Gross Statement' : 'Net Bank'}
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  async function togglePmAccountingMode(statementId, newMode) {
+    const accountId = (document.getElementById('rental-account') || {}).value;
+    try {
+      await apiFetch(`${API}/rental/pm-statements/${statementId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ accounting_mode: newMode }),
+      });
+      showToast(`Switched statement to ${newMode === 'gross_statement' ? 'Gross Statement' : 'Net Bank'}`);
+      await Promise.all([
+        loadRentalSummary(accountId),
+        loadRentalScheduleE(accountId),
+        loadPmStatementsList(accountId),
+      ]);
     } catch (e) { /* toast already shown */ }
   }
 
   function renderRentalTransactions(transactions, currency = 'USD', fxRateToUsd = 1) {
     const tbody = document.getElementById('rental-txn-tbody');
     if (!transactions || transactions.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No rent/expense entries logged for this year yet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No rent/expense entries logged for this year yet.</td></tr>';
       return;
     }
     const cur = normalizeCurrencyCode(currency);
+    const reAccounts = (accounts || []).filter(a => a.type === 'real_estate');
+    const activePropId = String((document.getElementById('rental-account') || {}).value || '');
     tbody.innerHTML = transactions.slice().reverse().map(t => {
-      const amountClass = t.amount < 0 ? 'amount-neg' : 'amount-pos';
-      const amtHtml = isForeignCurrency(cur)
-        ? formatDualNativePrimary(t.amount, t.amount_usd != null ? t.amount_usd : (t.amount * fxRateToUsd), cur)
-        : escapeHtml(fmtMoney(t.amount));
+      const impact = t.rental_impact != null ? t.rental_impact : t.amount;
+      const impactUsd = t.rental_impact_usd != null ? t.rental_impact_usd : (impact * fxRateToUsd);
+      const amountClass = impact < 0 ? 'amount-neg' : 'amount-pos';
+      const amtHtml = rentalDualExact(impact, impactUsd, cur, fxRateToUsd);
+      const isDirect = (t.source || t.source_kind) === 'direct';
+      const srcLabel = isDirect ? 'Direct' : (t.account_type ? t.account_type.charAt(0).toUpperCase() + t.account_type.slice(1) : 'Linked');
+      const srcBadge = `<span class="rental-badge ${isDirect ? 'direct' : 'auto'}" title="${escapeHtml(t.account_name || '')}">${escapeHtml(srcLabel)}</span>`;
+      let statusBadge = '';
+      if (t.excluded_from_totals) {
+        const reason = t.exclusion_reason === 'superseded_by_pm_statement' ? 'Superseded by PM' : 'Reconciled (Excluded)';
+        statusBadge = ` <span class="rental-badge excluded">${reason}</span>`;
+      }
+      const seTag = t.schedule_e_line && RENTAL_SE_LINE_LABELS[t.schedule_e_line]
+        ? `<div class="rental-kpi-sub">${escapeHtml(RENTAL_SE_LINE_LABELS[t.schedule_e_line])}</div>`
+        : '';
+      let actionHtml = '';
+      if (isDirect) {
+        actionHtml = `<button class="btn-link" onclick="deleteRentalTransaction(${t.id})">Delete</button>`;
+      } else if (reAccounts.length >= 2) {
+        const opts = reAccounts.map(a => `<option value="${a.id}" ${String(a.id) === String(t.assigned_property_id || activePropId) ? 'selected' : ''}>${escapeHtml(a.name)}</option>`).join('');
+        actionHtml = `<select style="font-size:0.75rem; padding:0.18rem 0.35rem;" aria-label="Assign property" onchange="assignRentalTxProperty(${t.id}, this.value)">${opts}</select>`;
+      }
       return `
-        <tr>
-          <td>${escapeHtml(t.date)}</td>
-          <td>${escapeHtml(t.description)}</td>
-          <td>${escapeHtml(t.category || '—')}</td>
-          <td class="${amountClass}">${amtHtml}</td>
-          <td><button class="btn-link" onclick="deleteRentalTransaction(${t.id})">Delete</button></td>
+        <tr class="${t.excluded_from_totals ? 'rental-row-excluded' : ''}">
+          <td class="tabular-nums">${escapeHtml(t.date)}</td>
+          <td>${srcBadge}</td>
+          <td>${escapeHtml(t.description)}${statusBadge}</td>
+          <td>${escapeHtml(t.category || '—')}${seTag}</td>
+          <td class="rental-amt-cell ${amountClass}">${amtHtml}</td>
+          <td>${actionHtml}</td>
         </tr>
       `;
     }).join('');
+  }
+
+  async function assignRentalTxProperty(txId, propId) {
+    const activeId = (document.getElementById('rental-account') || {}).value;
+    try {
+      await apiFetch(`${API}/rental/transactions/${txId}/property`, {
+        method: 'PUT',
+        body: JSON.stringify({ property_account_id: propId ? parseInt(propId) : null }),
+      });
+      showToast('✅ Property assignment saved');
+      await Promise.all([loadRentalSummary(activeId), loadRentalScheduleE(activeId)]);
+    } catch (e) { /* toast already shown */ }
   }
 
   async function submitRentalTransaction(event) {
     event.preventDefault();
     const statusEl = document.getElementById('rental-txn-status');
     statusEl.textContent = ''; statusEl.className = 'status-msg';
-    const accountId = document.getElementById('rental-account').value;
+    const accountId = (document.getElementById('rental-data-account') || {}).value || (document.getElementById('rental-account') || {}).value;
     if (!accountId) { statusEl.textContent = 'Select a real estate account first.'; statusEl.className = 'status-msg error'; return; }
 
     const payload = {
@@ -8765,19 +9482,486 @@
       document.getElementById('rental-txn-desc').value = '';
       document.getElementById('rental-txn-amount').value = '';
       document.getElementById('rental-txn-category').value = '';
-      loadRentalSummary(accountId);
+      await Promise.all([
+        loadRentalSummary(accountId),
+        loadRentalScheduleE(accountId),
+        loadAccountsSidebar(),
+      ]);
     } catch (e) {
       statusEl.textContent = `⚠️ ${e.message}`; statusEl.className = 'status-msg error';
     }
   }
 
   async function deleteRentalTransaction(id) {
-    const accountId = document.getElementById('rental-account').value;
+    const accountId = (document.getElementById('rental-account') || {}).value;
     try {
       await apiFetch(`${API}/transactions/${id}`, { method: 'DELETE' });
       showToast('✅ Entry deleted');
-      loadRentalSummary(accountId);
+      await Promise.all([
+        loadRentalSummary(accountId),
+        loadRentalScheduleE(accountId),
+        loadAccountsSidebar(),
+      ]);
     } catch (e) { /* toast already shown */ }
+  }
+
+  // ── Rental Fixed Costs ──
+  function toggleFcInterestField() {
+    const checked = document.getElementById('rental-fc-is-mortgage').checked;
+    document.getElementById('rental-fc-interest-wrap').style.display = checked ? 'block' : 'none';
+  }
+
+  function resetFixedCostForm() {
+    document.getElementById('rental-fc-id').value = '';
+    document.getElementById('rental-fixed-cost-form').reset();
+    document.getElementById('rental-fc-se-line').value = 'taxes';
+    document.getElementById('rental-fc-interest-wrap').style.display = 'none';
+    document.getElementById('rental-fc-submit-btn').textContent = 'Add Fixed Cost';
+    document.getElementById('rental-fc-cancel-btn').style.display = 'none';
+    document.getElementById('rental-fc-status').textContent = '';
+  }
+
+  function editFixedCost(id) {
+    const fc = rentalFixedCostsCache.find(x => x.id === id);
+    if (!fc) return;
+    document.getElementById('rental-fc-id').value = String(fc.id);
+    document.getElementById('rental-fc-name').value = fc.name;
+    document.getElementById('rental-fc-category').value = fc.category;
+    document.getElementById('rental-fc-se-line').value = fc.schedule_e_line;
+    document.getElementById('rental-fc-amount').value = fc.amount;
+    document.getElementById('rental-fc-frequency').value = fc.frequency;
+    document.getElementById('rental-fc-start').value = fc.effective_start || '';
+    document.getElementById('rental-fc-end').value = fc.effective_end || '';
+    document.getElementById('rental-fc-is-mortgage').checked = !!fc.is_mortgage;
+    document.getElementById('rental-fc-interest').value = fc.interest_portion != null ? fc.interest_portion : '';
+    toggleFcInterestField();
+    document.getElementById('rental-fc-submit-btn').textContent = 'Save Fixed Cost';
+    document.getElementById('rental-fc-cancel-btn').style.display = 'inline-block';
+  }
+
+  async function loadRentalFixedCosts(accountId) {
+    if (!accountId) return;
+    try {
+      const list = await apiFetch(`${API}/rental/fixed-costs?account_id=${accountId}`);
+      rentalFixedCostsCache = list || [];
+      const cur = (rentalLastSummary && rentalLastSummary.currency) ? normalizeCurrencyCode(rentalLastSummary.currency) : 'USD';
+      const activeList = rentalFixedCostsCache.filter(fc => fc.active);
+
+      const sumTbody = document.getElementById('rental-fixed-costs-summary-tbody');
+      if (sumTbody) {
+        if (!activeList.length) {
+          sumTbody.innerHTML = '<tr><td colspan="5" class="empty-state">No active scheduled fixed costs configured.</td></tr>';
+        } else {
+          sumTbody.innerHTML = activeList.map(fc => `
+            <tr>
+              <td><strong>${escapeHtml(fc.name)}</strong><div class="rental-kpi-sub">${escapeHtml(fc.category)}</div></td>
+              <td>${escapeHtml(fc.frequency.replace('_', '-'))}</td>
+              <td class="rental-amt-cell">${escapeHtml(formatExactMoney(fc.monthly_equivalent, cur))}</td>
+              <td class="rental-amt-cell">${escapeHtml(formatExactMoney(fc.annual_amount, cur))}</td>
+              <td>${escapeHtml(RENTAL_SE_LINE_LABELS[fc.schedule_e_line] || fc.schedule_e_line)}</td>
+            </tr>
+          `).join('');
+        }
+        const opMonthly = activeList.filter(fc => !fc.is_mortgage).reduce((s, x) => s + x.monthly_equivalent, 0);
+        const mtgMonthly = activeList.filter(fc => fc.is_mortgage).reduce((s, x) => s + x.monthly_equivalent, 0);
+        const subEl = document.getElementById('rental-fixed-costs-subtotals');
+        if (subEl) {
+          subEl.textContent = activeList.length
+            ? `Operating accrual: ${formatExactMoney(opMonthly, cur)}/mo (${formatExactMoney(opMonthly * 12, cur)}/yr) · Mortgage: ${formatExactMoney(mtgMonthly, cur)}/mo (${formatExactMoney(mtgMonthly * 12, cur)}/yr)`
+            : '';
+        }
+      }
+
+      const mgTbody = document.getElementById('rental-fc-manage-tbody');
+      if (mgTbody) {
+        if (!rentalFixedCostsCache.length) {
+          mgTbody.innerHTML = '<tr><td colspan="8" class="empty-state">No fixed costs configured yet.</td></tr>';
+        } else {
+          mgTbody.innerHTML = rentalFixedCostsCache.map(fc => `
+            <tr class="${fc.active ? '' : 'rental-row-excluded'}">
+              <td><strong>${escapeHtml(fc.name)}</strong><div class="rental-kpi-sub">${escapeHtml(fc.category)}</div></td>
+              <td class="rental-amt-cell">${escapeHtml(formatExactMoney(fc.amount, cur))}</td>
+              <td>${escapeHtml(fc.frequency.replace('_', '-'))}</td>
+              <td class="rental-amt-cell">${escapeHtml(formatExactMoney(fc.monthly_equivalent, cur))}</td>
+              <td class="rental-amt-cell">${escapeHtml(formatExactMoney(fc.annual_amount, cur))}</td>
+              <td>${escapeHtml(RENTAL_SE_LINE_LABELS[fc.schedule_e_line] || fc.schedule_e_line)}</td>
+              <td><button type="button" class="btn-link" onclick="toggleFixedCostActive(${fc.id}, ${!fc.active})">${fc.active ? 'Active' : 'Paused'}</button></td>
+              <td style="white-space:nowrap;">
+                <button type="button" class="btn-link" onclick="editFixedCost(${fc.id})">Edit</button> ·
+                <button type="button" class="btn-link" onclick="deleteFixedCost(${fc.id})">Delete</button>
+              </td>
+            </tr>
+          `).join('');
+        }
+      }
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function submitRentalFixedCost(event) {
+    event.preventDefault();
+    const statusEl = document.getElementById('rental-fc-status');
+    statusEl.textContent = ''; statusEl.className = 'status-msg';
+    const accountId = (document.getElementById('rental-data-account') || {}).value || (document.getElementById('rental-account') || {}).value;
+    if (!accountId) { statusEl.textContent = 'Select a real estate account first.'; statusEl.className = 'status-msg error'; return; }
+    const editId = document.getElementById('rental-fc-id').value;
+    const isMortgage = document.getElementById('rental-fc-is-mortgage').checked;
+    const interestRaw = document.getElementById('rental-fc-interest').value;
+    const payload = {
+      account_id: parseInt(accountId),
+      name: document.getElementById('rental-fc-name').value.trim(),
+      category: document.getElementById('rental-fc-category').value.trim(),
+      schedule_e_line: document.getElementById('rental-fc-se-line').value,
+      amount: parseFloat(document.getElementById('rental-fc-amount').value),
+      frequency: document.getElementById('rental-fc-frequency').value,
+      is_mortgage: isMortgage,
+      interest_portion: isMortgage && interestRaw !== '' ? parseFloat(interestRaw) : null,
+      effective_start: document.getElementById('rental-fc-start').value || null,
+      effective_end: document.getElementById('rental-fc-end').value || null,
+    };
+    try {
+      if (editId) {
+        await apiFetch(`${API}/rental/fixed-costs/${editId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+        statusEl.textContent = '✅ Fixed cost updated.';
+      } else {
+        await apiFetch(`${API}/rental/fixed-costs`, { method: 'POST', body: JSON.stringify(payload) });
+        statusEl.textContent = '✅ Fixed cost added.';
+      }
+      statusEl.className = 'status-msg success';
+      resetFixedCostForm();
+      await Promise.all([
+        loadRentalFixedCosts(accountId),
+        loadRentalSummary(accountId),
+        loadRentalScheduleE(accountId),
+      ]);
+    } catch (e) {
+      statusEl.textContent = `⚠️ ${e.message}`; statusEl.className = 'status-msg error';
+    }
+  }
+
+  async function toggleFixedCostActive(id, active) {
+    const accountId = (document.getElementById('rental-data-account') || {}).value || (document.getElementById('rental-account') || {}).value;
+    try {
+      await apiFetch(`${API}/rental/fixed-costs/${id}`, { method: 'PATCH', body: JSON.stringify({ active }) });
+      await Promise.all([
+        loadRentalFixedCosts(accountId),
+        loadRentalSummary(accountId),
+        loadRentalScheduleE(accountId),
+      ]);
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function deleteFixedCost(id) {
+    const accountId = (document.getElementById('rental-data-account') || {}).value || (document.getElementById('rental-account') || {}).value;
+    try {
+      await apiFetch(`${API}/rental/fixed-costs/${id}`, { method: 'DELETE' });
+      showToast('✅ Fixed cost deleted');
+      await Promise.all([
+        loadRentalFixedCosts(accountId),
+        loadRentalSummary(accountId),
+        loadRentalScheduleE(accountId),
+      ]);
+    } catch (e) { /* toast already shown */ }
+  }
+
+  // ── PM Statement Parser & Editor ──
+  function pmSeOptionsHtml(selected) {
+    return Object.entries(RENTAL_SE_LINE_LABELS).map(([k, lbl]) =>
+      `<option value="${k}" ${k === selected ? 'selected' : ''}>${escapeHtml(lbl)}</option>`
+    ).join('');
+  }
+
+  function addPmEditorLine(type = 'expense', lineData = null) {
+    const tbody = document.getElementById('rental-pm-lines-tbody');
+    const tr = document.createElement('tr');
+    const lt = (lineData && lineData.line_type) || type;
+    const seLine = (lineData && lineData.schedule_e_line) || 'repairs';
+    tr.innerHTML = `
+      <td>
+        <select class="pm-line-type" onchange="this.closest('tr').querySelector('.pm-line-se').disabled = (this.value === 'income')">
+          <option value="income" ${lt === 'income' ? 'selected' : ''}>Income</option>
+          <option value="expense" ${lt === 'expense' ? 'selected' : ''}>Expense</option>
+        </select>
+      </td>
+      <td><input type="text" class="pm-line-date" placeholder="YYYY-MM-DD" style="width:110px;" value="${escapeHtml((lineData && lineData.date) || '')}"></td>
+      <td><input type="text" class="pm-line-desc" placeholder="Description" value="${escapeHtml((lineData && lineData.description) || '')}" required></td>
+      <td><input type="text" class="pm-line-cat" list="rental-category-list" value="${escapeHtml((lineData && lineData.category) || (lt === 'income' ? 'Rental Income' : 'Repairs & Maintenance'))}" required></td>
+      <td><select class="pm-line-se" ${lt === 'income' ? 'disabled' : ''}>${pmSeOptionsHtml(seLine)}</select></td>
+      <td><input type="number" class="pm-line-amt" step="0.01" min="0" style="width:100px;" value="${lineData && lineData.amount != null ? lineData.amount : ''}" required></td>
+      <td><button type="button" class="btn-link" onclick="this.closest('tr').remove()">Remove</button></td>
+    `;
+    tbody.appendChild(tr);
+  }
+
+  function populatePmReconcileSelect(candidates, selectedId = null) {
+    const sel = document.getElementById('rental-pm-reconcile-select');
+    if (!sel) return;
+    const opts = ['<option value="">None (auto-match if unique exact amount)</option>'];
+    for (const c of (candidates || [])) {
+      const matchTag = c.exact_amount_match ? ' ★ Exact match' : '';
+      opts.push(`<option value="${c.id}" ${String(c.id) === String(selectedId) ? 'selected' : ''}>${escapeHtml(c.date)} · ${escapeHtml(c.description)} (${escapeHtml(formatExactMoney(c.amount, c.currency || 'USD'))})${matchTag}</option>`);
+    }
+    sel.innerHTML = opts.join('');
+    if (selectedId) sel.value = String(selectedId);
+  }
+
+  function openManualPmEditor() {
+    rentalPmEditingId = null;
+    rentalPmSourceFilename = null;
+    document.getElementById('rental-pm-editor-title').textContent = 'Manual PM Statement Entry';
+    document.getElementById('rental-pm-warnings').innerHTML = '';
+    const hintMonth = document.getElementById('rental-pm-month-hint').value;
+    document.getElementById('rental-pm-month').value = hintMonth || currentMonthStr();
+    document.getElementById('rental-pm-manager').value = '';
+    document.getElementById('rental-pm-owner-draw').value = '';
+    document.getElementById('rental-pm-mode').value = 'gross_statement';
+    document.getElementById('rental-pm-lines-tbody').innerHTML = '';
+    addPmEditorLine('income', { line_type: 'income', description: 'Monthly Rent', category: 'Rental Income' });
+    addPmEditorLine('expense', { line_type: 'expense', description: 'Management Fee', category: 'Property Management Fee', schedule_e_line: 'management_fees' });
+    populatePmReconcileSelect([]);
+    document.getElementById('rental-pm-editor').style.display = 'block';
+  }
+
+  function closePmEditor() {
+    document.getElementById('rental-pm-editor').style.display = 'none';
+    rentalPmEditingId = null;
+    rentalPmSourceFilename = null;
+  }
+
+  async function parsePmStatementUpload() {
+    const statusEl = document.getElementById('rental-pm-status');
+    statusEl.textContent = ''; statusEl.className = 'status-msg';
+    const accountId = (document.getElementById('rental-data-account') || {}).value || (document.getElementById('rental-account') || {}).value;
+    if (!accountId) { statusEl.textContent = 'Select a real estate account first.'; statusEl.className = 'status-msg error'; return; }
+    const fileInput = document.getElementById('rental-pm-file');
+    if (!fileInput.files || !fileInput.files[0]) {
+      statusEl.textContent = 'Choose a .pdf or .csv PM statement file first.'; statusEl.className = 'status-msg error'; return;
+    }
+    const hintMonth = document.getElementById('rental-pm-month-hint').value;
+    const formData = new FormData();
+    formData.append('file', fileInput.files[0]);
+    const qs = new URLSearchParams({ account_id: accountId });
+    if (hintMonth) qs.set('month', hintMonth);
+    try {
+      const resp = await fetch(`${API}/rental/pm-statements/parse?${qs.toString()}`, {
+        method: 'POST',
+        body: formData,
+        credentials: 'same-origin',
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+        throw new Error(err.detail || 'Parse failed');
+      }
+      const parsed = await resp.json();
+      rentalPmEditingId = null;
+      rentalPmSourceFilename = parsed.source_filename || fileInput.files[0].name;
+      document.getElementById('rental-pm-editor-title').textContent = `Review Parsed Statement: ${rentalPmSourceFilename}`;
+      document.getElementById('rental-pm-month').value = parsed.month || hintMonth || currentMonthStr();
+      document.getElementById('rental-pm-manager').value = parsed.manager_name || '';
+      document.getElementById('rental-pm-owner-draw').value = parsed.owner_draw != null ? parsed.owner_draw : '';
+      document.getElementById('rental-pm-mode').value = 'gross_statement';
+      const warnEl = document.getElementById('rental-pm-warnings');
+      warnEl.innerHTML = (parsed.warnings || []).map(w => `<div class="rental-warning-box">${escapeHtml(w)}</div>`).join('');
+      const tbody = document.getElementById('rental-pm-lines-tbody');
+      tbody.innerHTML = '';
+      if (parsed.lines && parsed.lines.length) {
+        parsed.lines.forEach(ln => addPmEditorLine(ln.line_type, ln));
+      } else {
+        addPmEditorLine('income', { line_type: 'income', description: 'Monthly Rent', category: 'Rental Income' });
+      }
+      const exactMatch = (parsed.candidate_bank_transactions || []).find(c => c.exact_amount_match);
+      populatePmReconcileSelect(parsed.candidate_bank_transactions || [], exactMatch ? exactMatch.id : null);
+      document.getElementById('rental-pm-editor').style.display = 'block';
+    } catch (e) {
+      statusEl.textContent = `⚠️ ${e.message}`; statusEl.className = 'status-msg error';
+    }
+  }
+
+  function editSavedPmStatement(id) {
+    const stmt = rentalPmStatementsCache.find(s => s.id === id);
+    if (!stmt) return;
+    rentalPmEditingId = stmt.id;
+    rentalPmSourceFilename = stmt.source_filename || null;
+    document.getElementById('rental-pm-editor-title').textContent = `Edit PM Statement (${stmt.month})`;
+    document.getElementById('rental-pm-warnings').innerHTML = '';
+    document.getElementById('rental-pm-month').value = stmt.month;
+    document.getElementById('rental-pm-manager').value = stmt.manager_name || '';
+    document.getElementById('rental-pm-owner-draw').value = stmt.owner_draw != null ? stmt.owner_draw : '';
+    document.getElementById('rental-pm-mode').value = stmt.accounting_mode || 'gross_statement';
+    const tbody = document.getElementById('rental-pm-lines-tbody');
+    tbody.innerHTML = '';
+    (stmt.lines || []).forEach(ln => addPmEditorLine(ln.line_type, ln));
+    const cands = stmt.reconciled_transaction ? [{ ...stmt.reconciled_transaction, exact_amount_match: true }] : [];
+    populatePmReconcileSelect(cands, stmt.reconciled_transaction_id);
+    document.getElementById('rental-pm-editor').style.display = 'block';
+  }
+
+  async function savePmStatement() {
+    const statusEl = document.getElementById('rental-pm-status');
+    statusEl.textContent = ''; statusEl.className = 'status-msg';
+    const accountId = (document.getElementById('rental-data-account') || {}).value || (document.getElementById('rental-account') || {}).value;
+    if (!accountId) { statusEl.textContent = 'Select a real estate account first.'; statusEl.className = 'status-msg error'; return; }
+    const rows = Array.from(document.querySelectorAll('#rental-pm-lines-tbody tr'));
+    const lines = rows.map(tr => {
+      const lineType = tr.querySelector('.pm-line-type').value;
+      return {
+        line_type: lineType,
+        date: tr.querySelector('.pm-line-date').value.trim() || null,
+        description: tr.querySelector('.pm-line-desc').value.trim(),
+        category: tr.querySelector('.pm-line-cat').value.trim(),
+        schedule_e_line: lineType === 'expense' ? tr.querySelector('.pm-line-se').value : null,
+        amount: parseFloat(tr.querySelector('.pm-line-amt').value),
+      };
+    }).filter(ln => ln.description && !Number.isNaN(ln.amount));
+    if (!lines.length) { statusEl.textContent = 'Add at least one valid line item.'; statusEl.className = 'status-msg error'; return; }
+
+    const recVal = document.getElementById('rental-pm-reconcile-select').value;
+    const ownerDrawRaw = document.getElementById('rental-pm-owner-draw').value;
+    const body = {
+      account_id: parseInt(accountId),
+      month: document.getElementById('rental-pm-month').value,
+      manager_name: document.getElementById('rental-pm-manager').value.trim() || null,
+      source_filename: rentalPmSourceFilename,
+      accounting_mode: document.getElementById('rental-pm-mode').value,
+      owner_draw: ownerDrawRaw === '' ? null : parseFloat(ownerDrawRaw),
+      reconciled_transaction_id: recVal ? parseInt(recVal) : null,
+      replace: true,
+      lines,
+    };
+    try {
+      await apiFetch(`${API}/rental/pm-statements`, { method: 'POST', body: JSON.stringify(body) });
+      statusEl.textContent = '✅ PM statement saved.'; statusEl.className = 'status-msg success';
+      closePmEditor();
+      await Promise.all([
+        loadPmStatementsList(accountId),
+        loadRentalSummary(accountId),
+        loadRentalScheduleE(accountId),
+      ]);
+    } catch (e) {
+      statusEl.textContent = `⚠️ ${e.message}`; statusEl.className = 'status-msg error';
+    }
+  }
+
+  async function loadPmStatementsList(accountId) {
+    if (!accountId) return;
+    const year = (document.getElementById('rental-year') || {}).value || new Date().getFullYear();
+    try {
+      const list = await apiFetch(`${API}/rental/pm-statements?account_id=${accountId}&year=${year}`);
+      rentalPmStatementsCache = list || [];
+      const cur = (rentalLastSummary && rentalLastSummary.currency) ? normalizeCurrencyCode(rentalLastSummary.currency) : 'USD';
+      const tbody = document.getElementById('rental-pm-manage-tbody');
+      if (!tbody) return;
+      if (!list || !list.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="empty-state">No PM statements saved yet.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = list.map(s => `
+        <tr>
+          <td class="tabular-nums">${escapeHtml(s.month)}</td>
+          <td>${escapeHtml(s.manager_name || '—')}</td>
+          <td class="rental-amt-cell amount-pos">${escapeHtml(formatExactMoney(s.gross_rent, cur))}</td>
+          <td class="rental-amt-cell amount-neg">${escapeHtml(formatExactMoney(-s.total_expenses, cur))}</td>
+          <td class="rental-amt-cell">${escapeHtml(formatExactMoney(s.owner_draw, cur))}</td>
+          <td>${s.reconciled_transaction ? escapeHtml(s.reconciled_transaction.date) : 'Unlinked'}</td>
+          <td>${s.accounting_mode === 'gross_statement' ? 'Gross' : 'Net Bank'}</td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn-link" onclick="editSavedPmStatement(${s.id})">Edit</button> ·
+            <button type="button" class="btn-link" onclick="deletePmStatement(${s.id})">Delete</button>
+          </td>
+        </tr>
+      `).join('');
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function deletePmStatement(id) {
+    const accountId = (document.getElementById('rental-data-account') || {}).value || (document.getElementById('rental-account') || {}).value;
+    try {
+      await apiFetch(`${API}/rental/pm-statements/${id}`, { method: 'DELETE' });
+      showToast('✅ PM statement deleted');
+      await Promise.all([
+        loadPmStatementsList(accountId),
+        loadRentalSummary(accountId),
+        loadRentalScheduleE(accountId),
+      ]);
+    } catch (e) { /* toast already shown */ }
+  }
+
+  // ── IRS Schedule E Summary ──
+  async function loadRentalScheduleE(accountId) {
+    const acctId = accountId || (document.getElementById('rental-account') || {}).value;
+    if (!acctId) return;
+    const year = (document.getElementById('rental-year') || {}).value || new Date().getFullYear();
+    const fallback = (document.getElementById('rental-se-fallback') || {}).checked ? 'true' : 'false';
+    try {
+      const report = await apiFetch(`${API}/rental/schedule-e?account_id=${acctId}&year=${year}&include_scheduled_fallback=${fallback}`);
+      const cur = normalizeCurrencyCode(report.currency);
+      const sub = document.getElementById('rental-se-subtitle');
+      if (sub) {
+        sub.textContent = `${report.property_name}${report.property_address ? ' · ' + report.property_address : ''} · Tax Year ${report.year}`;
+      }
+      const tbody = document.getElementById('rental-se-tbody');
+      if (!tbody) return;
+      const rowsHtml = [];
+      rowsHtml.push(`
+        <tr style="font-weight:600;">
+          <td>Line 3</td>
+          <td>Rents received</td>
+          <td class="rental-amt-cell" style="text-align:right;">${escapeHtml(formatExactMoney(report.rents_received, cur))}</td>
+          <td style="text-align:right;">—</td>
+          <td class="rental-amt-cell" style="text-align:right;">${escapeHtml(formatExactMoney(report.rents_received, cur))}</td>
+        </tr>
+      `);
+      for (const ln of (report.lines || [])) {
+        rowsHtml.push(`
+          <tr>
+            <td>${escapeHtml(ln.irs_line)}</td>
+            <td>${escapeHtml(ln.label)}</td>
+            <td class="rental-amt-cell" style="text-align:right;">${escapeHtml(formatExactMoney(ln.actual, cur))}</td>
+            <td class="rental-amt-cell" style="text-align:right;">${escapeHtml(formatExactMoney(ln.scheduled_annual, cur))}</td>
+            <td class="rental-amt-cell" style="text-align:right;">${escapeHtml(formatExactMoney(ln.effective, cur))}</td>
+          </tr>
+        `);
+      }
+      rowsHtml.push(`
+        <tr class="report-total-row" style="font-weight:600;">
+          <td>Line 20</td>
+          <td>Total expenses</td>
+          <td class="rental-amt-cell" style="text-align:right;">${escapeHtml(formatExactMoney(report.total_actual_expenses, cur))}</td>
+          <td style="text-align:right;">—</td>
+          <td class="rental-amt-cell" style="text-align:right;">${escapeHtml(formatExactMoney(report.total_expenses, cur))}</td>
+        </tr>
+        <tr style="font-weight:700;">
+          <td>Line 21</td>
+          <td>Net rental income / (loss) before depreciation</td>
+          <td style="text-align:right;">—</td>
+          <td style="text-align:right;">—</td>
+          <td class="rental-amt-cell" style="text-align:right;">${escapeHtml(formatExactMoney(report.net_rental_income, cur))}</td>
+        </tr>
+      `);
+      tbody.innerHTML = rowsHtml.join('');
+      const warnEl = document.getElementById('rental-se-warnings');
+      if (warnEl) {
+        warnEl.innerHTML = (report.warnings || []).map(w => `<div class="rental-warning-box">${escapeHtml(w)}</div>`).join('');
+      }
+    } catch (e) { /* toast already shown */ }
+  }
+
+  function downloadScheduleECsv() {
+    const accountId = (document.getElementById('rental-account') || {}).value;
+    if (!accountId) return;
+    const year = (document.getElementById('rental-year') || {}).value || new Date().getFullYear();
+    const fallback = (document.getElementById('rental-se-fallback') || {}).checked ? 'true' : 'false';
+    window.location.href = `${API}/rental/schedule-e/export?account_id=${encodeURIComponent(accountId)}&year=${encodeURIComponent(year)}&include_scheduled_fallback=${fallback}`;
+  }
+
+  function printScheduleE() {
+    document.body.classList.add('printing-schedule-e');
+    const cleanup = () => {
+      document.body.classList.remove('printing-schedule-e');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+    setTimeout(cleanup, 1000);
   }
 
   // ═══════════════════════════════════════════
@@ -8969,10 +10153,13 @@
     if (!property) { showToast('No real estate account yet'); return; }
     try {
       const summary = await apiFetch(`${API}/rental/summary?account_id=${property.id}`);
-      const months = (summary.monthly_cashflow || []).length;
-      if (!months) { showToast('No rental transactions this year yet'); return; }
-      document.getElementById('ret-other-income').value = Math.round(summary.net_profit / months);
-      showToast(`Average net rental income over ${months} month${months === 1 ? '' : 's'} — save to apply`);
+      const hasActivity = (summary.months_with_activity || 0) > 0 || summary.has_fixed_costs;
+      if (!hasActivity || summary.monthly_net_cash_flow_usd == null || Number.isNaN(Number(summary.monthly_net_cash_flow_usd))) {
+        showToast('No rental transactions this year yet');
+        return;
+      }
+      document.getElementById('ret-other-income').value = Math.round(summary.monthly_net_cash_flow_usd);
+      showToast('Monthly net rental cash flow filled in — save to apply');
     } catch (e) { /* toast already shown */ }
   }
 
@@ -10518,7 +11705,7 @@
     const bulkMonth = document.getElementById('bulk-balance-month');
     if (bulkMonth && !bulkMonth.value) bulkMonth.value = currentMonthStr();
     Promise.allSettled([
-      loadAccounts(),
+      loadAccounts().then(() => loadRentalDataSettings()),
       loadFxRates({ silent: true }),
       loadCategories(),
       loadBulkBalanceEntry(),
