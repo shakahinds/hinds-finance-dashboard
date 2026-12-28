@@ -34,7 +34,15 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 
 import backend.database as database
 from backend.auth import authenticate, create_session, delete_session, get_session_user
-from backend.database import init_db
+from backend.database import (
+    ASSET_CLASS_LABELS,
+    ASSET_CLASS_ORDER,
+    BUILTIN_FUND_METADATA,
+    UNCLASSIFIED_ASSET_CLASS,
+    UNCLASSIFIED_LABEL,
+    init_db,
+    lookup_fund_metadata,
+)
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -349,10 +357,85 @@ class HoldingOut(BaseModel):
     value: Optional[float] = None
     as_of_date: str
     import_batch_id: Optional[str] = None
+    asset_class: Optional[str] = None
+    expense_ratio: Optional[float] = None
     currency: str = "USD"
     fx_rate_to_usd: float = 1.0
     price_usd: Optional[float] = None
     value_usd: Optional[float] = None
+
+
+def _validate_asset_class(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if cleaned not in ASSET_CLASS_LABELS:
+        raise ValueError(
+            f"Invalid asset_class {value!r}; expected one of {', '.join(ASSET_CLASS_ORDER)}"
+        )
+    return cleaned
+
+
+class HoldingIn(BaseModel):
+    account_id: int
+    symbol: str
+    description: Optional[str] = None
+    shares: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    price: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    value: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    as_of_date: Optional[str] = None
+    asset_class: Optional[str] = None
+    expense_ratio: Optional[float] = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
+
+    @field_validator("symbol")
+    @classmethod
+    def _clean_symbol(cls, v: str) -> str:
+        cleaned = v.strip().upper()
+        if not cleaned:
+            raise ValueError("symbol must not be blank")
+        return cleaned
+
+    @field_validator("asset_class")
+    @classmethod
+    def _check_asset_class(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_asset_class(v)
+
+
+class HoldingPatch(BaseModel):
+    description: Optional[str] = None
+    shares: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    price: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    value: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    as_of_date: Optional[str] = None
+    asset_class: Optional[str] = None
+    expense_ratio: Optional[float] = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
+
+    @field_validator("asset_class")
+    @classmethod
+    def _check_asset_class(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_asset_class(v)
+
+
+class PortfolioTargetsIn(BaseModel):
+    targets: dict[str, float]
+
+    @field_validator("targets")
+    @classmethod
+    def _validate_targets(cls, v: dict[str, float]) -> dict[str, float]:
+        cleaned: dict[str, float] = {}
+        for key, pct in v.items():
+            if key not in ASSET_CLASS_LABELS:
+                raise ValueError(
+                    f"Invalid asset_class {key!r}; expected one of {', '.join(ASSET_CLASS_ORDER)}"
+                )
+            if not math.isfinite(pct) or pct < 0.0 or pct > 100.0:
+                raise ValueError(f"Target percentage for {key!r} must be between 0 and 100")
+            cleaned[key] = float(pct)
+        if cleaned and any(val > 0.0 for val in cleaned.values()):
+            total = sum(cleaned.values())
+            if abs(total - 100.0) > 0.01:
+                raise ValueError(f"Target allocation must sum to 100% (got {round(total, 4)}%)")
+        return cleaned
 
 
 class BudgetIn(BaseModel):
@@ -3201,13 +3284,34 @@ def _insert_holding_rows(
         if value is None and shares is not None and price is not None:
             value = round(shares * price, 2)
 
+        meta = lookup_fund_metadata(symbol)
+        asset_class: Optional[str] = None
+        expense_ratio: Optional[float] = None
+        if meta is not None:
+            asset_class = str(meta["asset_class"])
+            expense_ratio = float(meta["expense_ratio"])  # type: ignore[arg-type]
+            if description is None:
+                description = str(meta["name"])
+
         conn.execute(
             """
             INSERT INTO holdings
-                (account_id, symbol, description, shares, price, value, as_of_date, import_batch_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (account_id, symbol, description, shares, price, value, as_of_date,
+                 import_batch_id, asset_class, expense_ratio)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (account_id, symbol, description, shares, price, value, as_of_date, batch_id),
+            (
+                account_id,
+                symbol,
+                description,
+                shares,
+                price,
+                value,
+                as_of_date,
+                batch_id,
+                asset_class,
+                expense_ratio,
+            ),
         )
         imported += 1
 
@@ -3411,32 +3515,608 @@ def import_holdings(
     )
 
 
-@app.get("/api/holdings", response_model=list[HoldingOut])
-def list_holdings(
-    account_id: int = Query(..., description="Account whose holdings to list"),
-    conn: sqlite3.Connection = Depends(get_db),
-):
-    rates = _fx_rate_map(conn)
-    rows = conn.execute(
+def _holding_row_to_out(r: sqlite3.Row, rates: dict[str, float]) -> HoldingOut:
+    d = row_to_dict(r)
+    cur = d.get("currency") or "USD"
+    d["currency"] = cur
+    d["fx_rate_to_usd"] = rates.get(cur, 1.0)
+    d["price_usd"] = _convert_usd(d["price"], cur, rates) if d["price"] is not None else None
+    d["value_usd"] = _convert_usd(d["value"], cur, rates) if d["value"] is not None else None
+    return HoldingOut(**d)
+
+
+def _fetch_holding_out(
+    conn: sqlite3.Connection, holding_id: int, rates: Optional[dict[str, float]] = None
+) -> HoldingOut:
+    row = conn.execute(
         """
         SELECT h.*, a.currency AS currency
         FROM holdings h
         JOIN accounts a ON a.id = h.account_id
-        WHERE h.account_id = ?
-        ORDER BY h.as_of_date DESC, h.symbol, h.id
+        WHERE h.id = ?
         """,
-        (account_id,),
+        (holding_id,),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Holding not found")
+    return _holding_row_to_out(row, rates if rates is not None else _fx_rate_map(conn))
+
+
+@app.get("/api/holdings/lookup")
+def lookup_holding(symbol: Optional[str] = Query(None)):
+    if symbol is not None and symbol.strip():
+        normalized = symbol.strip().upper()
+        meta = lookup_fund_metadata(normalized)
+        if meta is None:
+            return {
+                "symbol": normalized,
+                "found": False,
+                "name": None,
+                "asset_class": None,
+                "expense_ratio": None,
+            }
+        return {
+            "symbol": normalized,
+            "found": True,
+            "name": meta["name"],
+            "asset_class": meta["asset_class"],
+            "expense_ratio": meta["expense_ratio"],
+        }
+    funds = [
+        {
+            "symbol": sym,
+            "name": meta["name"],
+            "asset_class": meta["asset_class"],
+            "expense_ratio": meta["expense_ratio"],
+        }
+        for sym, meta in sorted(BUILTIN_FUND_METADATA.items(), key=lambda kv: kv[0])
+    ]
+    return {"funds": funds}
+
+
+@app.get("/api/holdings", response_model=list[HoldingOut])
+def list_holdings(
+    account_id: Optional[int] = Query(None, description="Account whose holdings to list"),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    rates = _fx_rate_map(conn)
+    if account_id is not None:
+        rows = conn.execute(
+            """
+            SELECT h.*, a.currency AS currency
+            FROM holdings h
+            JOIN accounts a ON a.id = h.account_id
+            WHERE h.account_id = ?
+            ORDER BY h.as_of_date DESC, h.symbol, h.id
+            """,
+            (account_id,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT h.*, a.currency AS currency
+            FROM holdings h
+            JOIN accounts a ON a.id = h.account_id
+            ORDER BY h.account_id, h.as_of_date DESC, h.symbol, h.id
+            """
+        ).fetchall()
+    return [_holding_row_to_out(r, rates) for r in rows]
+
+
+@app.post("/api/holdings", response_model=HoldingOut)
+def create_holding(body: HoldingIn, conn: sqlite3.Connection = Depends(get_db)):
+    acct = conn.execute("SELECT id FROM accounts WHERE id = ?", (body.account_id,)).fetchone()
+    if acct is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    as_of_date = date.today().isoformat()
+    if body.as_of_date is not None and body.as_of_date.strip():
+        try:
+            as_of_date = normalize_date(body.as_of_date)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    meta = lookup_fund_metadata(body.symbol)
+    asset_class = body.asset_class
+    if "asset_class" not in body.model_fields_set and meta is not None:
+        asset_class = str(meta["asset_class"])
+
+    expense_ratio = body.expense_ratio
+    if "expense_ratio" not in body.model_fields_set and meta is not None:
+        expense_ratio = float(meta["expense_ratio"])  # type: ignore[arg-type]
+
+    desc_val = body.description.strip() or None if body.description is not None else None
+    if ("description" not in body.model_fields_set or desc_val is None) and meta is not None:
+        desc_val = str(meta["name"])
+
+    value = body.value
+    if value is None and body.shares is not None and body.price is not None:
+        value = round(body.shares * body.price, 2)
+
+    cur = conn.execute(
+        """
+        INSERT INTO holdings
+            (account_id, symbol, description, shares, price, value, as_of_date,
+             import_batch_id, asset_class, expense_ratio)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+        """,
+        (
+            body.account_id,
+            body.symbol,
+            desc_val,
+            body.shares,
+            body.price,
+            value,
+            as_of_date,
+            asset_class,
+            expense_ratio,
+        ),
+    )
+    holding_id = int(cur.lastrowid)  # type: ignore[arg-type]
+    return _fetch_holding_out(conn, holding_id)
+
+
+@app.patch("/api/holdings/{holding_id}", response_model=HoldingOut)
+def update_holding(holding_id: int, body: HoldingPatch, conn: sqlite3.Connection = Depends(get_db)):
+    existing = conn.execute("SELECT * FROM holdings WHERE id = ?", (holding_id,)).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Holding not found")
+
+    fields_set = body.model_fields_set
+    updates: dict[str, Any] = {}
+
+    if "description" in fields_set:
+        updates["description"] = (
+            body.description.strip() or None if body.description is not None else None
+        )
+    if "shares" in fields_set:
+        updates["shares"] = body.shares
+    if "price" in fields_set:
+        updates["price"] = body.price
+    if "value" in fields_set:
+        updates["value"] = body.value
+    if "as_of_date" in fields_set:
+        if body.as_of_date is None or not body.as_of_date.strip():
+            raise HTTPException(status_code=422, detail="as_of_date must not be blank")
+        try:
+            updates["as_of_date"] = normalize_date(body.as_of_date)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if "asset_class" in fields_set:
+        updates["asset_class"] = body.asset_class
+    if "expense_ratio" in fields_set:
+        updates["expense_ratio"] = body.expense_ratio
+
+    if (
+        "value" not in fields_set
+        and ("shares" in fields_set or "price" in fields_set)
+        and existing["value"] is None
+    ):
+        new_shares = updates.get("shares", existing["shares"])
+        new_price = updates.get("price", existing["price"])
+        if new_shares is not None and new_price is not None:
+            updates["value"] = round(float(new_shares) * float(new_price), 2)
+
+    if updates:
+        set_clause = ", ".join(f"{col} = ?" for col in updates)
+        conn.execute(
+            f"UPDATE holdings SET {set_clause} WHERE id = ?",
+            [*updates.values(), holding_id],
+        )
+
+    return _fetch_holding_out(conn, holding_id)
+
+
+@app.delete("/api/holdings/{holding_id}")
+def delete_holding(holding_id: int, conn: sqlite3.Connection = Depends(get_db)):
+    cur = conn.execute("DELETE FROM holdings WHERE id = ?", (holding_id,))
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Holding not found")
+    return {"deleted": True, "id": holding_id}
+
+
+# ---------------------------------------------------------------------------
+# Portfolio Analysis & Target Allocation Mix
+# ---------------------------------------------------------------------------
+
+
+@app.put("/api/portfolio/targets")
+def put_portfolio_targets(body: PortfolioTargetsIn, conn: sqlite3.Connection = Depends(get_db)):
+    filtered = {k: round(v, 2) for k, v in body.targets.items() if v > 0.0}
+    conn.execute("DELETE FROM portfolio_target_allocation")
+    if not filtered:
+        return {"has_targets": False, "targets": {}, "updated_at": None}
+    updated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for asset_class, target_pct in filtered.items():
+        conn.execute(
+            "INSERT INTO portfolio_target_allocation (asset_class, target_pct, updated_at) "
+            "VALUES (?, ?, ?)",
+            (asset_class, target_pct, updated_at),
+        )
+    return {"has_targets": True, "targets": filtered, "updated_at": updated_at}
+
+
+def _tax_bucket_shares(
+    account_id: int,
+    account_type: str,
+    tax_treatment: Optional[str],
+    breakdowns: dict[int, list[sqlite3.Row]],
+) -> tuple[float, float, float]:
+    """Return (taxable_share, tax_deferred_share, roth_share) summing to 1.0."""
+    src_rows = breakdowns.get(account_id)
+    if src_rows:
+        pretax_sum = sum(float(s["balance"]) for s in src_rows if s["tax_bucket"] == "pretax")
+        roth_sum = sum(float(s["balance"]) for s in src_rows if s["tax_bucket"] == "roth")
+        total = pretax_sum + roth_sum
+        if total > 0:
+            return (0.0, pretax_sum / total, roth_sum / total)
+    if tax_treatment == "taxable":
+        return (1.0, 0.0, 0.0)
+    if tax_treatment == "pretax":
+        return (0.0, 1.0, 0.0)
+    if tax_treatment == "roth":
+        return (0.0, 0.0, 1.0)
+    if account_type == "retirement":
+        return (0.0, 1.0, 0.0)
+    if account_type == "529":
+        return (0.0, 0.0, 1.0)
+    return (1.0, 0.0, 0.0)
+
+
+@app.get("/api/portfolio/analysis")
+def get_portfolio_analysis(
+    include_unvested_rsu: bool = Query(False),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    rates = _fx_rate_map(conn)
+    holding_rows = conn.execute(
+        """
+        SELECT h.*, a.name AS account_name, a.type AS account_type,
+               a.tax_treatment AS tax_treatment, a.currency AS currency
+        FROM holdings h
+        JOIN accounts a ON a.id = h.account_id
+        WHERE h.as_of_date = (
+            SELECT MAX(h2.as_of_date) FROM holdings h2 WHERE h2.account_id = h.account_id
+        )
+        ORDER BY a.name, h.symbol, h.id
+        """
     ).fetchall()
-    out: list[HoldingOut] = []
-    for r in rows:
-        d = row_to_dict(r)
-        cur = d.get("currency") or "USD"
-        d["currency"] = cur
-        d["fx_rate_to_usd"] = rates.get(cur, 1.0)
-        d["price_usd"] = _convert_usd(d["price"], cur, rates) if d["price"] is not None else None
-        d["value_usd"] = _convert_usd(d["value"], cur, rates) if d["value"] is not None else None
-        out.append(HoldingOut(**d))
-    return out
+
+    active_holdings: list[dict[str, Any]] = []
+    for r in holding_rows:
+        if r["value"] is not None:
+            effective_native = float(r["value"])
+        elif r["shares"] is not None and r["price"] is not None:
+            effective_native = round(float(r["shares"]) * float(r["price"]), 2)
+        else:
+            effective_native = 0.0
+        cur = r["currency"] or "USD"
+        value_usd = _convert_usd(effective_native, cur, rates)
+        if value_usd <= 0:
+            continue
+        active_holdings.append(
+            {
+                "id": int(r["id"]),
+                "account_id": int(r["account_id"]),
+                "account_name": r["account_name"],
+                "account_type": r["account_type"],
+                "tax_treatment": r["tax_treatment"],
+                "symbol": str(r["symbol"]).strip().upper(),
+                "description": r["description"],
+                "asset_class": r["asset_class"],
+                "expense_ratio": r["expense_ratio"],
+                "value_usd": value_usd,
+            }
+        )
+
+    total_holdings_value_usd = _cents(sum(h["value_usd"] for h in active_holdings))
+    accounts_with_holdings = len({h["account_id"] for h in active_holdings})
+
+    missing_rows = conn.execute(
+        """
+        SELECT name FROM accounts
+        WHERE type IN ('investment', 'retirement', '529')
+          AND id NOT IN (SELECT DISTINCT account_id FROM holdings)
+        ORDER BY name
+        """
+    ).fetchall()
+    accounts_without_holdings = [r["name"] for r in missing_rows]
+
+    target_rows = conn.execute(
+        "SELECT asset_class, target_pct FROM portfolio_target_allocation"
+    ).fetchall()
+    saved_targets = {r["asset_class"]: round(float(r["target_pct"]), 2) for r in target_rows}
+    has_targets = bool(saved_targets)
+
+    # 1. Asset Allocation
+    alloc_values: dict[str, float] = {}
+    alloc_counts: dict[str, int] = {}
+    for h in active_holdings:
+        cls_key = h["asset_class"] or UNCLASSIFIED_ASSET_CLASS
+        alloc_values[cls_key] = alloc_values.get(cls_key, 0.0) + h["value_usd"]
+        alloc_counts[cls_key] = alloc_counts.get(cls_key, 0) + 1
+
+    all_labels = {**ASSET_CLASS_LABELS, UNCLASSIFIED_ASSET_CLASS: UNCLASSIFIED_LABEL}
+    allocation: list[dict[str, Any]] = []
+    for cls_key in (*ASSET_CLASS_ORDER, UNCLASSIFIED_ASSET_CLASS):
+        val = _cents(alloc_values.get(cls_key, 0.0))
+        tgt = round(saved_targets.get(cls_key, 0.0), 2) if has_targets else None
+        if val <= 0 and not (has_targets and tgt is not None and tgt > 0):
+            continue
+        actual_pct = (
+            round(val / total_holdings_value_usd * 100.0, 2)
+            if total_holdings_value_usd > 0
+            else 0.0
+        )
+        if has_targets and tgt is not None:
+            drift_pct: Optional[float] = round(actual_pct - tgt, 2)
+            drift_usd: Optional[float] = _cents(val - total_holdings_value_usd * tgt / 100.0)
+        else:
+            drift_pct = None
+            drift_usd = None
+        allocation.append(
+            {
+                "asset_class": cls_key,
+                "label": all_labels[cls_key],
+                "actual_value_usd": val,
+                "actual_pct": actual_pct,
+                "target_pct": tgt,
+                "drift_pct": drift_pct,
+                "drift_usd": drift_usd,
+                "holdings_count": alloc_counts.get(cls_key, 0),
+            }
+        )
+
+    # 2. Fund Fees & 10-Year Fee Drag
+    ra_row = conn.execute(
+        "SELECT annual_return_pct FROM retirement_assumptions ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assumed_return_pct = (
+        float(ra_row["annual_return_pct"])
+        if ra_row is not None and ra_row["annual_return_pct"] is not None
+        else 7.0
+    )
+
+    rated_holdings = [h for h in active_holdings if h["expense_ratio"] is not None]
+    unrated_count = len(active_holdings) - len(rated_holdings)
+    rated_value_usd = _cents(sum(h["value_usd"] for h in rated_holdings))
+    unrated_value_usd = _cents(total_holdings_value_usd - rated_value_usd)
+    exact_annual_fee = sum(
+        h["value_usd"] * (float(h["expense_ratio"]) / 100.0) for h in rated_holdings
+    )
+    annual_fee_cost_usd = _cents(exact_annual_fee)
+
+    if rated_value_usd > 0:
+        f = exact_annual_fee / rated_value_usd
+        weighted_er_pct: Optional[float] = round(f * 100.0, 4)
+        r_rate = assumed_return_pct / 100.0
+        net_factor = max(0.0, 1.0 + r_rate - f)
+        fee_drag_10yr_usd = _cents(rated_value_usd * ((1.0 + r_rate) ** 10 - net_factor**10))
+    else:
+        weighted_er_pct = None
+        fee_drag_10yr_usd = 0.0
+
+    coverage_pct = (
+        round(rated_value_usd / total_holdings_value_usd * 100.0, 2)
+        if total_holdings_value_usd > 0
+        else 0.0
+    )
+
+    fee_holdings_list = [
+        {
+            "holding_id": h["id"],
+            "account_id": h["account_id"],
+            "account_name": h["account_name"],
+            "symbol": h["symbol"],
+            "description": h["description"],
+            "value_usd": h["value_usd"],
+            "expense_ratio": float(h["expense_ratio"]),
+            "annual_fee_usd": _cents(h["value_usd"] * (float(h["expense_ratio"]) / 100.0)),
+        }
+        for h in rated_holdings
+    ]
+    fee_holdings_list.sort(key=lambda x: (-x["annual_fee_usd"], x["symbol"], x["holding_id"]))
+
+    # 3. Single-Stock Concentration (with optional unvested RSU merge)
+    positions_by_sym: dict[str, dict[str, Any]] = {}
+    single_stock_syms_by_acct: dict[int, set[str]] = {}
+    for h in active_holdings:
+        if h["asset_class"] != "single_stock":
+            continue
+        sym = h["symbol"]
+        single_stock_syms_by_acct.setdefault(h["account_id"], set()).add(sym)
+        if sym not in positions_by_sym:
+            label = f"{sym} — {h['description']}" if h["description"] else sym
+            positions_by_sym[sym] = {
+                "symbol": sym,
+                "label": label,
+                "value_usd": 0.0,
+                "source": "holdings",
+                "account_names": set(),
+            }
+        positions_by_sym[sym]["value_usd"] += h["value_usd"]
+        positions_by_sym[sym]["account_names"].add(h["account_name"])
+
+    rsu_rows = conn.execute(
+        """
+        SELECT g.account_id, g.vested_quantity, g.unvested_quantity, g.current_value,
+               a.name AS account_name, a.currency AS currency
+        FROM equity_grants g
+        JOIN accounts a ON a.id = g.account_id
+        """
+    ).fetchall()
+    unvested_by_acct: dict[int, dict[str, Any]] = {}
+    for gr in rsu_rows:
+        _, unvested_native = _grant_split_values(gr)
+        unvested_usd = _convert_usd(unvested_native, gr["currency"] or "USD", rates)
+        if unvested_usd <= 0:
+            continue
+        aid = int(gr["account_id"])
+        entry = unvested_by_acct.setdefault(
+            aid, {"account_name": gr["account_name"], "value_usd": 0.0}
+        )
+        entry["value_usd"] += unvested_usd
+
+    unvested_rsu_value_usd = _cents(sum(v["value_usd"] for v in unvested_by_acct.values()))
+
+    conc_positions: list[dict[str, Any]] = []
+    if include_unvested_rsu:
+        denominator_usd = _cents(total_holdings_value_usd + unvested_rsu_value_usd)
+        for aid, rsu_info in unvested_by_acct.items():
+            acct_rsu_usd = _cents(rsu_info["value_usd"])
+            acct_single_syms = single_stock_syms_by_acct.get(aid, set())
+            if len(acct_single_syms) == 1:
+                only_sym = next(iter(acct_single_syms))
+                positions_by_sym[only_sym]["value_usd"] += acct_rsu_usd
+                positions_by_sym[only_sym]["source"] = "holdings_and_rsu"
+                positions_by_sym[only_sym]["account_names"].add(rsu_info["account_name"])
+            else:
+                conc_positions.append(
+                    {
+                        "symbol": "RSU",
+                        "label": f"{rsu_info['account_name']} (Unvested RSUs)",
+                        "value_usd": acct_rsu_usd,
+                        "source": "unvested_rsu",
+                        "account_names": [rsu_info["account_name"]],
+                    }
+                )
+    else:
+        denominator_usd = total_holdings_value_usd
+
+    for pos in positions_by_sym.values():
+        conc_positions.append(
+            {
+                "symbol": pos["symbol"],
+                "label": pos["label"],
+                "value_usd": _cents(pos["value_usd"]),
+                "source": pos["source"],
+                "account_names": sorted(pos["account_names"]),
+            }
+        )
+
+    warning_count = 0
+    high_alert_count = 0
+    for pos in conc_positions:
+        if denominator_usd > 0:
+            raw_pct = (pos["value_usd"] / denominator_usd) * 100.0
+        else:
+            raw_pct = 0.0
+        pos["pct_of_portfolio"] = round(raw_pct, 2)
+        if raw_pct > 20.0:
+            pos["severity"] = "high"
+            high_alert_count += 1
+        elif raw_pct > 10.0:
+            pos["severity"] = "warning"
+            warning_count += 1
+        else:
+            pos["severity"] = "ok"
+
+    conc_positions.sort(key=lambda x: (-x["value_usd"], x["symbol"], x["label"]))
+
+    # 4. Asset Location Matrix
+    breakdowns = _contribution_source_breakdowns(conn)
+    loc_buckets: dict[str, dict[str, float]] = {}
+    for h in active_holdings:
+        cls_key = h["asset_class"] or UNCLASSIFIED_ASSET_CLASS
+        t_share, d_share, r_share = _tax_bucket_shares(
+            h["account_id"], h["account_type"], h["tax_treatment"], breakdowns
+        )
+        val = h["value_usd"]
+        t_usd = _cents(val * t_share)
+        d_usd = _cents(val * d_share)
+        r_usd = _cents(val * r_share)
+        # Assign any 1-cent rounding remainder to the largest bucket.
+        diff = _cents(val - (t_usd + d_usd + r_usd))
+        if diff != 0.0:
+            if d_usd >= t_usd and d_usd >= r_usd:
+                d_usd = _cents(d_usd + diff)
+            elif r_usd >= t_usd and r_usd >= d_usd:
+                r_usd = _cents(r_usd + diff)
+            else:
+                t_usd = _cents(t_usd + diff)
+        entry = loc_buckets.setdefault(
+            cls_key, {"taxable_usd": 0.0, "tax_deferred_usd": 0.0, "roth_usd": 0.0}
+        )
+        entry["taxable_usd"] = _cents(entry["taxable_usd"] + t_usd)
+        entry["tax_deferred_usd"] = _cents(entry["tax_deferred_usd"] + d_usd)
+        entry["roth_usd"] = _cents(entry["roth_usd"] + r_usd)
+
+    loc_rows: list[dict[str, Any]] = []
+    tot_taxable = 0.0
+    tot_deferred = 0.0
+    tot_roth = 0.0
+    for cls_key in (*ASSET_CLASS_ORDER, UNCLASSIFIED_ASSET_CLASS):
+        if cls_key not in loc_buckets:
+            continue
+        b = loc_buckets[cls_key]
+        row_total = _cents(b["taxable_usd"] + b["tax_deferred_usd"] + b["roth_usd"])
+        if row_total <= 0:
+            continue
+        tot_taxable = _cents(tot_taxable + b["taxable_usd"])
+        tot_deferred = _cents(tot_deferred + b["tax_deferred_usd"])
+        tot_roth = _cents(tot_roth + b["roth_usd"])
+        loc_rows.append(
+            {
+                "asset_class": cls_key,
+                "label": all_labels[cls_key],
+                "taxable_usd": b["taxable_usd"],
+                "tax_deferred_usd": b["tax_deferred_usd"],
+                "roth_usd": b["roth_usd"],
+                "total_usd": row_total,
+                "taxable_pct": round(b["taxable_usd"] / row_total * 100.0, 2),
+                "tax_deferred_pct": round(b["tax_deferred_usd"] / row_total * 100.0, 2),
+                "roth_pct": round(b["roth_usd"] / row_total * 100.0, 2),
+            }
+        )
+
+    loc_total = _cents(tot_taxable + tot_deferred + tot_roth)
+    bucket_totals = {
+        "taxable_usd": tot_taxable,
+        "tax_deferred_usd": tot_deferred,
+        "roth_usd": tot_roth,
+        "total_usd": loc_total,
+        "taxable_pct": round(tot_taxable / loc_total * 100.0, 2) if loc_total > 0 else 0.0,
+        "tax_deferred_pct": round(tot_deferred / loc_total * 100.0, 2) if loc_total > 0 else 0.0,
+        "roth_pct": round(tot_roth / loc_total * 100.0, 2) if loc_total > 0 else 0.0,
+    }
+
+    return {
+        "total_holdings_value_usd": total_holdings_value_usd,
+        "holdings_count": len(active_holdings),
+        "accounts_with_holdings": accounts_with_holdings,
+        "accounts_without_holdings": accounts_without_holdings,
+        "has_targets": has_targets,
+        "targets": saved_targets,
+        "allocation": allocation,
+        "fees": {
+            "weighted_expense_ratio_pct": weighted_er_pct,
+            "annual_fee_cost_usd": annual_fee_cost_usd,
+            "fee_drag_10yr_usd": fee_drag_10yr_usd,
+            "assumed_return_pct": assumed_return_pct,
+            "rated_value_usd": rated_value_usd,
+            "unrated_value_usd": unrated_value_usd,
+            "rated_holdings_count": len(rated_holdings),
+            "unrated_holdings_count": unrated_count,
+            "coverage_pct": coverage_pct,
+            "holdings": fee_holdings_list,
+        },
+        "concentration": {
+            "include_unvested_rsu": include_unvested_rsu,
+            "warning_threshold_pct": 10.0,
+            "high_alert_threshold_pct": 20.0,
+            "denominator_usd": denominator_usd,
+            "unvested_rsu_value_usd": unvested_rsu_value_usd,
+            "alerts_count": warning_count + high_alert_count,
+            "warning_count": warning_count,
+            "high_alert_count": high_alert_count,
+            "positions": conc_positions,
+        },
+        "asset_location": {
+            "buckets": ["taxable", "tax_deferred", "roth"],
+            "bucket_totals": bucket_totals,
+            "rows": loc_rows,
+        },
+    }
 
 
 # ---------------------------------------------------------------------------

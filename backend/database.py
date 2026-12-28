@@ -4,6 +4,7 @@ import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from typing import Optional
 
 # Database file lives in the top-level /data directory (kept out of backend/ so it's
 # easy to gitignore / back up independently of the code).
@@ -116,7 +117,15 @@ CREATE TABLE IF NOT EXISTS holdings (
     value REAL,
     as_of_date TEXT NOT NULL,
     import_batch_id TEXT,
+    asset_class TEXT DEFAULT NULL,
+    expense_ratio REAL DEFAULT NULL,
     FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS portfolio_target_allocation (
+    asset_class TEXT PRIMARY KEY,
+    target_pct REAL NOT NULL CHECK (target_pct >= 0 AND target_pct <= 100),
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS rental_config (
@@ -753,6 +762,509 @@ def _migrate_rental_config_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE rental_config ADD COLUMN property_address TEXT DEFAULT NULL")
 
 
+ASSET_CLASS_ORDER: tuple[str, ...] = (
+    "us_stocks",
+    "intl_stocks",
+    "bonds",
+    "cash",
+    "real_estate",
+    "single_stock",
+    "other",
+)
+
+ASSET_CLASS_LABELS: dict[str, str] = {
+    "us_stocks": "US Stocks",
+    "intl_stocks": "International Stocks",
+    "bonds": "Bonds",
+    "cash": "Cash & Money Market",
+    "real_estate": "Real Estate / REITs",
+    "single_stock": "Single Stock",
+    "other": "Other",
+}
+
+UNCLASSIFIED_ASSET_CLASS = "unclassified"
+UNCLASSIFIED_LABEL = "Unclassified"
+
+BUILTIN_FUND_METADATA: dict[str, dict[str, object]] = {
+    # us_stocks (35)
+    "VOO": {"name": "Vanguard S&P 500 ETF", "asset_class": "us_stocks", "expense_ratio": 0.03},
+    "VTI": {
+        "name": "Vanguard Total Stock Market ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.03,
+    },
+    "VUG": {"name": "Vanguard Growth ETF", "asset_class": "us_stocks", "expense_ratio": 0.04},
+    "VTV": {"name": "Vanguard Value ETF", "asset_class": "us_stocks", "expense_ratio": 0.04},
+    "VIG": {
+        "name": "Vanguard Dividend Appreciation ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.06,
+    },
+    "VYM": {
+        "name": "Vanguard High Dividend Yield ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.06,
+    },
+    "VB": {"name": "Vanguard Small-Cap ETF", "asset_class": "us_stocks", "expense_ratio": 0.05},
+    "VO": {"name": "Vanguard Mid-Cap ETF", "asset_class": "us_stocks", "expense_ratio": 0.04},
+    "VXF": {
+        "name": "Vanguard Extended Market ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.06,
+    },
+    "VBR": {
+        "name": "Vanguard Small-Cap Value ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.07,
+    },
+    "VFIAX": {
+        "name": "Vanguard 500 Index Fund Admiral",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.04,
+    },
+    "VTSAX": {
+        "name": "Vanguard Total Stock Market Index Admiral",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.04,
+    },
+    "VIGAX": {
+        "name": "Vanguard Growth Index Fund Admiral",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.05,
+    },
+    "VVIAX": {
+        "name": "Vanguard Value Index Fund Admiral",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.05,
+    },
+    "SPY": {"name": "SPDR S&P 500 ETF Trust", "asset_class": "us_stocks", "expense_ratio": 0.09},
+    "SPLG": {
+        "name": "SPDR Portfolio S&P 500 ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.02,
+    },
+    "IVV": {
+        "name": "iShares Core S&P 500 ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.03,
+    },
+    "ITOT": {
+        "name": "iShares Core S&P Total U.S. Stock Market ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.03,
+    },
+    "QQQ": {"name": "Invesco QQQ Trust", "asset_class": "us_stocks", "expense_ratio": 0.20},
+    "QQQM": {
+        "name": "Invesco NASDAQ 100 ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.15,
+    },
+    "SCHD": {
+        "name": "Schwab U.S. Dividend Equity ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.06,
+    },
+    "SCHB": {
+        "name": "Schwab U.S. Broad Market ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.03,
+    },
+    "SCHX": {
+        "name": "Schwab U.S. Large-Cap ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.03,
+    },
+    "SCHG": {
+        "name": "Schwab U.S. Large-Cap Growth ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.04,
+    },
+    "IWM": {
+        "name": "iShares Russell 2000 ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.19,
+    },
+    "IWF": {
+        "name": "iShares Russell 1000 Growth ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.19,
+    },
+    "IWD": {
+        "name": "iShares Russell 1000 Value ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.19,
+    },
+    "DIA": {
+        "name": "SPDR Dow Jones Industrial Average ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.16,
+    },
+    "AVUV": {
+        "name": "Avantis U.S. Small Cap Value ETF",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.25,
+    },
+    "FXAIX": {
+        "name": "Fidelity 500 Index Fund",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.015,
+    },
+    "FSKAX": {
+        "name": "Fidelity Total Market Index Fund",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.015,
+    },
+    "FZROX": {
+        "name": "Fidelity ZERO Total Market Index Fund",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.00,
+    },
+    "FNILX": {
+        "name": "Fidelity ZERO Large Cap Index Fund",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.00,
+    },
+    "SWPPX": {
+        "name": "Schwab S&P 500 Index Fund",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.02,
+    },
+    "SWTSX": {
+        "name": "Schwab Total Stock Market Index Fund",
+        "asset_class": "us_stocks",
+        "expense_ratio": 0.03,
+    },
+    # intl_stocks (17)
+    "VXUS": {
+        "name": "Vanguard Total International Stock ETF",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.07,
+    },
+    "VTIAX": {
+        "name": "Vanguard Total International Stock Index Admiral",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.11,
+    },
+    "VEA": {
+        "name": "Vanguard FTSE Developed Markets ETF",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.06,
+    },
+    "VWO": {
+        "name": "Vanguard FTSE Emerging Markets ETF",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.08,
+    },
+    "VEU": {
+        "name": "Vanguard FTSE All-World ex-US ETF",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.07,
+    },
+    "IXUS": {
+        "name": "iShares Core MSCI Total International Stock ETF",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.07,
+    },
+    "IEFA": {
+        "name": "iShares Core MSCI EAFE ETF",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.07,
+    },
+    "IEMG": {
+        "name": "iShares Core MSCI Emerging Markets ETF",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.09,
+    },
+    "EFA": {
+        "name": "iShares MSCI EAFE ETF",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.32,
+    },
+    "EEM": {
+        "name": "iShares MSCI Emerging Markets ETF",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.70,
+    },
+    "SCHF": {
+        "name": "Schwab International Equity ETF",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.06,
+    },
+    "SCHE": {
+        "name": "Schwab Emerging Markets Equity ETF",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.11,
+    },
+    "FSPSX": {
+        "name": "Fidelity International Index Fund",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.035,
+    },
+    "FTIHX": {
+        "name": "Fidelity Total International Index Fund",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.06,
+    },
+    "FZILX": {
+        "name": "Fidelity ZERO International Index Fund",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.00,
+    },
+    "SWISX": {
+        "name": "Schwab International Index Fund",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.06,
+    },
+    "VWCE": {
+        "name": "Vanguard FTSE All-World UCITS ETF",
+        "asset_class": "intl_stocks",
+        "expense_ratio": 0.22,
+    },
+    # bonds (23)
+    "BND": {
+        "name": "Vanguard Total Bond Market ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.03,
+    },
+    "VBTLX": {
+        "name": "Vanguard Total Bond Market Index Admiral",
+        "asset_class": "bonds",
+        "expense_ratio": 0.05,
+    },
+    "BNDX": {
+        "name": "Vanguard Total International Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.07,
+    },
+    "BSV": {
+        "name": "Vanguard Short-Term Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.04,
+    },
+    "BIV": {
+        "name": "Vanguard Intermediate-Term Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.04,
+    },
+    "BLV": {
+        "name": "Vanguard Long-Term Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.04,
+    },
+    "VGSH": {
+        "name": "Vanguard Short-Term Treasury ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.04,
+    },
+    "VGIT": {
+        "name": "Vanguard Intermediate-Term Treasury ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.04,
+    },
+    "VGLT": {
+        "name": "Vanguard Long-Term Treasury ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.04,
+    },
+    "VTIP": {
+        "name": "Vanguard Short-Term Inflation-Protected Securities ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.04,
+    },
+    "VCIT": {
+        "name": "Vanguard Intermediate-Term Corporate Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.04,
+    },
+    "VTEB": {
+        "name": "Vanguard Tax-Exempt Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.05,
+    },
+    "AGG": {
+        "name": "iShares Core U.S. Aggregate Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.03,
+    },
+    "TLT": {
+        "name": "iShares 20+ Year Treasury Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.15,
+    },
+    "IEF": {
+        "name": "iShares 7-10 Year Treasury Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.15,
+    },
+    "SHY": {
+        "name": "iShares 1-3 Year Treasury Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.15,
+    },
+    "TIP": {
+        "name": "iShares TIPS Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.19,
+    },
+    "LQD": {
+        "name": "iShares iBoxx $ Investment Grade Corporate Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.14,
+    },
+    "HYG": {
+        "name": "iShares iBoxx $ High Yield Corporate Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.49,
+    },
+    "MUB": {
+        "name": "iShares National Muni Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.07,
+    },
+    "SCHZ": {
+        "name": "Schwab U.S. Aggregate Bond ETF",
+        "asset_class": "bonds",
+        "expense_ratio": 0.03,
+    },
+    "FXNAX": {
+        "name": "Fidelity U.S. Bond Index Fund",
+        "asset_class": "bonds",
+        "expense_ratio": 0.025,
+    },
+    "SWAGX": {
+        "name": "Schwab U.S. Aggregate Bond Index Fund",
+        "asset_class": "bonds",
+        "expense_ratio": 0.04,
+    },
+    # cash (11)
+    "SGOV": {
+        "name": "iShares 0-3 Month Treasury Bond ETF",
+        "asset_class": "cash",
+        "expense_ratio": 0.09,
+    },
+    "BIL": {
+        "name": "SPDR Bloomberg 1-3 Month T-Bill ETF",
+        "asset_class": "cash",
+        "expense_ratio": 0.14,
+    },
+    "SHV": {
+        "name": "iShares Short Treasury Bond ETF",
+        "asset_class": "cash",
+        "expense_ratio": 0.15,
+    },
+    "USFR": {
+        "name": "WisdomTree Floating Rate Treasury Fund",
+        "asset_class": "cash",
+        "expense_ratio": 0.15,
+    },
+    "VMFXX": {
+        "name": "Vanguard Federal Money Market Fund",
+        "asset_class": "cash",
+        "expense_ratio": 0.11,
+    },
+    "VUSXX": {
+        "name": "Vanguard Treasury Money Market Fund",
+        "asset_class": "cash",
+        "expense_ratio": 0.09,
+    },
+    "SPAXX": {
+        "name": "Fidelity Government Money Market Fund",
+        "asset_class": "cash",
+        "expense_ratio": 0.42,
+    },
+    "FDLXX": {
+        "name": "Fidelity Treasury Only Money Market Fund",
+        "asset_class": "cash",
+        "expense_ratio": 0.42,
+    },
+    "SWVXX": {
+        "name": "Schwab Value Advantage Money Fund",
+        "asset_class": "cash",
+        "expense_ratio": 0.34,
+    },
+    "SNSXX": {
+        "name": "Schwab U.S. Treasury Money Fund",
+        "asset_class": "cash",
+        "expense_ratio": 0.34,
+    },
+    "SPRXX": {
+        "name": "Fidelity Money Market Fund",
+        "asset_class": "cash",
+        "expense_ratio": 0.42,
+    },
+    # real_estate (6)
+    "VNQ": {
+        "name": "Vanguard Real Estate ETF",
+        "asset_class": "real_estate",
+        "expense_ratio": 0.13,
+    },
+    "VGSLX": {
+        "name": "Vanguard Real Estate Index Fund Admiral",
+        "asset_class": "real_estate",
+        "expense_ratio": 0.13,
+    },
+    "VNQI": {
+        "name": "Vanguard Global ex-U.S. Real Estate ETF",
+        "asset_class": "real_estate",
+        "expense_ratio": 0.12,
+    },
+    "SCHH": {
+        "name": "Schwab U.S. REIT ETF",
+        "asset_class": "real_estate",
+        "expense_ratio": 0.07,
+    },
+    "IYR": {
+        "name": "iShares U.S. Real Estate ETF",
+        "asset_class": "real_estate",
+        "expense_ratio": 0.39,
+    },
+    "XLRE": {
+        "name": "Real Estate Select Sector SPDR Fund",
+        "asset_class": "real_estate",
+        "expense_ratio": 0.09,
+    },
+}
+
+
+def lookup_fund_metadata(symbol: str) -> Optional[dict[str, object]]:
+    """Return built-in offline metadata for a ticker symbol, or None."""
+    key = (symbol or "").strip().upper()
+    if not key:
+        return None
+    meta = BUILTIN_FUND_METADATA.get(key)
+    return dict(meta) if meta is not None else None
+
+
+def _migrate_holdings_metadata(conn: sqlite3.Connection) -> None:
+    """Add asset_class and expense_ratio columns to holdings with a one-time backfill."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(holdings)")}
+    added_asset_class = False
+    added_expense_ratio = False
+    if "asset_class" not in columns:
+        conn.execute("ALTER TABLE holdings ADD COLUMN asset_class TEXT DEFAULT NULL")
+        added_asset_class = True
+    if "expense_ratio" not in columns:
+        conn.execute("ALTER TABLE holdings ADD COLUMN expense_ratio REAL DEFAULT NULL")
+        added_expense_ratio = True
+    if added_asset_class or added_expense_ratio:
+        rows = conn.execute(
+            "SELECT id, symbol, asset_class, expense_ratio FROM holdings"
+        ).fetchall()
+        for row in rows:
+            meta = lookup_fund_metadata(row["symbol"])
+            if not meta:
+                continue
+            new_cls = row["asset_class"] if row["asset_class"] is not None else meta["asset_class"]
+            new_er = (
+                row["expense_ratio"] if row["expense_ratio"] is not None else meta["expense_ratio"]
+            )
+            if new_cls != row["asset_class"] or new_er != row["expense_ratio"]:
+                conn.execute(
+                    "UPDATE holdings SET asset_class = ?, expense_ratio = ? WHERE id = ?",
+                    (new_cls, new_er, row["id"]),
+                )
+
+
 def _migrate_categories_rollover(conn: sqlite3.Connection) -> None:
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(categories)")}
     if "rollover_enabled" not in columns:
@@ -787,6 +1299,7 @@ def init_db(seed_users: bool = True) -> None:
         _migrate_retirement_people(conn)
         _migrate_sessions_last_active_at(conn)
         _migrate_rental_config_columns(conn)
+        _migrate_holdings_metadata(conn)
         now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         for currency, rate_to_usd in DEFAULT_FX_RATES:
             conn.execute(
