@@ -212,6 +212,145 @@
   .home-attention { list-style: none; }
   .home-attention .btn-link { padding: 0; font-size: 0.9rem; text-align: left; }
 
+  /* ── Monthly Check-In ── */
+  .checkin-card { margin-bottom: 1rem; padding: 1.15rem 1.25rem; }
+  .card, #csv-import-form, #networth-form, #transactions-card { scroll-margin-top: 88px; }
+  .checkin-card.checkin-pill-caught-up {
+    background: rgba(48, 209, 88, 0.12);
+    border: 1px solid rgba(48, 209, 88, 0.35);
+    padding: 0.75rem 1.1rem;
+  }
+  .checkin-card.checkin-pill-dismissed {
+    background: var(--card);
+    border: 1px solid var(--border);
+    padding: 0.75rem 1.1rem;
+  }
+  .checkin-pill-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 0.75rem; flex-wrap: wrap;
+  }
+  .checkin-pill-summary {
+    display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;
+    font-size: 0.92rem;
+  }
+  .checkin-pill-title { font-weight: 700; }
+  .checkin-pill-caught-up .checkin-pill-title { color: var(--good); }
+  .checkin-pill-dismissed .checkin-pill-title { color: var(--muted); font-weight: 600; }
+  .checkin-pill-actions {
+    display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
+  }
+  .checkin-header {
+    display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.85rem;
+  }
+  .checkin-heading { display: flex; flex-direction: column; gap: 0.15rem; }
+  .checkin-heading h2 { margin-bottom: 0; font-size: 1.05rem; }
+  .checkin-month-label { font-size: 0.85rem; color: var(--muted); font-weight: 600; }
+  .checkin-controls {
+    display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
+  }
+  .checkin-toggle {
+    display: inline-flex; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 999px; padding: 2px; gap: 2px;
+  }
+  .checkin-toggle-btn {
+    background: none; border: none; color: var(--muted); font-size: 0.78rem;
+    font-weight: 600; padding: 0.3rem 0.7rem; border-radius: 999px; cursor: pointer;
+    white-space: nowrap;
+  }
+  .checkin-toggle-btn:hover { color: var(--text); }
+  .checkin-toggle-btn[aria-pressed="true"] {
+    background: var(--accent); color: #fff;
+  }
+  .checkin-btn-sm {
+    background: var(--bg); border: 1px solid var(--border); color: var(--text);
+    font-size: 0.78rem; font-weight: 600; padding: 0.3rem 0.65rem;
+    border-radius: 8px; cursor: pointer; white-space: nowrap;
+  }
+  .checkin-btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+  .checkin-btn-sm.checkin-btn-accent {
+    background: rgba(52, 152, 219, 0.15); border-color: rgba(52, 152, 219, 0.4);
+    color: var(--accent);
+  }
+  .checkin-btn-sm.checkin-btn-accent:hover {
+    background: rgba(52, 152, 219, 0.25);
+  }
+  .checkin-progress-wrap { margin-bottom: 0.85rem; }
+  .checkin-progress-meta {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 0.5rem; flex-wrap: wrap; font-size: 0.85rem; margin-bottom: 0.4rem;
+  }
+  .checkin-progress-label { font-weight: 600; }
+  .checkin-progress-counts { color: var(--muted); display: flex; gap: 0.85rem; flex-wrap: wrap; }
+  .checkin-progress-track {
+    width: 100%; height: 8px; border-radius: 999px; background: var(--bg);
+    overflow: hidden; border: 1px solid var(--border);
+  }
+  .checkin-progress-fill {
+    height: 100%; border-radius: 999px; background: var(--accent);
+    transition: width 0.25s ease, background 0.25s ease;
+  }
+  .checkin-progress-fill.complete { background: var(--good); }
+  .checkin-uncat {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 0.6rem; flex-wrap: wrap; font-size: 0.85rem;
+    padding: 0.55rem 0.8rem; border-radius: 10px;
+    background: var(--bg); border: 1px solid var(--border);
+    margin-bottom: 0.85rem;
+  }
+  .checkin-uncat-items { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+  .checkin-uncat-item { display: inline-flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }
+  .checkin-uncat-ok { color: var(--good); font-weight: 600; }
+  .checkin-uncat-warn { color: var(--warn); font-weight: 600; }
+  .checkin-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+  .checkin-table th {
+    text-align: left; font-size: 0.74rem; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--muted); padding: 0.45rem 0.6rem;
+    border-bottom: 1px solid var(--border); white-space: nowrap;
+  }
+  .checkin-table td {
+    padding: 0.55rem 0.6rem; border-bottom: 1px solid rgba(56, 56, 58, 0.55);
+    vertical-align: middle;
+  }
+  .checkin-table tr:last-child td { border-bottom: none; }
+  .checkin-acct-name { font-weight: 600; }
+  .checkin-acct-type { font-size: 0.75rem; color: var(--muted); }
+  .checkin-cell-status { display: inline-flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }
+  .checkin-ok { color: var(--good); font-weight: 600; white-space: nowrap; }
+  .checkin-missing { color: var(--warn); font-weight: 600; white-space: nowrap; }
+  .checkin-bal-amt { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
+  .checkin-age-pill {
+    display: inline-block; padding: 0.16rem 0.5rem; border-radius: 999px;
+    font-size: 0.74rem; font-weight: 600; white-space: nowrap;
+  }
+  .checkin-age-fresh { background: rgba(48, 209, 88, 0.16); color: var(--good); }
+  .checkin-age-aging { background: rgba(255, 159, 10, 0.18); color: var(--warn); }
+  .checkin-age-stale { background: rgba(255, 69, 58, 0.18); color: var(--bad); }
+  .checkin-age-missing { background: rgba(255, 69, 58, 0.12); color: var(--bad); }
+  .checkin-skip-label {
+    display: inline-flex; align-items: center; gap: 0.35rem;
+    font-size: 0.78rem; color: var(--muted); cursor: pointer; white-space: nowrap;
+  }
+  .checkin-skip-label input { accent-color: var(--accent); cursor: pointer; }
+  .checkin-skipped-section {
+    margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--border);
+  }
+  .checkin-skipped-title {
+    font-size: 0.76rem; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--muted); margin-bottom: 0.45rem;
+  }
+  .checkin-skipped-list { display: flex; flex-direction: column; gap: 0.4rem; }
+  .checkin-skipped-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 0.6rem; flex-wrap: wrap; font-size: 0.85rem;
+    padding: 0.4rem 0.6rem; border-radius: 8px; background: var(--bg);
+  }
+  .checkin-skipped-info { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+  @media (max-width: 760px) {
+    .checkin-card { padding: 0.95rem 0.9rem; }
+    .checkin-table th, .checkin-table td { padding: 0.45rem 0.45rem; }
+  }
+
   .ret-people { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; }
   .ret-person { background: var(--bg); border-radius: 12px; padding: 1rem; }
   .ret-person h4 { margin: 0 0 0.5rem; display: flex; justify-content: space-between; align-items: center; }
@@ -793,6 +932,107 @@
     tbody tr:hover { background: transparent !important; }
     .report-total-row td { border-top: 2px solid #999999 !important; background: #f9fafb !important; }
   }
+  .cat-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: rgba(0, 0, 0, 0.55);
+  }
+  .cat-modal-backdrop[hidden] { display: none; }
+  .cat-modal-dialog {
+    width: 100%;
+    max-width: 420px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.25rem;
+    color: var(--text);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  }
+  .cat-modal-dialog h3 { margin: 0 0 0.25rem; font-size: 1.15rem; }
+  .cat-modal-context {
+    margin: 0 0 0.85rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .cat-modal-field { margin-bottom: 0.85rem; }
+  .cat-modal-field label { display: block; margin-bottom: 0.3rem; }
+  .cat-modal-field input,
+  .cat-modal-field select { width: 100%; box-sizing: border-box; }
+  .cat-inline-error {
+    margin: 0.35rem 0 0;
+    font-size: 0.85rem;
+    color: var(--bad);
+  }
+  .cat-inline-error[hidden] { display: none; }
+  .cat-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 1rem;
+    flex-wrap: wrap;
+  }
+  .cat-modal-actions .btn { margin-top: 0; }
+  .cat-add-form {
+    display: flex;
+    gap: 0.6rem;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    margin: 0.75rem 0 0.35rem;
+  }
+  .cat-add-field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+  .cat-add-field-name { flex: 1 1 200px; }
+  .cat-add-field-type { flex: 0 0 130px; }
+  .cat-add-field input,
+  .cat-add-field select { width: 100%; box-sizing: border-box; }
+  .cat-add-form .btn { margin-top: 0; }
+  .cat-badge {
+    display: inline-block;
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .cat-badge-default {
+    background: rgba(142, 142, 147, 0.18);
+    color: var(--muted);
+    margin-left: 0.4rem;
+  }
+  .cat-badge-income {
+    background: rgba(48, 209, 88, 0.16);
+    color: var(--good);
+  }
+  .cat-badge-expense {
+    background: rgba(52, 152, 219, 0.18);
+    color: var(--accent);
+  }
+  .cat-name-cell {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  .budget-controls-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .budget-controls-row .btn { margin-top: 0; }
+  @media (max-width: 480px) {
+    .cat-add-field-name,
+    .cat-add-field-type { flex: 1 1 100%; }
+    .cat-add-form .btn { width: 100%; }
+    #manage-categories-card .acct-edit-input { min-width: 120px; }
+    .tx-actions { width: 100%; }
+  }
 </style>
 </head>
 <body>
@@ -815,6 +1055,31 @@
 
 <!-- ═══════════════ TOAST ═══════════════ -->
 <div class="toast" id="toast"></div>
+
+<div class="cat-modal-backdrop" id="category-modal" role="dialog" aria-modal="true" aria-labelledby="cat-modal-title" hidden>
+  <div class="cat-modal-dialog">
+    <h3 id="cat-modal-title">New Category</h3>
+    <p class="cat-modal-context" id="cat-modal-context" hidden></p>
+    <form id="cat-modal-form" novalidate>
+      <div class="cat-modal-field">
+        <label for="cat-modal-name">Category name</label>
+        <input type="text" id="cat-modal-name" maxlength="80" placeholder="e.g. Rental Income" required>
+      </div>
+      <div class="cat-modal-field">
+        <label for="cat-modal-type">Type</label>
+        <select id="cat-modal-type">
+          <option value="expense">Expense</option>
+          <option value="income">Income</option>
+        </select>
+      </div>
+      <div class="cat-inline-error" id="cat-modal-error" role="alert" hidden></div>
+      <div class="cat-modal-actions">
+        <button type="button" class="btn secondary" id="cat-modal-cancel-btn">Cancel</button>
+        <button type="submit" class="btn" id="cat-modal-submit-btn">Create Category</button>
+      </div>
+    </form>
+  </div>
+</div>
 
 <!-- ═══════════════ IDLE WARNING ═══════════════ -->
 <div class="idle-warning" id="idle-warning">⏱️ Signing out soon due to inactivity</div>
@@ -839,6 +1104,7 @@
 
     <!-- ═══════════ HOME TAB ═══════════ -->
     <section id="tab-home" class="tab-page active">
+      <div id="home-checkin" class="card checkin-card"></div>
       <div class="home-grid" id="home-grid">
         <div class="card" id="home-networth"></div>
         <div class="card" id="home-cashflow"></div>
@@ -1076,6 +1342,7 @@
         <div class="tx-toolbar">
           <div class="tx-summary" id="tx-summary">—</div>
           <div class="tx-actions">
+            <button type="button" class="btn secondary" id="tx-new-category-btn">+ New Category</button>
             <button type="button" class="btn secondary" id="tx-clear-btn">Clear filters</button>
             <button type="button" class="btn secondary" id="tx-export-btn">Export CSV</button>
           </div>
@@ -1104,14 +1371,50 @@
           </div>
         </div>
       </div>
+      <div class="card" id="manage-categories-card">
+        <h2>🏷️ Manage Categories</h2>
+        <p class="file-hint" style="margin-top:0;">Create custom income or expense categories. Built-in defaults stay read-only.</p>
+        <form id="add-category-form" novalidate>
+          <div class="cat-add-form">
+            <div class="cat-add-field cat-add-field-name">
+              <label for="new-category-name">Category name</label>
+              <input type="text" id="new-category-name" maxlength="80" placeholder="e.g. Rental Income">
+            </div>
+            <div class="cat-add-field cat-add-field-type">
+              <label for="new-category-type">Type</label>
+              <select id="new-category-type">
+                <option value="expense">Expense</option>
+                <option value="income">Income</option>
+              </select>
+            </div>
+            <button type="submit" class="btn" id="add-category-btn">Add Category</button>
+          </div>
+          <div class="cat-inline-error" id="new-category-error" role="alert" hidden></div>
+        </form>
+        <div class="table-scroll" style="margin-top:0.85rem;">
+          <table id="manage-categories-table">
+            <thead>
+              <tr><th>Category</th><th>Type</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="manage-categories-tbody">
+              <tr><td colspan="3" class="empty-state">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- ═══════════ BUDGET TAB ═══════════ -->
     <section id="tab-budget" class="tab-page">
       <div class="card">
         <h2>📅 Budget vs Actual</h2>
-        <label for="budget-month">Month</label>
-        <input type="month" id="budget-month" style="max-width:200px;">
+        <div class="budget-controls-row">
+          <div>
+            <label for="budget-month">Month</label>
+            <input type="month" id="budget-month" style="max-width:200px;">
+          </div>
+          <button type="button" class="btn secondary" id="budget-new-category-btn">+ New Category</button>
+        </div>
         <div class="table-scroll" style="margin-top:1rem;">
           <table>
             <thead>
@@ -1895,6 +2198,7 @@
   // Show the login gate and hide the app (used on idle logout and any 401).
   function showLoginScreen() {
     stopIdleTracker();
+    closeCategoryModal();
     document.getElementById('app').style.display = 'none';
     document.getElementById('pin-overlay').classList.add('active');
     document.getElementById('login-password').value = '';
@@ -2008,14 +2312,14 @@
     document.getElementById(`tab-${name}`).classList.add('active');
     document.querySelector(`.tab-btn[data-tab="${name}"]`).classList.add('active');
 
-    if (name === 'home') loadHomeTab();
-    if (name === 'spending') loadSpendingTab();
-    if (name === 'budget') loadBudgetTab();
-    if (name === 'networth') loadNetWorthTab();
-    if (name === 'investments') loadInvestmentsTab();
-    if (name === 'rental') loadRentalTab();
-    if (name === 'retirement') loadRetirementTab();
-    if (name === 'backup') loadBackupTab();
+    if (name === 'home') return loadHomeTab();
+    if (name === 'spending') return loadSpendingTab();
+    if (name === 'budget') return loadBudgetTab();
+    if (name === 'networth') return loadNetWorthTab();
+    if (name === 'investments') return loadInvestmentsTab();
+    if (name === 'rental') return loadRentalTab();
+    if (name === 'retirement') return loadRetirementTab();
+    if (name === 'backup') return loadBackupTab();
   }
 
   function toggleInline(id) {
@@ -2162,11 +2466,247 @@
     if (categories.some(c => c.name === prev)) txCat.value = prev;
   }
 
+  let categoryModalState = { transactionId: null };
+
+  function setInlineError(el, message) {
+    if (!el) return;
+    if (message) {
+      el.textContent = message;
+      el.hidden = false;
+    } else {
+      el.textContent = '';
+      el.hidden = true;
+    }
+  }
+
+  function renderManageCategories() {
+    const tbody = document.getElementById('manage-categories-tbody');
+    if (!tbody) return;
+    if (!categories.length) {
+      tbody.innerHTML = '<tr><td colspan="3" class="empty-state">No categories found.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = categories.map(cat => {
+      if (cat.is_default) {
+        const typeBadge = cat.is_income
+          ? '<span class="cat-badge cat-badge-income">Income</span>'
+          : '<span class="cat-badge cat-badge-expense">Expense</span>';
+        return `
+          <tr>
+            <td><div class="cat-name-cell"><span>${escapeHtml(cat.name)}</span><span class="cat-badge cat-badge-default">Default</span></div></td>
+            <td>${typeBadge}</td>
+            <td style="color:var(--muted);">—</td>
+          </tr>
+        `;
+      }
+      return `
+        <tr>
+          <td><input type="text" class="acct-edit-input" id="cat-edit-name-${cat.id}" value="${escapeHtml(cat.name)}" maxlength="80" aria-label="Category name for ${escapeHtml(cat.name)}"></td>
+          <td>
+            <select id="cat-edit-type-${cat.id}" aria-label="Category type for ${escapeHtml(cat.name)}">
+              <option value="expense"${cat.is_income ? '' : ' selected'}>Expense</option>
+              <option value="income"${cat.is_income ? ' selected' : ''}>Income</option>
+            </select>
+          </td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn-link" onclick="saveCategoryEdits(${cat.id})">Save</button>
+            <button type="button" class="btn-link" style="color:var(--bad);" onclick="deleteCategory(${cat.id})">Delete</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
   async function loadCategories() {
     try {
       categories = await apiFetch(`${API}/categories`);
       renderCategoryFilterSelect();
+      renderManageCategories();
     } catch (e) { /* toast already shown */ }
+  }
+
+  async function syncAfterCategoryChange({ renamedFrom = null, renamedTo = null, deletedName = null } = {}) {
+    const txCat = document.getElementById('tx-category');
+    const prevFilter = txCat ? txCat.value : '';
+    await loadCategories();
+    if (txCat) {
+      if (renamedFrom && prevFilter === renamedFrom) txCat.value = renamedTo || '';
+      else if (deletedName && prevFilter === deletedName) txCat.value = '';
+    }
+
+    const spendingActive = document.getElementById('tab-spending')?.classList.contains('active');
+    const spendingMonth = document.getElementById('spending-month')?.value;
+    if (spendingActive || spendingMonth) {
+      loadCashflowCard();
+      if (spendingMonth) loadSpendingSummary(spendingMonth);
+      loadTransactions();
+    }
+    if (document.getElementById('tab-budget')?.classList.contains('active')) {
+      loadBudgetTab();
+    }
+    if (document.getElementById('tab-home')?.classList.contains('active')) {
+      loadHomeTab();
+    }
+  }
+
+  async function createCategoryRequest(name, isIncome) {
+    const resp = await fetch(`${API}/categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ name, is_income: isIncome }),
+    });
+    if (resp.status === 401) {
+      showLoginScreen();
+      showToast('Session expired — please sign in again');
+      const err = new Error('Session expired');
+      err.isAuth = true;
+      throw err;
+    }
+    if (!resp.ok) {
+      const errBody = await resp.json().catch(() => ({ detail: 'Request failed' }));
+      throw new Error(errBody.detail || `HTTP ${resp.status}`);
+    }
+    return resp.json();
+  }
+
+  function openCategoryModal({ transactionId = null, transactionDescription = '', defaultType = 'expense' } = {}) {
+    const modal = document.getElementById('category-modal');
+    const contextEl = document.getElementById('cat-modal-context');
+    const nameEl = document.getElementById('cat-modal-name');
+    const typeEl = document.getElementById('cat-modal-type');
+    const errorEl = document.getElementById('cat-modal-error');
+    const submitBtn = document.getElementById('cat-modal-submit-btn');
+
+    categoryModalState = { transactionId };
+    nameEl.value = '';
+    typeEl.value = defaultType === 'income' ? 'income' : 'expense';
+    setInlineError(errorEl, '');
+    submitBtn.disabled = false;
+
+    if (transactionId != null) {
+      contextEl.textContent = transactionDescription ? `Apply to: ${transactionDescription}` : 'Apply to selected transaction';
+      contextEl.hidden = false;
+      submitBtn.textContent = 'Create & Apply';
+    } else {
+      contextEl.textContent = '';
+      contextEl.hidden = true;
+      submitBtn.textContent = 'Create Category';
+    }
+
+    modal.hidden = false;
+    setTimeout(() => nameEl.focus(), 0);
+  }
+
+  function closeCategoryModal() {
+    const modal = document.getElementById('category-modal');
+    if (modal) modal.hidden = true;
+    categoryModalState = { transactionId: null };
+  }
+
+  async function submitCategoryModal(e) {
+    e.preventDefault();
+    const nameEl = document.getElementById('cat-modal-name');
+    const typeEl = document.getElementById('cat-modal-type');
+    const errorEl = document.getElementById('cat-modal-error');
+    const submitBtn = document.getElementById('cat-modal-submit-btn');
+
+    const cleaned = nameEl.value.trim();
+    if (!cleaned) {
+      setInlineError(errorEl, 'Category name cannot be empty');
+      nameEl.focus();
+      return;
+    }
+
+    setInlineError(errorEl, '');
+    submitBtn.disabled = true;
+    const isIncome = typeEl.value === 'income';
+    const txId = categoryModalState.transactionId;
+    try {
+      const created = await createCategoryRequest(cleaned, isIncome);
+      closeCategoryModal();
+      let applied = false;
+      if (txId != null) {
+        try {
+          await apiFetch(`${API}/transactions/${txId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ category: created.name }),
+          });
+          applied = true;
+        } catch (patchErr) { /* toast already shown; still refresh categories */ }
+      }
+      await syncAfterCategoryChange();
+      if (applied) showToast(`✅ Created "${created.name}" and applied it`);
+      else showToast(`✅ Category "${created.name}" created`);
+    } catch (err) {
+      if (err.isAuth) closeCategoryModal();
+      else setInlineError(errorEl, err.message || 'Could not create category');
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  async function submitInlineCategory(e) {
+    e.preventDefault();
+    const nameEl = document.getElementById('new-category-name');
+    const typeEl = document.getElementById('new-category-type');
+    const errorEl = document.getElementById('new-category-error');
+    const submitBtn = document.getElementById('add-category-btn');
+
+    const cleaned = nameEl.value.trim();
+    if (!cleaned) {
+      setInlineError(errorEl, 'Category name cannot be empty');
+      nameEl.focus();
+      return;
+    }
+
+    setInlineError(errorEl, '');
+    submitBtn.disabled = true;
+    const isIncome = typeEl.value === 'income';
+    try {
+      const created = await createCategoryRequest(cleaned, isIncome);
+      nameEl.value = '';
+      typeEl.value = 'expense';
+      await syncAfterCategoryChange();
+      showToast(`✅ Category "${created.name}" created`);
+    } catch (err) {
+      if (!err.isAuth) setInlineError(errorEl, err.message || 'Could not create category');
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  async function saveCategoryEdits(categoryId) {
+    const existing = categories.find(c => c.id === categoryId);
+    const oldName = existing ? existing.name : null;
+    const nameEl = document.getElementById(`cat-edit-name-${categoryId}`);
+    const typeEl = document.getElementById(`cat-edit-type-${categoryId}`);
+    const name = nameEl.value.trim();
+    if (!name) {
+      showToast('⚠️ Category name cannot be empty');
+      nameEl.focus();
+      return;
+    }
+    const isIncome = typeEl.value === 'income';
+    try {
+      const updated = await apiFetch(`${API}/categories/${categoryId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name, is_income: isIncome }),
+      });
+      await syncAfterCategoryChange({ renamedFrom: oldName, renamedTo: updated.name });
+      showToast(`✅ Category "${updated.name}" updated`);
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function deleteCategory(categoryId) {
+    const cat = categories.find(c => c.id === categoryId);
+    const label = cat ? cat.name : String(categoryId);
+    if (!confirm(`Delete category "${label}"? This cannot be undone.`)) return;
+    try {
+      await apiFetch(`${API}/categories/${categoryId}`, { method: 'DELETE' });
+      await syncAfterCategoryChange({ deletedName: cat ? cat.name : null });
+      showToast(`🗑️ Category "${label}" deleted`);
+    } catch (e) { /* toast already shown (includes backend "Cannot delete: ..." detail) */ }
   }
 
   async function createAccountInline(prefix) {
@@ -2717,8 +3257,21 @@
       opt.selected = name === selected;
       select.appendChild(opt);
     }
+    const newOpt = document.createElement('option');
+    newOpt.value = '__new_category__';
+    newOpt.dataset.action = 'new-category';
+    newOpt.textContent = '+ New category…';
+    select.appendChild(newOpt);
     select.value = selected;
-    select.addEventListener('change', () => patchTransactionCategory(txn.id, select.value));
+    select.addEventListener('change', () => {
+      const chosen = select.options[select.selectedIndex];
+      if (chosen && chosen.dataset.action === 'new-category') {
+        select.value = selected;
+        openCategoryModal({ transactionId: txn.id, transactionDescription: txn.description || '' });
+        return;
+      }
+      patchTransactionCategory(txn.id, select.value);
+    });
     return select;
   }
 
@@ -3378,8 +3931,351 @@
   // response never replaces newer figures or the error state.
   let homeLoad = 0;
 
+  // ── Monthly Check-In Card (Spec 018) ──
+  let checkinLoadSeq = 0;
+  let checkinSelectedMonth = null; // null = smart default, 'this', or 'last'
+  let checkinLastData = null;
+  let checkinManualExpanded = false;
+  let checkinManualCollapsed = false;
+
+  function checkinShortMonthYear(ym) {
+    const [year, month] = ym.split('-').map(Number);
+    const name = new Date(year, month - 1, 1).toLocaleString('en-US', { month: 'short' });
+    return `${name} ${year}`;
+  }
+
+  function checkinAgeBadge(a) {
+    const status = a.balance_age_status || 'missing';
+    if (status === 'missing' || !a.latest_balance_month) {
+      return '<span class="checkin-age-pill checkin-age-missing">No balance on file</span>';
+    }
+    const labelMonth = checkinShortMonthYear(a.latest_balance_month);
+    const text = a.balance_age_days === 0
+      ? `Current (${labelMonth})`
+      : `${a.balance_age_days}d ago (${labelMonth})`;
+    const cls = status === 'fresh' ? 'checkin-age-fresh'
+      : status === 'aging' ? 'checkin-age-aging' : 'checkin-age-stale';
+    return `<span class="checkin-age-pill ${cls}">${escapeHtml(text)}</span>`;
+  }
+
+  function checkinToggleHtml(data) {
+    const isLast = data.target_month === data.last_month;
+    const isThis = data.target_month === data.current_month;
+    return `<div class="checkin-toggle" role="group" aria-label="Check-in month">` +
+      `<button type="button" class="checkin-toggle-btn" aria-pressed="${isLast ? 'true' : 'false'}" ` +
+      `onclick="setCheckinMonth('last')">Last Month</button>` +
+      `<button type="button" class="checkin-toggle-btn" aria-pressed="${isThis ? 'true' : 'false'}" ` +
+      `onclick="setCheckinMonth('this')">This Month</button>` +
+      `</div>`;
+  }
+
+  function setCheckinMonth(which) {
+    checkinSelectedMonth = which;
+    checkinManualExpanded = false;
+    checkinManualCollapsed = false;
+    loadCheckinCard();
+  }
+
+  function setCheckinDetailsExpanded(expanded) {
+    checkinManualExpanded = expanded;
+    checkinManualCollapsed = !expanded;
+    if (checkinLastData) renderCheckinCard(checkinLastData);
+  }
+
+  async function loadCheckinCard() {
+    const seq = ++checkinLoadSeq;
+    const container = document.getElementById('home-checkin');
+    if (!container) return;
+    if (!checkinLastData) {
+      container.className = 'card checkin-card';
+      container.innerHTML = '<div class="home-line home-muted">Loading monthly check-in…</div>';
+    }
+    let url = `${API}/checkin`;
+    if (checkinLastData && checkinSelectedMonth === 'last') {
+      url += `?month=${encodeURIComponent(checkinLastData.last_month)}`;
+    } else if (checkinLastData && checkinSelectedMonth === 'this') {
+      url += `?month=${encodeURIComponent(checkinLastData.current_month)}`;
+    }
+    let data;
+    try {
+      data = await apiFetch(url);
+    } catch (e) {
+      if (seq !== checkinLoadSeq) return;
+      container.className = 'card checkin-card';
+      container.innerHTML =
+        '<div class="checkin-pill-bar">' +
+        '<span class="home-line home-muted">Could not load monthly check-in.</span>' +
+        '<button type="button" class="checkin-btn-sm" onclick="loadCheckinCard()">Retry</button>' +
+        '</div>';
+      return;
+    }
+    if (seq !== checkinLoadSeq) return;
+    checkinLastData = data;
+    renderCheckinCard(data);
+  }
+
+  async function toggleCheckinSkip(accountId, skipped) {
+    try {
+      await apiFetch(`${API}/checkin/skips/${accountId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ skipped }),
+      });
+      if (skipped) checkinManualExpanded = false;
+      await loadCheckinCard();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function setCheckinDismissed(month, dismissed) {
+    try {
+      await apiFetch(`${API}/checkin/dismissal`, {
+        method: 'PUT',
+        body: JSON.stringify({ month, dismissed }),
+      });
+      if (!dismissed) checkinManualCollapsed = false;
+      await loadCheckinCard();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function checkinJumpUncategorized(month, allDates) {
+    resetTransactionFilterControls();
+    document.getElementById('spending-month').value = month;
+    document.getElementById('tx-category').value = 'Uncategorized';
+    document.getElementById('tx-all-dates').checked = Boolean(allDates);
+    await showTab('spending');
+    await new Promise(resolve => requestAnimationFrame(() => resolve()));
+    const card = document.getElementById('transactions-card');
+    if (card) card.scrollIntoView({ behavior: 'auto', block: 'start' });
+  }
+
+  async function checkinImportCsv(accountId, month) {
+    const acct = (checkinLastData && checkinLastData.accounts || [])
+      .find(a => a.account_id === accountId);
+    const label = acct ? accountDisplayName({ name: acct.account_name, beneficiary: acct.beneficiary }) : 'account';
+    resetTransactionFilterControls();
+    document.getElementById('spending-month').value = month;
+    await showTab('spending');
+    await new Promise(resolve => requestAnimationFrame(() => resolve()));
+    const form = document.getElementById('csv-import-form');
+    const target = (form && form.closest('.card')) || form;
+    if (target) target.scrollIntoView({ behavior: 'auto', block: 'start' });
+    const fileInput = document.getElementById('csv-file');
+    if (fileInput) fileInput.focus({ preventScroll: true });
+    showToast(`Import ${homeMonth(month)} statement for ${label}`);
+  }
+
+  async function checkinUpdateBalance(accountId, month) {
+    document.getElementById('nw-month').value = month;
+    const acctSelect = document.getElementById('nw-account');
+    if (acctSelect) acctSelect.value = String(accountId);
+    await showTab('networth');
+    // Re-apply in case async loads updated controls while rendering.
+    document.getElementById('nw-month').value = month;
+    if (acctSelect) acctSelect.value = String(accountId);
+    await new Promise(resolve => requestAnimationFrame(() => resolve()));
+    const form = document.getElementById('networth-form');
+    const target = (form && form.closest('.card')) || form;
+    if (target) target.scrollIntoView({ behavior: 'auto', block: 'start' });
+    const balInput = document.getElementById('nw-balance');
+    if (balInput) balInput.focus({ preventScroll: true });
+  }
+
+  function renderCheckinCard(data) {
+    const container = document.getElementById('home-checkin');
+    if (!container) return;
+    const s = data.summary;
+    const u = data.uncategorized;
+    const monthLabel = homeMonth(data.target_month);
+    const shortMonthLabel = checkinShortMonthYear(data.target_month);
+    const toggleHtml = checkinToggleHtml(data);
+
+    // Empty household state
+    if (!data.accounts.length) {
+      container.className = 'card checkin-card';
+      container.innerHTML =
+        `<div class="checkin-header">` +
+        `<div class="checkin-heading"><h2>Monthly Check-In</h2>` +
+        `<span class="checkin-month-label">${escapeHtml(monthLabel)}</span></div>` +
+        `<div class="checkin-controls">${toggleHtml}</div></div>` +
+        `<div class="home-line home-muted">Add accounts on Net Worth or Spending to start tracking your monthly check-in.</div>`;
+      return;
+    }
+
+    // Auto-collapsed green "All caught up" pill (takes precedence over dismissed)
+    if (data.all_caught_up && !checkinManualExpanded) {
+      container.className = 'card checkin-card checkin-pill-caught-up';
+      container.innerHTML =
+        `<div class="checkin-pill-bar">` +
+        `<div class="checkin-pill-summary">` +
+        `<span class="checkin-pill-title">✓ All caught up</span>` +
+        `<span>${escapeHtml(monthLabel)}</span>` +
+        `<span class="home-muted">${s.completed_items}/${s.total_items} · ${s.completion_pct}%</span>` +
+        `</div>` +
+        `<div class="checkin-pill-actions">${toggleHtml}` +
+        `<button type="button" class="checkin-btn-sm" aria-expanded="false" onclick="setCheckinDetailsExpanded(true)">Details</button>` +
+        `</div></div>`;
+      return;
+    }
+
+    // Dismissed compact bar
+    if (data.dismissed && !data.all_caught_up) {
+      const remaining = Math.max(0, s.total_items - s.completed_items);
+      container.className = 'card checkin-card checkin-pill-dismissed';
+      container.innerHTML =
+        `<div class="checkin-pill-bar">` +
+        `<div class="checkin-pill-summary">` +
+        `<span class="checkin-pill-title">Monthly check-in dismissed for ${escapeHtml(monthLabel)}</span>` +
+        `<span class="home-muted">${remaining} remaining</span>` +
+        `</div>` +
+        `<div class="checkin-pill-actions">${toggleHtml}` +
+        `<button type="button" class="checkin-btn-sm" onclick="setCheckinDismissed('${data.target_month}', false)">Show check-in</button>` +
+        `</div></div>`;
+      return;
+    }
+
+    // Manual in-session collapse for incomplete non-dismissed months
+    if (checkinManualCollapsed && !data.all_caught_up && !data.dismissed) {
+      container.className = 'card checkin-card';
+      container.innerHTML =
+        `<div class="checkin-pill-bar">` +
+        `<div class="checkin-pill-summary">` +
+        `<span class="checkin-pill-title">Monthly Check-In</span>` +
+        `<span>${escapeHtml(monthLabel)}</span>` +
+        `<span class="home-muted">${s.completed_items}/${s.total_items} · ${s.completion_pct}%</span>` +
+        `</div>` +
+        `<div class="checkin-pill-actions">${toggleHtml}` +
+        `<button type="button" class="checkin-btn-sm" aria-expanded="false" onclick="setCheckinDetailsExpanded(true)">Expand</button>` +
+        `</div></div>`;
+      return;
+    }
+
+    // Expanded checklist view
+    const activeAccounts = data.accounts
+      .filter(a => !a.skipped)
+      .slice()
+      .sort((a, b) => {
+        const aDone = a.has_balance && (!a.requires_statement || a.has_statement);
+        const bDone = b.has_balance && (!b.requires_statement || b.has_statement);
+        if (aDone !== bDone) return aDone ? 1 : -1;
+        const nameCmp = a.account_name.localeCompare(b.account_name);
+        return nameCmp !== 0 ? nameCmp : a.account_id - b.account_id;
+      });
+    const skippedAccounts = data.accounts
+      .filter(a => a.skipped)
+      .slice()
+      .sort((a, b) => a.account_name.localeCompare(b.account_name) || a.account_id - b.account_id);
+
+    let uncatHtml;
+    if (u.target_month_count === 0 && u.overall_count === 0) {
+      uncatHtml = '<span class="checkin-uncat-ok">✓ No uncategorized transactions</span>';
+    } else {
+      const monthClass = u.target_month_count > 0 ? 'checkin-uncat-warn' : 'checkin-uncat-ok';
+      const overallClass = u.overall_count > 0 ? 'home-muted' : 'checkin-uncat-ok';
+      uncatHtml =
+        `<div class="checkin-uncat-items">` +
+        `<span class="checkin-uncat-item"><span class="${monthClass}">${u.target_month_count} uncategorized in ${escapeHtml(shortMonthLabel)}</span>` +
+        (u.target_month_count > 0
+          ? `<button type="button" class="checkin-btn-sm checkin-btn-accent" onclick="checkinJumpUncategorized('${data.target_month}', false)">Review month</button>`
+          : '') +
+        `</span>` +
+        `<span class="checkin-uncat-item"><span class="${overallClass}">${u.overall_count} uncategorized overall</span>` +
+        (u.overall_count > 0
+          ? `<button type="button" class="checkin-btn-sm" onclick="checkinJumpUncategorized('${data.target_month}', true)">Review all</button>`
+          : '') +
+        `</span></div>`;
+    }
+
+    const rowsHtml = activeAccounts.map(a => {
+      const displayName = accountDisplayName({ name: a.account_name, beneficiary: a.beneficiary });
+      const typeLabel = TYPE_LABELS[a.account_type] || a.account_type;
+      let stmtCell;
+      if (!a.requires_statement) {
+        stmtCell = '<span class="home-muted">—</span>';
+      } else if (a.has_statement) {
+        stmtCell = `<span class="checkin-ok">✓ Imported (${a.transaction_count})</span>`;
+      } else {
+        stmtCell =
+          `<span class="checkin-cell-status"><span class="checkin-missing">Missing</span>` +
+          `<button type="button" class="checkin-btn-sm checkin-btn-accent" ` +
+          `onclick="checkinImportCsv(${a.account_id}, '${data.target_month}')">Import CSV</button></span>`;
+      }
+      let balCell;
+      if (a.has_balance) {
+        const amtText = a.latest_balance != null ? ` (${homeMoney(a.latest_balance)})` : '';
+        balCell = `<span class="checkin-cell-status"><span class="checkin-ok">✓ Updated</span>` +
+          `<span class="checkin-bal-amt">${escapeHtml(amtText)}</span></span>`;
+      } else {
+        balCell =
+          `<span class="checkin-cell-status"><span class="checkin-missing">Missing</span>` +
+          `<button type="button" class="checkin-btn-sm checkin-btn-accent" ` +
+          `onclick="checkinUpdateBalance(${a.account_id}, '${data.target_month}')">Update Balance</button></span>`;
+      }
+      return `<tr>` +
+        `<td><div class="checkin-acct-name">${escapeHtml(displayName)}</div>` +
+        `<div class="checkin-acct-type">${escapeHtml(typeLabel)}</div></td>` +
+        `<td>${stmtCell}</td>` +
+        `<td>${balCell}</td>` +
+        `<td>${checkinAgeBadge(a)}</td>` +
+        `<td><label class="checkin-skip-label">` +
+        `<input type="checkbox" aria-label="Skip monthly check for ${escapeHtml(displayName)}" ` +
+        `onchange="toggleCheckinSkip(${a.account_id}, this.checked)">` +
+        `Skip monthly check</label></td>` +
+        `</tr>`;
+    }).join('');
+
+    const skippedHtml = skippedAccounts.length
+      ? `<div class="checkin-skipped-section">` +
+        `<div class="checkin-skipped-title">Skipped accounts (${skippedAccounts.length})</div>` +
+        `<div class="checkin-skipped-list">` +
+        skippedAccounts.map(a => {
+          const displayName = accountDisplayName({ name: a.account_name, beneficiary: a.beneficiary });
+          return `<div class="checkin-skipped-row">` +
+            `<div class="checkin-skipped-info">` +
+            `<span class="checkin-acct-name">${escapeHtml(displayName)}</span>` +
+            `<span class="checkin-acct-type">${escapeHtml(TYPE_LABELS[a.account_type] || a.account_type)}</span>` +
+            `${checkinAgeBadge(a)}</div>` +
+            `<button type="button" class="checkin-btn-sm" ` +
+            `aria-label="Include ${escapeHtml(displayName)} in monthly check" ` +
+            `onclick="toggleCheckinSkip(${a.account_id}, false)">Include</button>` +
+            `</div>`;
+        }).join('') +
+        `</div></div>`
+      : '';
+
+    const dismissBtn = (!data.all_caught_up && !data.dismissed)
+      ? `<button type="button" class="checkin-btn-sm" onclick="setCheckinDismissed('${data.target_month}', true)">Dismiss for this month</button>`
+      : '';
+
+    const collapseLabel = data.all_caught_up ? 'Hide details' : 'Collapse';
+    container.className = 'card checkin-card';
+    container.innerHTML =
+      `<div class="checkin-header">` +
+      `<div class="checkin-heading"><h2>Monthly Check-In</h2>` +
+      `<span class="checkin-month-label">${escapeHtml(monthLabel)}</span></div>` +
+      `<div class="checkin-controls">${toggleHtml}${dismissBtn}` +
+      `<button type="button" class="checkin-btn-sm" aria-expanded="true" onclick="setCheckinDetailsExpanded(false)">${collapseLabel}</button>` +
+      `</div></div>` +
+      `<div class="checkin-progress-wrap">` +
+      `<div class="checkin-progress-meta">` +
+      `<span class="checkin-progress-label">${s.completed_items} of ${s.total_items} complete (${s.completion_pct}%)</span>` +
+      `<span class="checkin-progress-counts">` +
+      `<span>Statements ${s.statements_done}/${s.statements_total}</span>` +
+      `<span>Balances ${s.balances_done}/${s.balances_total}</span>` +
+      `</span></div>` +
+      `<div class="checkin-progress-track" role="progressbar" aria-valuenow="${s.completion_pct}" aria-valuemin="0" aria-valuemax="100">` +
+      `<div class="checkin-progress-fill${data.all_caught_up ? ' complete' : ''}" style="width:${s.completion_pct}%;"></div>` +
+      `</div></div>` +
+      `<div class="checkin-uncat">${uncatHtml}</div>` +
+      (activeAccounts.length
+        ? `<div class="table-scroll"><table class="checkin-table">` +
+          `<thead><tr><th>Account</th><th>Statement</th><th>Balance</th><th>Balance Age</th><th>Skip</th></tr></thead>` +
+          `<tbody>${rowsHtml}</tbody></table></div>`
+        : '<div class="home-line home-muted">All accounts are currently skipped.</div>') +
+      skippedHtml;
+  }
+
   async function loadHomeTab() {
     const load = ++homeLoad;
+    loadCheckinCard();
     document.getElementById('home-error').style.display = 'none';
     document.getElementById('home-grid').style.display = '';
     HOME_BLOCKS.forEach(key => setHomeBlock(key, '<div class="home-line home-muted">Loading…</div>'));
@@ -3562,7 +4458,7 @@
         const over = budgetAmount > 0 && actual > budgetAmount;
         return `
           <tr class="${over ? 'budget-row over' : ''}">
-            <td>${cat.name}</td>
+            <td>${escapeHtml(cat.name)}</td>
             <td>
               <input type="number" class="budget-amount-input" step="0.01"
                      value="${budgetAmount || ''}" placeholder="0.00"
@@ -3715,9 +4611,11 @@
     if (!document.getElementById('nw-month').value) {
       document.getElementById('nw-month').value = currentMonthStr();
     }
-    loadInsurancePolicies(); // independent card — fire and forget
-    loadNetWorthTrackers(); // independent section — fire and forget
-    await loadNetWorthData();
+    await Promise.allSettled([
+      loadInsurancePolicies(),
+      loadNetWorthTrackers(),
+      loadNetWorthData(),
+    ]);
   }
 
   async function loadNetWorthData(isRetry = false, expectedSeq = null) {
@@ -6564,6 +7462,19 @@
           document.getElementById('tx-end-date').value = '';
         }
         triggerTransactionsReloadNow();
+      });
+      document.getElementById('tx-new-category-btn').addEventListener('click', () => openCategoryModal());
+      document.getElementById('budget-new-category-btn').addEventListener('click', () => openCategoryModal({ defaultType: 'expense' }));
+      document.getElementById('add-category-form').addEventListener('submit', submitInlineCategory);
+      document.getElementById('cat-modal-form').addEventListener('submit', submitCategoryModal);
+      document.getElementById('cat-modal-cancel-btn').addEventListener('click', closeCategoryModal);
+      document.getElementById('category-modal').addEventListener('click', e => {
+        if (e.target.id === 'category-modal') closeCategoryModal();
+      });
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !document.getElementById('category-modal').hidden) {
+          closeCategoryModal();
+        }
       });
       document.getElementById('tx-clear-btn').addEventListener('click', clearTransactionFilters);
       document.getElementById('tx-export-btn').addEventListener('click', exportTransactionsCsv);

@@ -170,13 +170,22 @@ class AccountPatch(BaseModel):
     beneficiary: Optional[str] = None
 
 
+DEFAULT_CATEGORY_NAMES: frozenset[str] = frozenset(name for name, _ in database.DEFAULT_CATEGORIES)
+
+
 class CategoryIn(BaseModel):
     name: str
     is_income: bool = False
 
 
+class CategoryPatch(BaseModel):
+    name: Optional[str] = None
+    is_income: Optional[bool] = None
+
+
 class CategoryOut(CategoryIn):
     id: int
+    is_default: bool = False
 
 
 class CategoryRuleIn(BaseModel):
@@ -1663,23 +1672,145 @@ def delete_account(account_id: int, conn: sqlite3.Connection = Depends(get_db)):
 # ---------------------------------------------------------------------------
 
 
+def _normalize_category_name(name: str) -> str:
+    cleaned = name.strip()
+    if not cleaned:
+        raise HTTPException(status_code=422, detail="Category name cannot be empty")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise HTTPException(
+            status_code=422, detail="Category name cannot contain control characters"
+        )
+    if len(cleaned) > 80:
+        raise HTTPException(status_code=422, detail="Category name must be 80 characters or fewer")
+    return cleaned
+
+
+def _category_out(row: sqlite3.Row) -> CategoryOut:
+    return CategoryOut(
+        id=row["id"],
+        name=row["name"],
+        is_income=bool(row["is_income"]),
+        is_default=row["name"] in DEFAULT_CATEGORY_NAMES,
+    )
+
+
 @app.get("/api/categories", response_model=list[CategoryOut])
 def list_categories(conn: sqlite3.Connection = Depends(get_db)):
-    rows = conn.execute("SELECT * FROM categories ORDER BY name").fetchall()
-    return [CategoryOut(id=r["id"], name=r["name"], is_income=bool(r["is_income"])) for r in rows]
+    rows = conn.execute(
+        "SELECT id, name, is_income FROM categories ORDER BY name COLLATE NOCASE, name"
+    ).fetchall()
+    return [_category_out(r) for r in rows]
 
 
 @app.post("/api/categories", response_model=CategoryOut)
 def create_category(category: CategoryIn, conn: sqlite3.Connection = Depends(get_db)):
+    name = _normalize_category_name(category.name)
+    dup = conn.execute("SELECT id FROM categories WHERE LOWER(name) = LOWER(?)", (name,)).fetchone()
+    if dup is not None:
+        raise HTTPException(status_code=400, detail="Category name already exists")
     try:
         cur = conn.execute(
             "INSERT INTO categories (name, is_income) VALUES (?, ?)",
-            (category.name, int(category.is_income)),
+            (name, int(category.is_income)),
         )
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=400, detail="Category name already exists")
-    row = conn.execute("SELECT * FROM categories WHERE id = ?", (cur.lastrowid,)).fetchone()
-    return CategoryOut(id=row["id"], name=row["name"], is_income=bool(row["is_income"]))
+    row = conn.execute(
+        "SELECT id, name, is_income FROM categories WHERE id = ?", (cur.lastrowid,)
+    ).fetchone()
+    return _category_out(row)
+
+
+@app.patch("/api/categories/{category_id}", response_model=CategoryOut)
+def update_category(
+    category_id: int,
+    patch: CategoryPatch,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    existing = conn.execute(
+        "SELECT id, name, is_income FROM categories WHERE id = ?", (category_id,)
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Category not found")
+    if existing["name"] in DEFAULT_CATEGORY_NAMES:
+        raise HTTPException(status_code=400, detail="Default categories cannot be modified")
+
+    updates = patch.model_dump(exclude_unset=True)
+    if "name" in updates:
+        if updates["name"] is None:
+            raise HTTPException(status_code=422, detail="Category name cannot be empty")
+        new_name = _normalize_category_name(updates["name"])
+        dup = conn.execute(
+            "SELECT id FROM categories WHERE LOWER(name) = LOWER(?) AND id != ?",
+            (new_name, category_id),
+        ).fetchone()
+        if dup is not None:
+            raise HTTPException(status_code=400, detail="Category name already exists")
+        updates["name"] = new_name
+    if "is_income" in updates:
+        if updates["is_income"] is None:
+            raise HTTPException(status_code=422, detail="is_income cannot be null")
+        updates["is_income"] = int(updates["is_income"])
+
+    if updates:
+        assignments = ", ".join(f"{col} = ?" for col in updates)
+        try:
+            conn.execute(
+                f"UPDATE categories SET {assignments} WHERE id = ?",
+                (*updates.values(), category_id),
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=400, detail="Category name already exists")
+        if "name" in updates and updates["name"] != existing["name"]:
+            conn.execute(
+                "UPDATE transactions SET category = ? WHERE category = ?",
+                (updates["name"], existing["name"]),
+            )
+
+    row = conn.execute(
+        "SELECT id, name, is_income FROM categories WHERE id = ?", (category_id,)
+    ).fetchone()
+    return _category_out(row)
+
+
+@app.delete("/api/categories/{category_id}")
+def delete_category(category_id: int, conn: sqlite3.Connection = Depends(get_db)):
+    existing = conn.execute(
+        "SELECT id, name, is_income FROM categories WHERE id = ?", (category_id,)
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Category not found")
+    if existing["name"] in DEFAULT_CATEGORY_NAMES:
+        raise HTTPException(status_code=400, detail="Default categories cannot be deleted")
+
+    tx_count = conn.execute(
+        "SELECT COUNT(*) AS n FROM transactions WHERE category = ?", (existing["name"],)
+    ).fetchone()["n"]
+    if tx_count > 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot delete: {tx_count} transactions reference this category",
+        )
+    budget_count = conn.execute(
+        "SELECT COUNT(*) AS n FROM budgets WHERE category_id = ? AND ROUND(amount, 2) > 0",
+        (category_id,),
+    ).fetchone()["n"]
+    if budget_count > 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot delete: {budget_count} budgets reference this category",
+        )
+    rule_count = conn.execute(
+        "SELECT COUNT(*) AS n FROM category_rules WHERE category_id = ?", (category_id,)
+    ).fetchone()["n"]
+    if rule_count > 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot delete: {rule_count} category rules reference this category",
+        )
+
+    conn.execute("DELETE FROM categories WHERE id = ?", (category_id,))
+    return {"status": "ok"}
 
 
 # ---------------------------------------------------------------------------
@@ -6170,3 +6301,265 @@ def restore_recurring_merchant(
     if cursor.rowcount == 0:
         raise HTTPException(status_code=404, detail="Dismissed merchant not found")
     return {"status": "ok", "merchant_key": normalized_key}
+
+
+# ---------------------------------------------------------------------------
+# Monthly check-in checklist (Spec 018)
+# ---------------------------------------------------------------------------
+
+_CHECKIN_BANK_TYPES = {"checking", "savings", "credit"}
+_AS_OF_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+class CheckinSkipIn(BaseModel):
+    skipped: bool
+
+
+class CheckinDismissalIn(BaseModel):
+    month: str = Field(..., pattern=_MONTH_PATTERN)
+    dismissed: bool
+
+
+def _parse_checkin_as_of(as_of: Optional[str]) -> date:
+    """Validate optional YYYY-MM-DD as_of query param; default to local today."""
+    if as_of is None:
+        return date.today()
+    if not _AS_OF_DATE_RE.fullmatch(as_of):
+        raise HTTPException(status_code=422, detail="as_of must be YYYY-MM-DD")
+    try:
+        return date.fromisoformat(as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="as_of must be a valid calendar date") from exc
+
+
+@app.get("/api/checkin")
+def get_checkin(
+    month: Optional[str] = Query(None, pattern=_MONTH_PATTERN),
+    as_of: Optional[str] = Query(None),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    today = _parse_checkin_as_of(as_of)
+    current_month = f"{today.year:04d}-{today.month:02d}"
+    last_month = _shift_month(current_month, -1)
+    default_month = last_month if today.day <= 7 else current_month
+    target_month = month if month is not None else default_month
+    m_start, m_end = _month_range(target_month)
+
+    account_rows = conn.execute(
+        "SELECT id, name, type, owner, beneficiary FROM accounts ORDER BY name, id"
+    ).fetchall()
+    skipped_ids = {
+        int(row["account_id"])
+        for row in conn.execute("SELECT account_id FROM checkin_skips").fetchall()
+    }
+    dismissed = (
+        conn.execute("SELECT 1 FROM checkin_dismissals WHERE month = ?", (target_month,)).fetchone()
+        is not None
+    )
+
+    tx_counts = {
+        int(row["account_id"]): int(row["cnt"])
+        for row in conn.execute(
+            """
+            SELECT account_id, COUNT(*) AS cnt
+            FROM transactions
+            WHERE date >= ? AND date < ?
+            GROUP BY account_id
+            """,
+            (m_start, m_end),
+        ).fetchall()
+    }
+    target_month_uncat = int(
+        conn.execute(
+            """
+            SELECT COUNT(*) FROM transactions
+            WHERE date >= ? AND date < ?
+              AND COALESCE(category, '') IN ('', 'Uncategorized')
+            """,
+            (m_start, m_end),
+        ).fetchone()[0]
+    )
+    overall_uncat = int(
+        conn.execute(
+            """
+            SELECT COUNT(*) FROM transactions
+            WHERE COALESCE(category, '') IN ('', 'Uncategorized')
+            """
+        ).fetchone()[0]
+    )
+
+    target_balances = {
+        int(row["account_id"])
+        for row in conn.execute(
+            "SELECT account_id FROM net_worth_snapshots WHERE month = ?",
+            (target_month,),
+        ).fetchall()
+    }
+    latest_snaps = {
+        int(row["account_id"]): row
+        for row in conn.execute(
+            """
+            SELECT s.account_id, s.month, s.balance
+            FROM net_worth_snapshots s
+            INNER JOIN (
+                SELECT account_id, MAX(month) AS max_month
+                FROM net_worth_snapshots
+                GROUP BY account_id
+            ) latest ON latest.account_id = s.account_id AND latest.max_month = s.month
+            """
+        ).fetchall()
+    }
+
+    accounts_out: list[dict[str, object]] = []
+    statements_done = 0
+    statements_total = 0
+    balances_done = 0
+    balances_total = 0
+    skipped_accounts_count = 0
+
+    for acct in account_rows:
+        acct_id = int(acct["id"])
+        acct_type = str(acct["type"])
+        is_skipped = acct_id in skipped_ids
+        requires_statement = acct_type in _CHECKIN_BANK_TYPES
+        tx_count = tx_counts.get(acct_id, 0)
+        has_statement: Optional[bool] = (tx_count > 0) if requires_statement else None
+        has_balance = acct_id in target_balances
+
+        snap = latest_snaps.get(acct_id)
+        if snap is not None:
+            latest_balance_month: Optional[str] = str(snap["month"])
+            latest_balance = _display_balance(
+                {"balance": float(snap["balance"])}, acct_type in LIABILITY_TYPES
+            )
+            balance_age_days: Optional[int] = max(
+                0, (today - _month_end(latest_balance_month)).days
+            )
+            if balance_age_days <= 30:
+                balance_age_status = "fresh"
+            elif balance_age_days <= 60:
+                balance_age_status = "aging"
+            else:
+                balance_age_status = "stale"
+        else:
+            latest_balance_month = None
+            latest_balance = None
+            balance_age_days = None
+            balance_age_status = "missing"
+
+        if is_skipped:
+            skipped_accounts_count += 1
+        else:
+            if requires_statement:
+                statements_total += 1
+                if has_statement:
+                    statements_done += 1
+            balances_total += 1
+            if has_balance:
+                balances_done += 1
+
+        accounts_out.append(
+            {
+                "account_id": acct_id,
+                "account_name": str(acct["name"]),
+                "account_type": acct_type,
+                "owner": acct["owner"],
+                "beneficiary": acct["beneficiary"],
+                "skipped": is_skipped,
+                "requires_statement": requires_statement,
+                "has_statement": has_statement,
+                "transaction_count": tx_count,
+                "has_balance": has_balance,
+                "latest_balance_month": latest_balance_month,
+                "latest_balance": latest_balance,
+                "balance_age_days": balance_age_days,
+                "balance_age_status": balance_age_status,
+            }
+        )
+
+    categorization_active = sum(tx_counts.values()) > 0
+    categorization_done = target_month_uncat == 0
+    total_items = statements_total + balances_total + (1 if categorization_active else 0)
+    completed_items = (
+        statements_done
+        + balances_done
+        + (1 if (categorization_active and categorization_done) else 0)
+    )
+    all_caught_up = len(accounts_out) > 0 and completed_items == total_items
+    if not accounts_out:
+        completion_pct = 0
+    elif completed_items == total_items:
+        completion_pct = 100
+    else:
+        completion_pct = min(99, int(round(100 * completed_items / total_items)))
+
+    return {
+        "as_of_date": today.isoformat(),
+        "current_month": current_month,
+        "last_month": last_month,
+        "default_month": default_month,
+        "target_month": target_month,
+        "dismissed": dismissed,
+        "all_caught_up": all_caught_up,
+        "summary": {
+            "completed_items": completed_items,
+            "total_items": total_items,
+            "completion_pct": completion_pct,
+            "statements_done": statements_done,
+            "statements_total": statements_total,
+            "balances_done": balances_done,
+            "balances_total": balances_total,
+            "skipped_accounts_count": skipped_accounts_count,
+            "categorization_active": categorization_active,
+            "categorization_done": categorization_done,
+        },
+        "uncategorized": {
+            "target_month_count": target_month_uncat,
+            "overall_count": overall_uncat,
+        },
+        "accounts": accounts_out,
+    }
+
+
+@app.put("/api/checkin/skips/{account_id}")
+def put_checkin_skip(
+    account_id: int,
+    payload: CheckinSkipIn,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    acct = conn.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if acct is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+    if payload.skipped:
+        now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        conn.execute(
+            """
+            INSERT INTO checkin_skips (account_id, skipped_at)
+            VALUES (?, ?)
+            ON CONFLICT(account_id) DO UPDATE SET skipped_at = excluded.skipped_at
+            """,
+            (account_id, now),
+        )
+    else:
+        conn.execute("DELETE FROM checkin_skips WHERE account_id = ?", (account_id,))
+    return {"account_id": account_id, "skipped": payload.skipped}
+
+
+@app.put("/api/checkin/dismissal")
+def put_checkin_dismissal(
+    payload: CheckinDismissalIn,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    if payload.dismissed:
+        now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        conn.execute(
+            """
+            INSERT INTO checkin_dismissals (month, dismissed_at)
+            VALUES (?, ?)
+            ON CONFLICT(month) DO UPDATE SET dismissed_at = excluded.dismissed_at
+            """,
+            (payload.month, now),
+        )
+    else:
+        conn.execute("DELETE FROM checkin_dismissals WHERE month = ?", (payload.month,))
+    return {"month": payload.month, "dismissed": payload.dismissed}
