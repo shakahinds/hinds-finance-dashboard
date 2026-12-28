@@ -1127,6 +1127,7 @@
   }
   .ret-le-item.is-disabled { opacity: 0.52; }
   .ret-le-item-main { display: flex; align-items: center; gap: 0.65rem; min-width: 0; flex: 1 1 260px; }
+  .ret-le-toggle-wrap { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; margin: 0; flex-shrink: 0; }
   .ret-le-item-info { min-width: 0; flex: 1; }
   .ret-le-item-title {
     display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; font-weight: 600;
@@ -1398,9 +1399,11 @@
     .ret-le-item-actions .btn, .ret-le-confirm-bar .btn,
     .ret-le-editor input:not([type="checkbox"]), .ret-le-editor select,
     .ret-le-check-label { min-height: 44px; }
+    .ret-le-toggle-wrap { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
     .ret-le-toggle { min-width: 22px; min-height: 22px; }
     .ret-le-form-grid { grid-template-columns: 1fr; }
     .ret-le-item { flex-direction: column; align-items: stretch; }
+    .ret-le-item-main { flex: 1 1 auto; }
     .ret-le-item-right { margin-left: 0; justify-content: space-between; width: 100%; }
 
     /* Bottom tab bar + More sheet */
@@ -3522,7 +3525,7 @@
                   </div>
                   <div id="ret-le-tax-override-wrap" hidden>
                     <label for="ret-le-tax-override">Custom tax rate % (optional)</label>
-                    <input type="number" id="ret-le-tax-override" step="0.1" min="0" max="100" placeholder="Plan default">
+                    <input type="number" id="ret-le-tax-override" step="any" min="0" max="100" placeholder="Plan default">
                     <p class="file-hint" style="margin:0.2rem 0 0;">Leave blank to use plan default brackets/rates, or enter an effective rate (e.g. after home-sale exclusion).</p>
                   </div>
                   <div style="grid-column: 1 / -1;">
@@ -10999,7 +11002,9 @@
       const notesHtml = ev.notes ? `<span>${escapeHtml(ev.notes)}</span>` : '';
       return `<div class="ret-le-item${ev.enabled ? '' : ' is-disabled'}" data-event-id="${ev.id}">
         <div class="ret-le-item-main">
-          <input type="checkbox" class="ret-le-toggle" aria-label="Enable ${escapeHtml(ev.name)}" ${ev.enabled ? 'checked' : ''} onchange="toggleLifeEventEnabled(${ev.id}, this.checked)">
+          <label class="ret-le-toggle-wrap">
+            <input type="checkbox" class="ret-le-toggle" aria-label="Enable ${escapeHtml(ev.name)}" ${ev.enabled ? 'checked' : ''} onchange="toggleLifeEventEnabled(${ev.id}, this.checked)">
+          </label>
           <div class="ret-le-item-info">
             <div class="ret-le-item-title">${escapeHtml(ev.name)}</div>
             <div class="ret-le-item-meta">${chips.join('')}${notesHtml}</div>
@@ -13033,6 +13038,7 @@
       renderPeopleForm(data.people);
       if (data.rental_income_summary) renderRetirementRentalPanel(data.rental_income_summary, data);
       renderRetirementProjection(data);
+      renderLifeEvents();
       loadRetirementStressTests();
       loadRetirementScenarios();
       const accountsData = await apiFetch(`${API}/retirement/accounts`);

@@ -8820,8 +8820,21 @@ def update_retirement_life_event(
         raise HTTPException(status_code=404, detail="Life event not found.")
     merged = _row_to_life_event(existing)
     fields_set = payload.model_fields_set
+    non_nullable = {
+        "name",
+        "direction",
+        "amount",
+        "start_year",
+        "inflation_adjusted",
+        "tax_mode",
+        "use_529_first",
+        "enabled",
+    }
     for field in fields_set:
-        merged[field] = getattr(payload, field)
+        val = getattr(payload, field)
+        if field in non_nullable and val is None:
+            raise HTTPException(status_code=422, detail=f"{field} cannot be null.")
+        merged[field] = val
     if "end_year" in fields_set and merged["end_year"] is None:
         merged["end_year"] = merged["start_year"]
     if merged["direction"] == "outflow":
