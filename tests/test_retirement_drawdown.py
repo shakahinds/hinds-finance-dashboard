@@ -677,3 +677,41 @@ def test_guardrail_cuts_spending_while_portfolio_is_below_trigger(client):
     off = _plan(client, person, spending=1000.0, healthcare_inflation_pct=0.0)
     assert _row(off, 3)["need"] == 13200.0
     assert off["summary"]["guardrail_years"] == 0
+
+
+def test_migrate_retirement_healthcare_columns_adds_missing_columns():
+    import sqlite3
+
+    from backend.database import _migrate_retirement_healthcare_columns
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        """
+        CREATE TABLE retirement_assumptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            current_balance REAL NOT NULL
+        )
+        """
+    )
+    conn.execute("INSERT INTO retirement_assumptions (current_balance) VALUES (100000)")
+    conn.execute(
+        """
+        CREATE TABLE retirement_people (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE
+        )
+        """
+    )
+    conn.execute("INSERT INTO retirement_people (name) VALUES ('Shaka')")
+
+    _migrate_retirement_healthcare_columns(conn)
+    _migrate_retirement_healthcare_columns(conn)  # idempotent
+
+    a_row = dict(conn.execute("SELECT * FROM retirement_assumptions").fetchone())
+    p_row = dict(conn.execute("SELECT * FROM retirement_people").fetchone())
+    assert a_row["ltc_enabled"] == 0
+    assert a_row["ltc_annual_cost"] == 85000.0
+    assert a_row["ltc_duration_years"] == 2
+    assert p_row["medicare_monthly"] == 0.0
+    conn.close()

@@ -228,7 +228,10 @@ CREATE TABLE IF NOT EXISTS retirement_assumptions (
     rental_income_source TEXT NOT NULL DEFAULT 'configured_run_rate',
     rental_income_growth_pct REAL DEFAULT NULL,
     rental_taxable_pct REAL NOT NULL DEFAULT 100.0,
-    rental_income_end_age INTEGER DEFAULT NULL
+    rental_income_end_age INTEGER DEFAULT NULL,
+    ltc_enabled INTEGER NOT NULL DEFAULT 0,
+    ltc_annual_cost REAL NOT NULL DEFAULT 85000,
+    ltc_duration_years INTEGER NOT NULL DEFAULT 2
 );
 
 -- One row per person in the household plan; name matches accounts.owner.
@@ -245,6 +248,7 @@ CREATE TABLE IF NOT EXISTS retirement_people (
     ss_claim_age INTEGER,
     ss_monthly_benefit REAL,
     pre_medicare_health_monthly REAL NOT NULL DEFAULT 0,
+    medicare_monthly REAL NOT NULL DEFAULT 0,
     reviewed INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL
 );
@@ -704,6 +708,23 @@ def _migrate_retirement_drawdown_columns(conn: sqlite3.Connection) -> None:
         )
 
 
+def _migrate_retirement_healthcare_columns(conn: sqlite3.Connection) -> None:
+    """Add post-65 Medicare and long-term care columns to older databases."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(retirement_assumptions)")}
+    for name, ddl in [
+        ("ltc_enabled", "INTEGER NOT NULL DEFAULT 0"),
+        ("ltc_annual_cost", "REAL NOT NULL DEFAULT 85000"),
+        ("ltc_duration_years", "INTEGER NOT NULL DEFAULT 2"),
+    ]:
+        if name not in columns:
+            conn.execute(f"ALTER TABLE retirement_assumptions ADD COLUMN {name} {ddl}")
+    people_columns = {row["name"] for row in conn.execute("PRAGMA table_info(retirement_people)")}
+    if "medicare_monthly" not in people_columns:
+        conn.execute(
+            "ALTER TABLE retirement_people ADD COLUMN medicare_monthly REAL NOT NULL DEFAULT 0"
+        )
+
+
 def _migrate_retirement_people(conn: sqlite3.Connection) -> None:
     """Seed retirement_people from the legacy single-person assumptions row.
 
@@ -809,6 +830,7 @@ def init_db(seed_users: bool = True) -> None:
         _migrate_insurance_policies_disability(conn)
         _migrate_retirement_effective_tax_rate(conn)
         _migrate_retirement_drawdown_columns(conn)
+        _migrate_retirement_healthcare_columns(conn)
         _migrate_retirement_rental_columns(conn)
         _migrate_retirement_people(conn)
         _migrate_sessions_last_active_at(conn)
