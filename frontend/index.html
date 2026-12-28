@@ -1227,6 +1227,42 @@
   .ret-stress-chart-title { font-size: 0.95rem; font-weight: 600; margin: 1.1rem 0 0.5rem; }
   .ret-stress-chart-wrap { position: relative; width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .ret-stress-chart-wrap canvas { max-width: 100%; display: block; }
+  .ret-kpi-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  @media (max-width: 899px) { .ret-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 700px) { .ret-kpi-row { grid-template-columns: 1fr; } }
+  .ret-quick-btn { margin-top: 0.5rem; min-height: 44px; padding: 0.45rem 0.85rem; }
+  .ret-ltc-group { margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
+  .ret-ltc-toggle { display: inline-flex; align-items: center; gap: 0.55rem; min-height: 44px; font-weight: 600; cursor: pointer; }
+  .ret-ltc-toggle input { width: auto; min-width: 20px; min-height: 20px; }
+  .ret-ltc-fields-dim { opacity: 0.65; }
+  .ret-stress-ltc-card {
+    margin-top: 0.9rem; padding: 0.85rem 1rem; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--bg);
+    cursor: pointer; transition: background 0.15s, border-color 0.15s;
+  }
+  .ret-stress-ltc-card:hover { background: rgba(52, 152, 219, 0.08); }
+  .ret-stress-ltc-card[aria-selected="true"] {
+    background: rgba(52, 152, 219, 0.16); border-color: var(--accent);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .ret-stress-ltc-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .ret-stress-ltc-header { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+  .ret-stress-ltc-pill {
+    display: inline-block; padding: 0.15rem 0.55rem; border-radius: 999px;
+    font-size: 0.74rem; font-weight: 600;
+    background: rgba(255, 107, 129, 0.16); color: #ff6b81; border: 1px solid rgba(255, 107, 129, 0.4);
+  }
+  .ret-stress-ltc-pill.included {
+    background: rgba(46, 204, 113, 0.16); color: var(--good); border-color: rgba(46, 204, 113, 0.4);
+  }
+  .ret-stress-ltc-metrics {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.65rem; margin-top: 0.7rem;
+  }
+  @media (max-width: 899px) { .ret-stress-ltc-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 639px) { .ret-stress-ltc-metrics { grid-template-columns: 1fr; } }
+  .ret-stress-ltc-metric-label { font-size: 0.74rem; color: var(--muted); }
+  .ret-stress-ltc-metric-val { font-size: 0.92rem; font-weight: 600; margin-top: 0.1rem; font-variant-numeric: tabular-nums; }
 
   /* ── Backup & Printable Plan Report ── */
   .report-card-header {
@@ -3569,10 +3605,11 @@
 
       <div id="ret-warnings"></div>
 
-      <div class="stat-row" style="margin-top:1.5rem;">
+      <div class="stat-row ret-kpi-row" style="margin-top:1.5rem;">
         <div class="stat-box"><div class="label">Money lasts</div><div class="value" id="ret-lasts">—</div><div class="label" id="ret-lasts-sub"></div></div>
         <div class="stat-box"><div class="label">Chance of success</div><div class="value" id="ret-success">—</div><div class="label" id="ret-success-sub"></div></div>
         <div class="stat-box"><div class="label">Balance at retirement (today's $)</div><div class="value" id="ret-at-retirement">—</div><div class="label" id="ret-at-retirement-sub"></div></div>
+        <div class="stat-box"><div class="label">Lifetime healthcare (today's $)</div><div class="value" id="ret-lifetime-healthcare">—</div><div class="label" id="ret-lifetime-healthcare-sub"></div></div>
       </div>
 
       <div class="card" id="ret-coach-card" style="margin-top:1.5rem;">
@@ -3734,9 +3771,26 @@
               <input type="number" id="ret-inflation" step="0.1" value="2.5" required>
             </div>
             <div>
-              <label for="ret-health-inflation">Health insurance cost growth (%/yr)</label>
+              <label for="ret-health-inflation">Healthcare inflation (%/yr)</label>
               <input type="number" id="ret-health-inflation" step="0.1" value="5" required>
             </div>
+          </div>
+          <div class="ret-ltc-group">
+            <label class="ret-ltc-toggle" for="ret-ltc-enabled">
+              <input type="checkbox" id="ret-ltc-enabled" onchange="updateLtcInputs()">
+              <span>Include Long-Term Care in Base Plan</span>
+            </label>
+            <div class="form-row ret-ltc-fields-dim" id="ret-ltc-fields-wrap">
+              <div>
+                <label for="ret-ltc-annual-cost">Annual LTC cost ($/yr, today's $)</label>
+                <input type="number" id="ret-ltc-annual-cost" step="1000" min="0" value="85000">
+              </div>
+              <div>
+                <label for="ret-ltc-duration-years">LTC duration (years)</label>
+                <input type="number" id="ret-ltc-duration-years" step="1" min="1" max="10" value="2">
+              </div>
+            </div>
+            <p class="file-hint" style="margin-top:0.25rem;">Applied independently to the final N years of each spouse's plan, inflating at healthcare inflation. Even when off, the LTC Stress Test below evaluates late-life impact.</p>
           </div>
 
           <h3 style="margin:1rem 0 0.25rem;">Taxes</h3>
@@ -4095,6 +4149,7 @@
               <tbody id="ret-stress-tbody"></tbody>
             </table>
           </div>
+          <div id="ret-stress-ltc-card" class="ret-stress-ltc-card" hidden></div>
           <div class="ret-stress-chart-title" id="ret-stress-chart-title"></div>
           <div class="ret-stress-chart-wrap chart-scroll-wrap">
             <div class="chart-scroll-inner chart-scroll-wide-lg"><canvas id="retirement-stress-chart" height="280"></canvas></div>
@@ -4108,7 +4163,7 @@
           <div class="ret-table-wrap">
             <table class="ret-year-table">
               <thead><tr>
-                <th>Year</th><th>Ages</th><th>Spending</th><th>Health ins. (in spending)</th><th>SS + other income</th><th>Net rental</th><th>RMD</th>
+                <th>Year</th><th>Ages</th><th>Living spending</th><th>Healthcare</th><th>SS + other income</th><th>Net rental</th><th>RMD</th>
                 <th>Roth conversion</th><th>From taxable</th><th>From pre-tax</th><th>From Roth</th><th>Taxes &amp; penalties</th><th>Federal bracket</th>
                 <th>Balance (today's $)</th><th>Notes</th>
               </tr></thead>
@@ -12021,11 +12076,21 @@
         document.getElementById('ret-spending-pattern').value = data.spending_pattern;
         document.getElementById('ret-conv-bracket').value = String(data.roth_conversion_bracket_pct);
         document.getElementById('ret-conv-stop').value = data.roth_conversion_stop_age ?? '';
+        document.getElementById('ret-ltc-enabled').checked = Boolean(data.ltc_enabled);
+        document.getElementById('ret-ltc-annual-cost').value = data.ltc_annual_cost ?? 85000;
+        document.getElementById('ret-ltc-duration-years').value = data.ltc_duration_years ?? 2;
+        updateLtcInputs();
         renderRetirementRentalPanel(retRentalSummary || data.rental_income_summary, data);
         renderRetirementProjection(data);
         loadRetirementStressTests();
         loadRetirementScenarios();
       } else {
+        document.getElementById('ret-ltc-enabled').checked = false;
+        document.getElementById('ret-ltc-annual-cost').value = 85000;
+        document.getElementById('ret-ltc-duration-years').value = 2;
+        updateLtcInputs();
+        document.getElementById('ret-lifetime-healthcare').textContent = '—';
+        document.getElementById('ret-lifetime-healthcare-sub').textContent = '';
         renderRetirementRentalPanel(retRentalSummary, null);
         retirementData = null;
         renderRetirementIncomeTaxChart(null);
@@ -12062,6 +12127,12 @@
     document.getElementById('ret-conv-stop-wrap').style.display = strategy === 'none' ? 'none' : '';
   }
 
+  function updateLtcInputs() {
+    const enabled = Boolean(document.getElementById('ret-ltc-enabled').checked);
+    document.getElementById('ret-ltc-fields-wrap').classList.toggle('ret-ltc-fields-dim', !enabled);
+  }
+
+  const DEFAULT_MEDICARE_MONTHLY = 500;
   const PERSON_FIELDS = [
     ['birth_year', 'Birth year', 1],
     ['retirement_age', 'Retire at (age)', 1],
@@ -12072,14 +12143,16 @@
     ['ss_claim_age', 'SS claim age (62–70)', 1],
     ['ss_monthly_benefit', 'SS $/mo at that age (ssa.gov)', 1],
     ['pre_medicare_health_monthly', 'Health insurance $/mo until 65', 1],
+    ['medicare_monthly', 'Post-65 Medicare ($/mo)', 1],
   ];
 
   function renderPeopleForm(people) {
     const el = document.getElementById('ret-people');
     const field = (i, p, [key, label, step]) => {
-      const v = p[key] ?? (key === 'life_expectancy' ? 95 : '');
+      const v = p[key] ?? (key === 'life_expectancy' ? 95 : key === 'medicare_monthly' ? DEFAULT_MEDICARE_MONTHLY : '');
+      const extra = key === 'medicare_monthly' ? ' min="0" placeholder="500"' : '';
       return `<div><label for="ret-p${i}-${key}">${label}</label>
-        <input type="number" id="ret-p${i}-${key}" step="${step}" value="${v}"></div>`;
+        <input type="number" id="ret-p${i}-${key}" step="${step}" value="${v}"${extra}></div>`;
     };
     el.innerHTML = people.map((p, i) => {
       const meta = p.current_age == null ? '' :
@@ -12109,7 +12182,24 @@
       contrib_roth_monthly: p.contrib_roth_monthly ?? 0,
       contrib_taxable_monthly: p.contrib_taxable_monthly ?? 0,
       pre_medicare_health_monthly: p.pre_medicare_health_monthly ?? 0,
+      medicare_monthly: p.medicare_monthly ?? 0,
     }));
+  }
+
+  function applyDefaultMedicareBaseline() {
+    let updated = 0;
+    document.querySelectorAll('#ret-people .ret-person').forEach((_, i) => {
+      const input = document.getElementById(`ret-p${i}-medicare_monthly`);
+      if (!input) return;
+      const cur = input.value === '' ? 0 : Number(input.value);
+      if (!cur) {
+        input.value = String(DEFAULT_MEDICARE_MONTHLY);
+        updated++;
+      }
+    });
+    if (typeof showToast === 'function' && updated > 0) {
+      showToast('Post-65 Medicare set to $500/mo — click Save & Project to apply');
+    }
   }
 
   // Today's spending from transactions, offered as the retirement spending goal.
@@ -12715,6 +12805,21 @@
 
     datasets.push({
       type: 'line',
+      label: 'Healthcare',
+      data: rows.map(r => nominal ? r.healthcare : r.healthcare_real),
+      borderColor: '#ff6b81',
+      backgroundColor: 'rgba(255, 107, 129, 0.14)',
+      borderWidth: 2,
+      fill: true,
+      tension: 0.15,
+      pointRadius: 0,
+      pointHoverRadius: 4,
+      stack: 'healthcare',
+      order: 1,
+    });
+
+    datasets.push({
+      type: 'line',
       label: 'Total outflow',
       data: rows.map(r => nominal ? r.total_outflow : r.total_outflow_real),
       borderColor: '#f2f2f7',
@@ -12790,7 +12895,18 @@
                   lines.push(`Total outflow: ${fmt0(outflow)}`);
                   if (r.living_spending * s >= 0.5) lines.push(`  Living spending: ${fmt0(r.living_spending * s)}`);
                   if ((r.life_event_outflow || 0) * s >= 0.5) lines.push(`  Life event outflows: ${fmt0(r.life_event_outflow * s)}`);
-                  if (r.healthcare * s >= 0.5) lines.push(`  Healthcare: ${fmt0(r.healthcare * s)}`);
+                  if (r.healthcare * s >= 0.5) {
+                    lines.push(`  Healthcare: ${fmt0(r.healthcare * s)}`);
+                    if ((r.healthcare_pre_medicare || 0) * s >= 0.5) {
+                      lines.push(`    Pre-Medicare: ${fmt0(r.healthcare_pre_medicare * s)}`);
+                    }
+                    if ((r.healthcare_medicare || 0) * s >= 0.5) {
+                      lines.push(`    Medicare (65+): ${fmt0(r.healthcare_medicare * s)}`);
+                    }
+                    if ((r.healthcare_ltc || 0) * s >= 0.5) {
+                      lines.push(`    Long-term care: ${fmt0(r.healthcare_ltc * s)}`);
+                    }
+                  }
                   if (r.taxes * s >= 0.5) {
                     const bracket = r.phase === 'drawdown' && r.federal_marginal_rate > 0
                       ? ` (${r.federal_marginal_rate}% bracket)` : '';
@@ -12821,7 +12937,7 @@
       `Ages shown as ${names}.`,
       nominal ? 'Nominal dollars.' : `Today's dollars (${data.inflation_pct}% inflation).`,
       retIncomeRange === 'retirement' ? 'Retirement years only.' : 'All plan years.',
-      'Bars show spendable cash inflows by source; white line shows total outflow (living spending, healthcare, taxes, and penalties).',
+      'Bars show spendable cash inflows by source; white line shows total outflow (living spending, healthcare, taxes, and penalties); coral line shows healthcare.',
     ];
     if (hasAccumulation) {
       noteParts.push('Pre-retirement salaries and working-year living expenses are not modeled.');
@@ -12939,6 +13055,21 @@
       set('ret-at-retirement', fmtShort(data.current_balance));
       set('ret-at-retirement-sub', 'already retired');
     }
+    const hcEl = document.getElementById('ret-lifetime-healthcare');
+    if (!s.drawdown_configured) {
+      hcEl.textContent = '—';
+      hcEl.removeAttribute('title');
+      set('ret-lifetime-healthcare-sub', 'Needs a spending goal');
+    } else {
+      const totalHc = s.lifetime_healthcare_real || 0;
+      hcEl.textContent = fmtShort(totalHc);
+      hcEl.title = fmt0(totalHc);
+      const parts = [];
+      if ((s.lifetime_pre_medicare_real || 0) >= 0.5) parts.push(`Pre-65 ${fmtShort(s.lifetime_pre_medicare_real)}`);
+      if ((s.lifetime_medicare_real || 0) >= 0.5) parts.push(`Medicare ${fmtShort(s.lifetime_medicare_real)}`);
+      if ((s.lifetime_ltc_real || 0) >= 0.5) parts.push(`LTC ${fmtShort(s.lifetime_ltc_real)}`);
+      set('ret-lifetime-healthcare-sub', parts.length ? parts.join(' · ') : 'No healthcare costs modeled');
+    }
   }
 
   function renderRetirementWarnings(data) {
@@ -12966,6 +13097,14 @@
     data.people.filter(p => p.retirement_age < 64 && !p.pre_medicare_health_monthly).forEach(p => warnings.push(
       `${p.name} retires before Medicare at 65 but has no health insurance cost entered — ` +
       `unsubsidized coverage for someone in their late 50s or early 60s is often $1,000–1,500 a month.`));
+    const missingMedicare = data.people.filter(p => p.life_expectancy >= 65 && !p.medicare_monthly);
+    if (missingMedicare.length) {
+      const who = missingMedicare.map(p => p.name).join(', ');
+      warnings.push(
+        `Post-65 Medicare is currently $0/mo for ${who} (2026 baseline is ~$500/mo per person for Part B + Part D + Medigap + out-of-pocket).` +
+        `<div><button type="button" class="btn secondary ret-quick-btn" onclick="applyDefaultMedicareBaseline()">Apply $500/mo Medicare baseline</button></div>`
+      );
+    }
     if (!data.people.some(p => p.ss_claim_age && p.ss_monthly_benefit)) warnings.push(
       'No Social Security entered — add each person\'s estimate from their ssa.gov statement.');
     document.getElementById('ret-warnings').innerHTML =
@@ -12976,6 +13115,15 @@
     // Compact amounts so all columns fit; hover shows the exact figure.
     const compact = v => formatCompactMoney(v, 'USD');
     const cell = v => v ? `<span title="${fmt0(v)}">${compact(v)}</span>` : '<span style="color:var(--muted);">—</span>';
+    const healthCell = p => {
+      if (!p.healthcare) return '<span style="color:var(--muted);">—</span>';
+      const parts = [];
+      if (p.healthcare_pre_medicare) parts.push(`Pre-65: ${fmt0(p.healthcare_pre_medicare)}`);
+      if (p.healthcare_medicare) parts.push(`Medicare: ${fmt0(p.healthcare_medicare)}`);
+      if (p.healthcare_ltc) parts.push(`LTC: ${fmt0(p.healthcare_ltc)}`);
+      const title = parts.length ? `${fmt0(p.healthcare)} (${parts.join('; ')})` : fmt0(p.healthcare);
+      return `<span title="${escapeHtml(title)}">${compact(p.healthcare)}</span>`;
+    };
     let drawdownSeen = false;
     document.getElementById('ret-year-tbody').innerHTML = data.projection.slice(1).map(p => {
       const classes = [];
@@ -12985,6 +13133,7 @@
       const note = f => f === 'shortfall' ? `<span style="color:var(--bad);">⚠️ short ${compact(p.shortfall)}</span>`
         : f.startsWith('RSUs vest') ? `<span style="color:var(--muted);">RSUs vest ${compact(p.rsu_vest)}</span>`
         : f.startsWith('Guardrail') ? `<span style="color:#f39c12;">${f.replace('Guardrail: spending cut', 'Guardrail -')}</span>`
+        : f.startsWith('LTC:') ? `<span style="color:#ff9f0a;">${escapeHtml(f)}</span>`
         : `<span style="color:var(--bad);">${f.replace(': 10% early-withdrawal penalty', ': 10% penalty')}</span>`;
       const flagNotes = p.flags.map(note);
       const leNotes = (p.life_events || []).map(ev => {
@@ -12997,7 +13146,7 @@
       const notes = flagNotes.concat(leNotes).join('; ');
       return `<tr class="${classes.join(' ')}">
         <td>${p.year}</td><td>${rowAges(data, p).join('/')}</td>
-        <td>${cell(p.need)}</td><td>${cell(p.healthcare)}</td><td>${cell(p.ss_income + p.other_income)}</td><td>${cell(p.rental_income)}</td><td>${cell(p.rmd)}</td>
+        <td>${cell(p.living_spending)}</td><td>${healthCell(p)}</td><td>${cell(p.ss_income + p.other_income)}</td><td>${cell(p.rental_income)}</td><td>${cell(p.rmd)}</td>
         <td>${cell(p.roth_conversion)}</td><td>${cell(p.withdrawal_taxable)}</td><td>${cell(p.withdrawal_pretax)}</td><td>${cell(p.withdrawal_roth)}</td>
         <td>${cell(p.taxes + p.penalties)}</td><td>${p.phase === 'drawdown' ? `${p.federal_marginal_rate}%` : cell(0)}</td><td>${cell(p.balance_real)}</td>
         <td>${notes}</td></tr>`;
@@ -13007,6 +13156,8 @@
   function setRetirementStressEmpty(message) {
     document.getElementById('ret-stress-content').hidden = true;
     document.getElementById('ret-stress-subtitle').textContent = '';
+    const ltcCard = document.getElementById('ret-stress-ltc-card');
+    if (ltcCard) ltcCard.hidden = true;
     const emptyEl = document.getElementById('ret-stress-empty');
     emptyEl.textContent = message;
     emptyEl.hidden = false;
@@ -13657,12 +13808,13 @@
       setRetirementStressEmpty('Set a monthly retirement spending goal above and save to run stress tests.');
       return;
     }
-    const existing = data.scenarios.find(s => s.id === selectedStressScenarioId);
+    const allScenarios = [...data.scenarios, ...(data.ltc_scenario ? [data.ltc_scenario] : [])];
+    const existing = allScenarios.find(s => s.id === selectedStressScenarioId);
     if (!existing) {
       const y1 = data.scenarios.find(s => s.id === 'year1_crash');
       selectedStressScenarioId = y1 ? y1.id : data.scenarios[0].id;
     }
-    const selected = data.scenarios.find(s => s.id === selectedStressScenarioId);
+    const selected = allScenarios.find(s => s.id === selectedStressScenarioId);
 
     const subtitleEl = document.getElementById('ret-stress-subtitle');
     const baseNote = "Click any scenario row to overlay its balance trajectory against the Base Plan in today's dollars.";
@@ -13707,6 +13859,43 @@
     }).join('');
 
     document.getElementById('ret-stress-tbody').innerHTML = baseRowHtml + scenarioRowsHtml;
+
+    const ltcCard = document.getElementById('ret-stress-ltc-card');
+    if (data.ltc_scenario) {
+      const ls = data.ltc_scenario;
+      const isSelected = ls.id === selectedStressScenarioId;
+      const ltcAgesText = ls.depletion_ages ? formatStressAgesText(ls.depletion_ages, data, false) : '';
+      const ltcStatusHtml = ls.status === 'shortfall'
+        ? `<div class="ret-stress-status-shortfall">Shortfall ${ls.depletion_year}</div>${ltcAgesText ? `<div class="ret-stress-sub">${escapeHtml(ltcAgesText)}</div>` : ''}`
+        : `<div class="ret-stress-status-funded">Funded through ${ls.plan_end_year}</div>`;
+      const ltcMcText = ls.mc_success_pct == null ? '—' : `${ls.mc_success_pct.toFixed(1)}%`;
+      const pillHtml = data.ltc_in_base_plan
+        ? '<span class="ret-stress-ltc-pill included">Already included in Base Plan</span>'
+        : '<span class="ret-stress-ltc-pill">Base Plan LTC: Off</span>';
+      ltcCard.setAttribute('role', 'button');
+      ltcCard.setAttribute('tabindex', '0');
+      ltcCard.setAttribute('data-scenario-id', 'ltc_shock');
+      ltcCard.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      ltcCard.onclick = () => selectRetirementStressScenario('ltc_shock');
+      ltcCard.onkeydown = event => onStressRowKeydown(event, 'ltc_shock');
+      ltcCard.innerHTML = `
+        <div class="ret-stress-ltc-header">
+          <strong>🏥 LTC Stress Test — ${escapeHtml(ls.name)}</strong>
+          ${pillHtml}
+        </div>
+        <div class="ret-stress-sub" style="margin-top:0.25rem;">${escapeHtml(ls.description)}</div>
+        <div class="ret-stress-ltc-metrics">
+          <div><div class="ret-stress-ltc-metric-label">Status / Shortfall Age</div><div class="ret-stress-ltc-metric-val">${ltcStatusHtml}${formatGuardrailBadge(ls.guardrail_years)}</div></div>
+          <div><div class="ret-stress-ltc-metric-label">Ending Balance (today's $)</div><div class="ret-stress-ltc-metric-val">${fmt0(ls.ending_balance_real)}</div></div>
+          <div><div class="ret-stress-ltc-metric-label">MC Success %</div><div class="ret-stress-ltc-metric-val">${ltcMcText}</div></div>
+          <div><div class="ret-stress-ltc-metric-label">Delta vs. Base Plan</div><div class="ret-stress-ltc-metric-val">${formatStressDelta(ls.ending_balance_delta_real, ls.mc_success_delta_pct)}</div></div>
+        </div>`;
+      ltcCard.hidden = false;
+    } else {
+      ltcCard.hidden = true;
+      ltcCard.innerHTML = '';
+    }
+
     renderRetirementStressChart(data, selected);
   }
 
@@ -13716,7 +13905,10 @@
     document.querySelectorAll('#ret-stress-tbody .ret-stress-row').forEach(tr => {
       tr.setAttribute('aria-selected', tr.getAttribute('data-scenario-id') === scenarioId ? 'true' : 'false');
     });
-    const selected = stressTestsData.scenarios.find(s => s.id === scenarioId);
+    const ltcCard = document.getElementById('ret-stress-ltc-card');
+    if (ltcCard) ltcCard.setAttribute('aria-selected', scenarioId === 'ltc_shock' ? 'true' : 'false');
+    const allScenarios = [...stressTestsData.scenarios, ...(stressTestsData.ltc_scenario ? [stressTestsData.ltc_scenario] : [])];
+    const selected = allScenarios.find(s => s.id === scenarioId);
     renderRetirementStressChart(stressTestsData, selected);
   }
 
@@ -13857,6 +14049,9 @@
       rental_income_growth_pct: rentalGrowthRaw === '' ? null : parseFloat(rentalGrowthRaw),
       rental_taxable_pct: rentalTaxableRaw === '' ? 100 : parseFloat(rentalTaxableRaw),
       rental_income_end_age: rentalEndAgeRaw === '' ? null : parseInt(rentalEndAgeRaw),
+      ltc_enabled: Boolean(document.getElementById('ret-ltc-enabled').checked),
+      ltc_annual_cost: num('ret-ltc-annual-cost'),
+      ltc_duration_years: parseInt(document.getElementById('ret-ltc-duration-years').value),
       people: readPeopleForm(),
     };
     if (!retirementHasLinkedAccounts) payload.current_balance = num('ret-balance');
@@ -13864,7 +14059,7 @@
     const optional = ['people', 'retirement_spending_monthly', 'roth_conversion_stop_age',
       'roth_conversion_strategy', 'withdrawal_order', 'spending_pattern',
       'include_rental_income', 'rental_income_source', 'rental_income_growth_pct',
-      'rental_income_end_age'];
+      'rental_income_end_age', 'ltc_enabled'];
     const scalars = Object.entries(payload).filter(([k]) => !optional.includes(k));
     const badPerson = payload.people.find(p => p.retirement_age == null);
     if (scalars.some(([, v]) => isNaN(v)) || !payload.people.length || badPerson) {
