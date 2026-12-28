@@ -24,12 +24,12 @@ from typing import Literal, NamedTuple, Optional
 
 import openpyxl
 import pdfplumber
-from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, UploadFile
+from fastapi import Cookie, Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 import backend.database as database
@@ -109,6 +109,8 @@ _AUTH_EXEMPT_PATHS = {"/", "/api/auth/login", "/docs", "/openapi.json", "/redoc"
 
 def _sanitize_json_value(value):
     if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, Exception):
         return str(value)
     if isinstance(value, dict):
         return {k: _sanitize_json_value(v) for k, v in value.items()}
@@ -307,6 +309,19 @@ class RentalConfigIn(BaseModel):
     monthly_rent: Optional[float] = None
     purchase_price: Optional[float] = None
     notes: Optional[str] = None
+    cash_invested: Optional[float] = Field(None, ge=0)
+    auto_link_transactions: bool = True
+    property_address: Optional[str] = None
+
+    @field_validator("property_address")
+    @classmethod
+    def _validate_property_address(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        trimmed = v.strip()
+        if len(trimmed) > 200:
+            raise ValueError("property_address must be 200 characters or fewer")
+        return trimmed or None
 
 
 class RentalConfigOut(RentalConfigIn):
@@ -5198,17 +5213,1049 @@ def list_insurance_policies(conn: sqlite3.Connection = Depends(get_db)):
 # Rental property management (income/expenses/yield for a real_estate account)
 # ---------------------------------------------------------------------------
 
+SCHEDULE_E_LINES: list[dict[str, str]] = [
+    {"key": "advertising", "irs_line": "Line 5", "label": "Advertising"},
+    {"key": "auto_travel", "irs_line": "Line 6", "label": "Auto and travel"},
+    {"key": "cleaning_maintenance", "irs_line": "Line 7", "label": "Cleaning and maintenance"},
+    {"key": "commissions", "irs_line": "Line 8", "label": "Commissions"},
+    {"key": "insurance", "irs_line": "Line 9", "label": "Insurance"},
+    {
+        "key": "legal_professional",
+        "irs_line": "Line 10",
+        "label": "Legal and other professional fees",
+    },
+    {"key": "management_fees", "irs_line": "Line 11", "label": "Management fees"},
+    {
+        "key": "mortgage_interest",
+        "irs_line": "Line 12",
+        "label": "Mortgage interest paid to banks, etc.",
+    },
+    {"key": "repairs", "irs_line": "Line 14", "label": "Repairs"},
+    {"key": "supplies", "irs_line": "Line 15", "label": "Supplies"},
+    {"key": "taxes", "irs_line": "Line 16", "label": "Taxes"},
+    {"key": "utilities", "irs_line": "Line 17", "label": "Utilities"},
+    {"key": "other", "irs_line": "Line 19", "label": "Other"},
+]
+SCHEDULE_E_KEYS: set[str] = {entry["key"] for entry in SCHEDULE_E_LINES}
+SCHEDULE_E_BY_KEY: dict[str, dict[str, str]] = {entry["key"]: entry for entry in SCHEDULE_E_LINES}
+
+RENTAL_INCOME_CATEGORIES: set[str] = {"rental income", "rent income", "property rent"}
+
+# Mapping: normalized lowercase category -> (schedule_e_line, group, is_mortgage, interest_only)
+RENTAL_EXPENSE_CATEGORY_MAP: dict[str, tuple[str, str, bool, bool]] = {
+    "rental property": ("other", "rental_other", False, False),
+    "rental property expenses": ("other", "rental_other", False, False),
+    "rental expense": ("other", "rental_other", False, False),
+    "rental expenses": ("other", "rental_other", False, False),
+    "property tax": ("taxes", "property_tax", False, False),
+    "property taxes": ("taxes", "property_tax", False, False),
+    "rental property tax": ("taxes", "property_tax", False, False),
+    "property insurance": ("insurance", "property_insurance", False, False),
+    "rental insurance": ("insurance", "property_insurance", False, False),
+    "landlord insurance": ("insurance", "property_insurance", False, False),
+    "hoa": ("other", "hoa", False, False),
+    "hoa dues": ("other", "hoa", False, False),
+    "hoa fees": ("other", "hoa", False, False),
+    "rental hoa": ("other", "hoa", False, False),
+    "repairs & maintenance": ("repairs", "repairs", False, False),
+    "repairs and maintenance": ("repairs", "repairs", False, False),
+    "rental repairs": ("repairs", "repairs", False, False),
+    "cleaning & maintenance": ("cleaning_maintenance", "cleaning", False, False),
+    "cleaning and maintenance": ("cleaning_maintenance", "cleaning", False, False),
+    "rental cleaning": ("cleaning_maintenance", "cleaning", False, False),
+    "property management fee": ("management_fees", "management_fee", False, False),
+    "property management": ("management_fees", "management_fee", False, False),
+    "management fee": ("management_fees", "management_fee", False, False),
+    "management fees": ("management_fees", "management_fee", False, False),
+    "pm fee": ("management_fees", "management_fee", False, False),
+    "rental advertising": ("advertising", "advertising", False, False),
+    "rental auto & travel": ("auto_travel", "auto_travel", False, False),
+    "rental auto/travel": ("auto_travel", "auto_travel", False, False),
+    "rental commissions": ("commissions", "commissions", False, False),
+    "leasing commission": ("commissions", "commissions", False, False),
+    "rental legal & professional": ("legal_professional", "legal", False, False),
+    "rental legal": ("legal_professional", "legal", False, False),
+    "rental supplies": ("supplies", "supplies", False, False),
+    "rental utilities": ("utilities", "utilities", False, False),
+    "rental mortgage": ("mortgage_interest", "mortgage", True, False),
+    "rental mortgage interest": ("mortgage_interest", "mortgage", True, True),
+}
+
+RENTAL_DIRECT_EXPENSE_ALIASES: dict[str, tuple[str, str, bool, bool]] = {
+    **RENTAL_EXPENSE_CATEGORY_MAP,
+    "insurance": ("insurance", "property_insurance", False, False),
+    "taxes": ("taxes", "property_tax", False, False),
+    "tax": ("taxes", "property_tax", False, False),
+    "utilities": ("utilities", "utilities", False, False),
+    "repairs": ("repairs", "repairs", False, False),
+    "maintenance": ("repairs", "repairs", False, False),
+    "cleaning": ("cleaning_maintenance", "cleaning", False, False),
+    "advertising": ("advertising", "advertising", False, False),
+    "auto/travel": ("auto_travel", "auto_travel", False, False),
+    "auto & travel": ("auto_travel", "auto_travel", False, False),
+    "commissions": ("commissions", "commissions", False, False),
+    "legal": ("legal_professional", "legal", False, False),
+    "legal/professional": ("legal_professional", "legal", False, False),
+    "legal & professional": ("legal_professional", "legal", False, False),
+    "supplies": ("supplies", "supplies", False, False),
+    "mortgage": ("mortgage_interest", "mortgage", True, False),
+    "rent/mortgage": ("mortgage_interest", "mortgage", True, False),
+    "mortgage interest": ("mortgage_interest", "mortgage", True, True),
+}
+
+FIXED_COST_FREQUENCY_CYCLES: dict[str, int] = {
+    "monthly": 12,
+    "quarterly": 4,
+    "semi_annual": 2,
+    "annual": 1,
+}
+
+_RENTAL_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_RENTAL_YEAR_RE = re.compile(r"^\d{4}$")
+
+_MONTH_NAME_MAP = {
+    "jan": 1,
+    "january": 1,
+    "feb": 2,
+    "february": 2,
+    "mar": 3,
+    "march": 3,
+    "apr": 4,
+    "april": 4,
+    "may": 5,
+    "jun": 6,
+    "june": 6,
+    "jul": 7,
+    "july": 7,
+    "aug": 8,
+    "august": 8,
+    "sep": 9,
+    "sept": 9,
+    "september": 9,
+    "oct": 10,
+    "october": 10,
+    "nov": 11,
+    "november": 11,
+    "dec": 12,
+    "december": 12,
+}
+
+_OWNER_DRAW_RE = re.compile(
+    r"\b(owner\s+draw|owner\s+distribution|net\s+payout|ach\s+distribution|"
+    r"net\s+distribution|owner\s+payout|distribution\s+to\s+owner)\b",
+    re.IGNORECASE,
+)
+_SKIP_PM_LINE_RE = re.compile(
+    r"^(total|subtotal|sub-total|beginning\s+balance|ending\s+balance|"
+    r"opening\s+balance|closing\s+balance|previous\s+balance|current\s+balance|"
+    r"net\s+income|net\s+operating|balance\s+forward|summary|page\s+\d+)\b",
+    re.IGNORECASE,
+)
+_PM_AMOUNT_RE = re.compile(
+    r"(?P<neg1>[-−])?\s*\$?\s*(?P<paren>\()?\s*\$?\s*(?P<num>\d{1,3}(?:,\d{3})*(?:\.\d{2})|\d+\.\d{2})\s*(?P<cparen>\))?"
+)
+_PM_DATE_ISO_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+_PM_DATE_US_RE = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{2,4})\b")
+_PM_MONTH_TEXT_RE = re.compile(
+    r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
+    r"aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"\s+(\d{4})\b",
+    re.IGNORECASE,
+)
+_PM_MONTH_ISO_RE = re.compile(r"\b(\d{4})-(0[1-9]|1[0-2])\b")
+
+
+def _normalize_rental_category(category: Optional[str]) -> str:
+    return (category or "").strip().lower()
+
+
+def _classify_rental_expense(
+    category: Optional[str], *, direct: bool = False
+) -> tuple[str, str, bool, bool]:
+    norm = _normalize_rental_category(category)
+    table = RENTAL_DIRECT_EXPENSE_ALIASES if direct else RENTAL_EXPENSE_CATEGORY_MAP
+    return table.get(norm, ("other", "rental_other", False, False))
+
+
+def _fixed_cost_group(category: str, schedule_e_line: str, is_mortgage: bool) -> str:
+    if is_mortgage:
+        return "mortgage"
+    norm = _normalize_rental_category(category)
+    if norm in RENTAL_DIRECT_EXPENSE_ALIASES:
+        return RENTAL_DIRECT_EXPENSE_ALIASES[norm][1]
+    line_to_group = {
+        "taxes": "property_tax",
+        "insurance": "property_insurance",
+        "repairs": "repairs",
+        "cleaning_maintenance": "cleaning",
+        "management_fees": "management_fee",
+        "advertising": "advertising",
+        "auto_travel": "auto_travel",
+        "commissions": "commissions",
+        "legal_professional": "legal",
+        "supplies": "supplies",
+        "utilities": "utilities",
+        "mortgage_interest": "mortgage",
+    }
+    return line_to_group.get(schedule_e_line, "rental_other")
+
+
+def _classify_pm_line_text(
+    description: str, category_hint: str = "", line_type_hint: str = ""
+) -> tuple[str, str, Optional[str]]:
+    """Return (line_type, category, schedule_e_line) for a parsed PM statement row."""
+    desc_low = description.strip().lower()
+    cat_low = category_hint.strip().lower()
+    combined = f"{cat_low} {desc_low}".strip()
+
+    explicit_type = line_type_hint.strip().lower()
+    if explicit_type in ("income", "credit", "rent"):
+        return ("income", category_hint.strip() or "Rental Income", None)
+
+    is_expense_hint = explicit_type in ("expense", "debit", "fee", "cost")
+
+    # Income heuristics when not explicitly marked expense
+    if not is_expense_hint and (
+        cat_low in RENTAL_INCOME_CATEGORIES
+        or re.search(
+            r"\b(rent\s+received|rental\s+income|monthly\s+rent|tenant\s+rent|pet\s+rent|"
+            r"parking\s+income|laundry\s+income|late\s+fee\s+income)\b",
+            combined,
+        )
+        or (desc_low.startswith("rent ") and "management" not in desc_low and "tax" not in desc_low)
+        or desc_low == "rent"
+    ):
+        return ("income", category_hint.strip() or "Rental Income", None)
+
+    # Expense mapping by category hint first, then keyword match
+    if cat_low in RENTAL_DIRECT_EXPENSE_ALIASES:
+        se_line, _, _, _ = RENTAL_DIRECT_EXPENSE_ALIASES[cat_low]
+        return ("expense", category_hint.strip(), se_line)
+
+    keyword_rules = [
+        (
+            r"management\s+fee|pm\s+fee|leasing\s+fee|admin\s+fee|property\s+management",
+            "Property Management Fee",
+            "management_fees",
+        ),
+        (r"commission", "Rental Commissions", "commissions"),
+        (
+            r"repair|plumb|hvac|electric|roof|handyman|appliance|locksmith|maintenance",
+            "Repairs & Maintenance",
+            "repairs",
+        ),
+        (
+            r"clean|turnover|janitor|carpet|maid|landscap|lawn|snow",
+            "Cleaning & Maintenance",
+            "cleaning_maintenance",
+        ),
+        (r"property\s+tax|school\s+tax|county\s+tax|tax\b", "Property Tax", "taxes"),
+        (r"insurance|landlord\s+policy", "Property Insurance", "insurance"),
+        (r"hoa\b|homeowner", "HOA", "other"),
+        (
+            r"utilit|water|sewer|trash|gas\b|electric|power|internet",
+            "Rental Utilities",
+            "utilities",
+        ),
+        (r"advertis|marketing|listing\s+fee|zillow|mls", "Rental Advertising", "advertising"),
+        (
+            r"legal|attorney|evict|accounting|cpa|professional",
+            "Rental Legal & Professional",
+            "legal_professional",
+        ),
+        (r"suppl|filter|bulb|hardware|paint", "Rental Supplies", "supplies"),
+        (r"mileage|travel|auto\b|fuel", "Rental Auto & Travel", "auto_travel"),
+        (r"mortgage\s+interest", "Rental Mortgage Interest", "mortgage_interest"),
+        (r"mortgage", "Rental Mortgage", "mortgage_interest"),
+    ]
+    for pattern, default_cat, se_line in keyword_rules:
+        if re.search(pattern, combined):
+            return ("expense", category_hint.strip() or default_cat, se_line)
+
+    return ("expense", category_hint.strip() or "Rental Expenses", "other")
+
+
+def _month_window_dates(month: str) -> tuple[str, str]:
+    """Return (start_date, end_date) ISO strings covering ±7 days around YYYY-MM."""
+    yr = int(month[:4])
+    mo = int(month[5:7])
+    last_day = calendar.monthrange(yr, mo)[1]
+    start = date(yr, mo, 1) - timedelta(days=7)
+    end = date(yr, mo, last_day) + timedelta(days=7)
+    return start.isoformat(), end.isoformat()
+
+
+def _detect_month_from_text(text: str) -> Optional[str]:
+    m = _PM_MONTH_TEXT_RE.search(text)
+    if m:
+        mo = _MONTH_NAME_MAP.get(m.group(1).lower())
+        if mo:
+            return f"{m.group(2)}-{mo:02d}"
+    m = _PM_DATE_ISO_RE.search(text)
+    if m:
+        return f"{m.group(1)}-{m.group(2)}"
+    m = _PM_DATE_US_RE.search(text)
+    if m:
+        mo = int(m.group(1))
+        yr_str = m.group(3)
+        yr = int(yr_str) if len(yr_str) == 4 else 2000 + int(yr_str)
+        if 1 <= mo <= 12:
+            return f"{yr:04d}-{mo:02d}"
+    m = _PM_MONTH_ISO_RE.search(text)
+    if m:
+        return f"{m.group(1)}-{m.group(2)}"
+    return None
+
+
+def _extract_iso_date_from_text(text: str) -> Optional[str]:
+    m = _PM_DATE_ISO_RE.search(text)
+    if m:
+        try:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
+        except ValueError:
+            pass
+    m = _PM_DATE_US_RE.search(text)
+    if m:
+        yr_str = m.group(3)
+        yr = int(yr_str) if len(yr_str) == 4 else 2000 + int(yr_str)
+        try:
+            return date(yr, int(m.group(1)), int(m.group(2))).isoformat()
+        except ValueError:
+            pass
+    return None
+
+
+def _parse_money_token(raw: str) -> Optional[float]:
+    s = raw.strip()
+    if not s:
+        return None
+    neg = False
+    if s.startswith("(") and s.endswith(")"):
+        neg = True
+        s = s[1:-1].strip()
+    if s.startswith("-") or s.startswith("−"):
+        neg = True
+        s = s[1:].strip()
+    s = s.replace("$", "").replace(",", "").strip()
+    if not s:
+        return None
+    if s.startswith("-") or s.startswith("−"):
+        neg = True
+        s = s[1:].strip()
+    try:
+        val = float(s)
+    except ValueError:
+        return None
+    return round(-val if neg else val, 2)
+
+
+def _pm_candidate_bank_transactions(
+    conn: sqlite3.Connection,
+    account_id: int,
+    month: Optional[str],
+    owner_draw: Optional[float],
+    year: Optional[str] = None,
+    exclude_statement_id: Optional[int] = None,
+) -> list[dict]:
+    """Return unreconciled Checking/Savings rental income deposits near `month`."""
+    account = conn.execute("SELECT currency FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    prop_cur = (account["currency"] if account else "USD") or "USD"
+    rates = _fx_rate_map(conn)
+    prop_rate = rates.get(prop_cur, 1.0) or 1.0
+
+    params: list = [account_id]
+    date_clause = ""
+    if month and _RENTAL_MONTH_RE.match(month):
+        start_d, end_d = _month_window_dates(month)
+        date_clause = "AND t.date >= ? AND t.date <= ?"
+        params.extend([start_d, end_d])
+    else:
+        yr = year or date.today().strftime("%Y")
+        date_clause = "AND t.date LIKE ?"
+        params.append(f"{yr}%")
+
+    recon_clause = ""
+    if exclude_statement_id is not None:
+        recon_clause = (
+            "AND t.id NOT IN ("
+            "  SELECT reconciled_transaction_id FROM rental_pm_statements "
+            "  WHERE reconciled_transaction_id IS NOT NULL AND id != ?"
+            ")"
+        )
+        params.append(exclude_statement_id)
+    else:
+        recon_clause = (
+            "AND t.id NOT IN ("
+            "  SELECT reconciled_transaction_id FROM rental_pm_statements "
+            "  WHERE reconciled_transaction_id IS NOT NULL"
+            ")"
+        )
+
+    rows = conn.execute(
+        f"""
+        SELECT t.id, t.date, t.description, t.amount, t.category,
+               a.name AS account_name, a.currency AS account_currency
+        FROM transactions t
+        JOIN accounts a ON a.id = t.account_id
+        LEFT JOIN rental_transaction_assignments rta ON rta.transaction_id = t.id
+        WHERE a.type IN ('checking', 'savings')
+          AND t.amount > 0
+          AND (rta.property_account_id IS NULL OR rta.property_account_id = ?)
+          {date_clause}
+          {recon_clause}
+        ORDER BY t.date DESC, t.id DESC
+        """,
+        params,
+    ).fetchall()
+
+    candidates: list[dict] = []
+    for r in rows:
+        if _normalize_rental_category(r["category"]) not in RENTAL_INCOME_CATEGORIES:
+            continue
+        src_cur = r["account_currency"] or "USD"
+        raw_usd = _convert_usd(r["amount"], src_cur, rates)
+        amt_prop = r["amount"] if src_cur == prop_cur else _cents(raw_usd / prop_rate)
+        exact_match = owner_draw is not None and abs(amt_prop - owner_draw) <= 0.05
+        candidates.append(
+            {
+                "id": r["id"],
+                "date": r["date"],
+                "description": r["description"],
+                "account_name": r["account_name"],
+                "amount": round(r["amount"], 2),
+                "amount_in_property_currency": round(amt_prop, 2),
+                "currency": src_cur,
+                "category": r["category"],
+                "exact_amount_match": exact_match,
+            }
+        )
+    return candidates
+
+
+def _parse_pm_pdf(raw_bytes: bytes, month_hint: Optional[str]) -> dict:
+    """Parse a Property Manager statement PDF using pdfplumber."""
+    warnings: list[str] = []
+    lines_out: list[dict] = []
+    manager_name: Optional[str] = None
+    owner_draw: Optional[float] = None
+    detected_month: Optional[str] = (
+        month_hint if (month_hint and _RENTAL_MONTH_RE.match(month_hint)) else None
+    )
+
+    try:
+        with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+            page_texts = [(page.extract_text() or "") for page in pdf.pages]
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not read PDF file: {exc}") from exc
+
+    full_text = "\n".join(page_texts)
+    if not detected_month:
+        detected_month = _detect_month_from_text(full_text)
+
+    for raw_line in full_text.splitlines():
+        line = " ".join(raw_line.split()).strip()
+        if not line:
+            continue
+        if (
+            manager_name is None
+            and not _PM_AMOUNT_RE.search(line)
+            and re.search(
+                r"\b(property\s+management|realty|properties|management\s+llc|management\s+inc)\b",
+                line,
+                re.IGNORECASE,
+            )
+        ):
+            manager_name = line[:120]
+            continue
+
+        matches = list(_PM_AMOUNT_RE.finditer(line))
+        if not matches:
+            continue
+        last_match = matches[-1]
+        num_str = last_match.group("num")
+        is_neg = bool(last_match.group("neg1")) or (
+            bool(last_match.group("paren")) and bool(last_match.group("cparen"))
+        )
+        try:
+            signed_amt = float(num_str.replace(",", ""))
+        except ValueError:
+            continue
+        if is_neg:
+            signed_amt = -signed_amt
+
+        # Guard against matching a lone year/date integer without decimal cents
+        if "." not in num_str and "$" not in last_match.group(0):
+            continue
+
+        prefix = line[: last_match.start()].strip(" -–—:|\t")
+        if not prefix:
+            continue
+
+        if _OWNER_DRAW_RE.search(prefix):
+            owner_draw = round(abs(signed_amt), 2)
+            continue
+
+        if _SKIP_PM_LINE_RE.match(prefix):
+            continue
+
+        row_date = _extract_iso_date_from_text(prefix)
+        if row_date and not detected_month:
+            detected_month = row_date[:7]
+        desc = _PM_DATE_ISO_RE.sub("", _PM_DATE_US_RE.sub("", prefix)).strip(" -–—:|\t")
+        if not desc:
+            continue
+
+        line_type_hint = "expense" if signed_amt < 0 else ""
+        line_type, category, se_line = _classify_pm_line_text(desc, line_type_hint=line_type_hint)
+        lines_out.append(
+            {
+                "line_type": line_type,
+                "date": row_date,
+                "description": desc[:160],
+                "category": category,
+                "schedule_e_line": se_line if line_type == "expense" else None,
+                "amount": round(abs(signed_amt), 2),
+            }
+        )
+
+    if not lines_out:
+        warnings.append(
+            "No line items were automatically extracted from this PDF. "
+            "Use Manual PM Entry to add income and expense lines."
+        )
+
+    return {
+        "month": detected_month,
+        "manager_name": manager_name,
+        "owner_draw": owner_draw,
+        "lines": lines_out,
+        "warnings": warnings,
+    }
+
+
+def _parse_pm_csv(raw_bytes: bytes, month_hint: Optional[str]) -> dict:
+    """Parse a Property Manager statement CSV."""
+    warnings: list[str] = []
+    lines_out: list[dict] = []
+    owner_draw: Optional[float] = None
+    detected_month: Optional[str] = (
+        month_hint if (month_hint and _RENTAL_MONTH_RE.match(month_hint)) else None
+    )
+
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw_bytes.decode("latin-1", errors="replace")
+
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        raise HTTPException(status_code=400, detail="CSV file has no header row")
+
+    norm_fields = {f.strip().lower(): f for f in reader.fieldnames if f}
+
+    def _pick(*names: str) -> Optional[str]:
+        for name in names:
+            if name in norm_fields:
+                return norm_fields[name]
+        return None
+
+    date_col = _pick("date", "transaction date", "txn date", "posting date")
+    desc_col = _pick("description", "memo", "item", "line item", "payee", "details")
+    type_col = _pick("type", "line_type", "line type", "kind")
+    cat_col = _pick("category", "account", "expense category")
+    amt_col = _pick("amount", "total", "value")
+    inc_col = _pick("income", "credit", "credits", "deposits")
+    exp_col = _pick("expense", "debit", "debits", "withdrawals")
+
+    if not desc_col or (not amt_col and not inc_col and not exp_col):
+        raise HTTPException(
+            status_code=400,
+            detail="CSV must include a description column and an amount (or income/expense) column",
+        )
+
+    for row in reader:
+        desc = (row.get(desc_col) or "").strip()
+        if not desc:
+            continue
+        raw_date = (row.get(date_col) or "").strip() if date_col else ""
+        row_date = _extract_iso_date_from_text(raw_date)
+        if row_date and not detected_month:
+            detected_month = row_date[:7]
+        cat_hint = (row.get(cat_col) or "").strip() if cat_col else ""
+        type_hint = (row.get(type_col) or "").strip() if type_col else ""
+
+        signed_amt: Optional[float] = None
+        if amt_col and (row.get(amt_col) or "").strip():
+            signed_amt = _parse_money_token(row.get(amt_col) or "")
+        else:
+            inc_val = _parse_money_token(row.get(inc_col) or "") if inc_col else None
+            exp_val = _parse_money_token(row.get(exp_col) or "") if exp_col else None
+            if inc_val:
+                signed_amt = abs(inc_val)
+                if not type_hint:
+                    type_hint = "income"
+            elif exp_val:
+                signed_amt = -abs(exp_val)
+                if not type_hint:
+                    type_hint = "expense"
+
+        if signed_amt is None:
+            continue
+
+        if _OWNER_DRAW_RE.search(desc) or _OWNER_DRAW_RE.search(cat_hint):
+            owner_draw = round(abs(signed_amt), 2)
+            continue
+        if _SKIP_PM_LINE_RE.match(desc):
+            continue
+
+        effective_type_hint = type_hint or ("expense" if signed_amt < 0 else "")
+        line_type, category, se_line = _classify_pm_line_text(
+            desc, category_hint=cat_hint, line_type_hint=effective_type_hint
+        )
+        lines_out.append(
+            {
+                "line_type": line_type,
+                "date": row_date,
+                "description": desc[:160],
+                "category": category,
+                "schedule_e_line": se_line if line_type == "expense" else None,
+                "amount": round(abs(signed_amt), 2),
+            }
+        )
+
+    if not lines_out:
+        warnings.append("No income or expense lines were found in this CSV.")
+
+    return {
+        "month": detected_month,
+        "manager_name": None,
+        "owner_draw": owner_draw,
+        "lines": lines_out,
+        "warnings": warnings,
+    }
+
+
+class RentalTransactionAssignmentIn(BaseModel):
+    property_account_id: Optional[int] = None
+
+
+class RentalFixedCostIn(BaseModel):
+    account_id: int
+    name: str
+    category: str
+    schedule_e_line: str
+    amount: float = Field(..., gt=0)
+    frequency: Literal["monthly", "quarterly", "semi_annual", "annual"]
+    is_mortgage: bool = False
+    interest_portion: Optional[float] = Field(None, ge=0)
+    effective_start: Optional[str] = None
+    effective_end: Optional[str] = None
+    active: bool = True
+    notes: Optional[str] = None
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, v: str) -> str:
+        s = v.strip()
+        if not s or len(s) > 120:
+            raise ValueError("name must be 1 to 120 characters")
+        return s
+
+    @field_validator("category")
+    @classmethod
+    def _validate_category(cls, v: str) -> str:
+        s = v.strip()
+        if not s or len(s) > 80:
+            raise ValueError("category must be 1 to 80 characters")
+        return s
+
+    @field_validator("schedule_e_line")
+    @classmethod
+    def _validate_se_line(cls, v: str) -> str:
+        if v not in SCHEDULE_E_KEYS:
+            raise ValueError(f"schedule_e_line must be one of {sorted(SCHEDULE_E_KEYS)}")
+        return v
+
+    @field_validator("effective_start", "effective_end")
+    @classmethod
+    def _validate_eff_month(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v.strip() == "":
+            return None
+        s = v.strip()
+        if not _RENTAL_MONTH_RE.match(s):
+            raise ValueError("effective month must be YYYY-MM")
+        return s
+
+    @model_validator(mode="after")
+    def _validate_cross_fields(self) -> "RentalFixedCostIn":
+        if self.interest_portion is not None and self.interest_portion > self.amount:
+            raise ValueError("interest_portion cannot exceed amount")
+        if (
+            self.effective_start is not None
+            and self.effective_end is not None
+            and self.effective_end < self.effective_start
+        ):
+            raise ValueError("effective_end must be on or after effective_start")
+        return self
+
+
+class RentalFixedCostPatch(BaseModel):
+    name: Optional[str] = None
+    category: Optional[str] = None
+    schedule_e_line: Optional[str] = None
+    amount: Optional[float] = Field(None, gt=0)
+    frequency: Optional[Literal["monthly", "quarterly", "semi_annual", "annual"]] = None
+    is_mortgage: Optional[bool] = None
+    interest_portion: Optional[float] = Field(None, ge=0)
+    effective_start: Optional[str] = None
+    effective_end: Optional[str] = None
+    active: Optional[bool] = None
+    notes: Optional[str] = None
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = v.strip()
+        if not s or len(s) > 120:
+            raise ValueError("name must be 1 to 120 characters")
+        return s
+
+    @field_validator("category")
+    @classmethod
+    def _validate_category(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = v.strip()
+        if not s or len(s) > 80:
+            raise ValueError("category must be 1 to 80 characters")
+        return s
+
+    @field_validator("schedule_e_line")
+    @classmethod
+    def _validate_se_line(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        if v not in SCHEDULE_E_KEYS:
+            raise ValueError(f"schedule_e_line must be one of {sorted(SCHEDULE_E_KEYS)}")
+        return v
+
+    @field_validator("effective_start", "effective_end")
+    @classmethod
+    def _validate_eff_month(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v.strip() == "":
+            return None
+        s = v.strip()
+        if not _RENTAL_MONTH_RE.match(s):
+            raise ValueError("effective month must be YYYY-MM")
+        return s
+
+
+class RentalFixedCostOut(BaseModel):
+    id: int
+    account_id: int
+    name: str
+    category: str
+    schedule_e_line: str
+    amount: float
+    frequency: str
+    is_mortgage: bool
+    interest_portion: Optional[float] = None
+    effective_start: Optional[str] = None
+    effective_end: Optional[str] = None
+    active: bool
+    notes: Optional[str] = None
+    monthly_equivalent: float
+    annual_amount: float
+    created_at: str
+
+
+class PmStatementLineIn(BaseModel):
+    line_type: Literal["income", "expense"]
+    date: Optional[str] = None
+    description: str
+    category: str
+    schedule_e_line: Optional[str] = None
+    amount: float = Field(..., ge=0)
+
+    @field_validator("description")
+    @classmethod
+    def _validate_desc(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("description must not be empty")
+        return s
+
+    @field_validator("category")
+    @classmethod
+    def _validate_cat(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("category must not be empty")
+        return s
+
+    @model_validator(mode="after")
+    def _validate_line(self) -> "PmStatementLineIn":
+        if self.line_type == "expense":
+            if self.schedule_e_line is None or self.schedule_e_line == "":
+                self.schedule_e_line = _classify_rental_expense(self.category, direct=True)[0]
+            elif self.schedule_e_line not in SCHEDULE_E_KEYS:
+                raise ValueError(f"schedule_e_line must be one of {sorted(SCHEDULE_E_KEYS)}")
+        else:
+            self.schedule_e_line = None
+        return self
+
+
+class PmStatementLineOut(PmStatementLineIn):
+    id: int
+
+
+class PmStatementIn(BaseModel):
+    account_id: int
+    month: str
+    manager_name: Optional[str] = None
+    source_filename: Optional[str] = None
+    accounting_mode: Literal["gross_statement", "net_bank"] = "gross_statement"
+    owner_draw: Optional[float] = None
+    reconciled_transaction_id: Optional[int] = None
+    auto_reconcile: bool = True
+    replace: bool = False
+    notes: Optional[str] = None
+    lines: list[PmStatementLineIn] = Field(..., min_length=1)
+
+    @field_validator("month")
+    @classmethod
+    def _validate_month(cls, v: str) -> str:
+        s = v.strip()
+        if not _RENTAL_MONTH_RE.match(s):
+            raise ValueError("month must be YYYY-MM")
+        return s
+
+
+class PmStatementPatch(BaseModel):
+    manager_name: Optional[str] = None
+    accounting_mode: Optional[Literal["gross_statement", "net_bank"]] = None
+    owner_draw: Optional[float] = None
+    reconciled_transaction_id: Optional[int] = None
+    notes: Optional[str] = None
+    lines: Optional[list[PmStatementLineIn]] = None
+
+    @field_validator("lines")
+    @classmethod
+    def _validate_lines_non_empty(
+        cls, v: Optional[list[PmStatementLineIn]]
+    ) -> Optional[list[PmStatementLineIn]]:
+        if v is not None and len(v) == 0:
+            raise ValueError("lines must be non-empty when provided")
+        return v
+
+
+class PmStatementOut(BaseModel):
+    id: int
+    account_id: int
+    month: str
+    manager_name: Optional[str] = None
+    source_filename: Optional[str] = None
+    accounting_mode: str
+    gross_rent: float
+    total_expenses: float
+    owner_draw: float
+    net_owner_draw: float
+    reconciled_transaction_id: Optional[int] = None
+    reconciled_transaction: Optional[dict] = None
+    notes: Optional[str] = None
+    created_at: str
+    lines: list[PmStatementLineOut]
+
+
+class PmStatementParseOut(BaseModel):
+    account_id: int
+    month: Optional[str] = None
+    manager_name: Optional[str] = None
+    source_filename: Optional[str] = None
+    lines: list[dict]
+    gross_rent: float
+    total_expenses: float
+    owner_draw: Optional[float] = None
+    candidate_bank_transactions: list[dict]
+    warnings: list[str]
+
+
+class ScheduleELineOut(BaseModel):
+    key: str
+    irs_line: str
+    label: str
+    actual: float
+    actual_usd: float
+    scheduled_annual: float
+    scheduled_annual_usd: float
+    effective: float
+    effective_usd: float
+    item_count: int
+
+
+class ScheduleEOut(BaseModel):
+    account_id: int
+    property_name: str
+    property_address: Optional[str] = None
+    year: str
+    currency: str
+    fx_rate_to_usd: float
+    include_scheduled_fallback: bool
+    rents_received: float
+    rents_received_usd: float
+    lines: list[ScheduleELineOut]
+    total_actual_expenses: float
+    total_actual_expenses_usd: float
+    total_expenses: float
+    total_expenses_usd: float
+    net_rental_income: float
+    net_rental_income_usd: float
+    warnings: list[str]
+
+
+def _serialize_fixed_cost(row: sqlite3.Row) -> RentalFixedCostOut:
+    d = row_to_dict(row)
+    cycles = FIXED_COST_FREQUENCY_CYCLES[d["frequency"]]
+    annual_amt = round(d["amount"] * cycles, 2)
+    monthly_eq = round(d["amount"] * cycles / 12, 2)
+    return RentalFixedCostOut(
+        id=d["id"],
+        account_id=d["account_id"],
+        name=d["name"],
+        category=d["category"],
+        schedule_e_line=d["schedule_e_line"],
+        amount=round(d["amount"], 2),
+        frequency=d["frequency"],
+        is_mortgage=bool(d["is_mortgage"]),
+        interest_portion=round(d["interest_portion"], 2)
+        if d["interest_portion"] is not None
+        else None,
+        effective_start=d["effective_start"],
+        effective_end=d["effective_end"],
+        active=bool(d["active"]),
+        notes=d["notes"],
+        monthly_equivalent=monthly_eq,
+        annual_amount=annual_amt,
+        created_at=d["created_at"],
+    )
+
+
+def _serialize_pm_statement(conn: sqlite3.Connection, row: sqlite3.Row) -> PmStatementOut:
+    d = row_to_dict(row)
+    line_rows = conn.execute(
+        "SELECT * FROM rental_pm_statement_lines WHERE statement_id = ? ORDER BY id ASC",
+        (d["id"],),
+    ).fetchall()
+    lines = [
+        PmStatementLineOut(
+            id=lr["id"],
+            line_type=lr["line_type"],
+            date=lr["date"],
+            description=lr["description"],
+            category=lr["category"],
+            schedule_e_line=lr["schedule_e_line"],
+            amount=round(lr["amount"], 2),
+        )
+        for lr in line_rows
+    ]
+    gross_rent = round(sum(ln.amount for ln in lines if ln.line_type == "income"), 2)
+    total_expenses = round(sum(ln.amount for ln in lines if ln.line_type == "expense"), 2)
+    net_owner_draw = round(gross_rent - total_expenses, 2)
+    owner_draw = round(d["owner_draw"], 2) if d["owner_draw"] is not None else net_owner_draw
+
+    reconciled_tx = None
+    if d["reconciled_transaction_id"] is not None:
+        tx_row = conn.execute(
+            """
+            SELECT t.id, t.date, t.description, t.amount, a.name AS account_name, a.currency
+            FROM transactions t
+            JOIN accounts a ON a.id = t.account_id
+            WHERE t.id = ?
+            """,
+            (d["reconciled_transaction_id"],),
+        ).fetchone()
+        if tx_row is not None:
+            reconciled_tx = {
+                "id": tx_row["id"],
+                "date": tx_row["date"],
+                "description": tx_row["description"],
+                "account_name": tx_row["account_name"],
+                "amount": round(tx_row["amount"], 2),
+                "currency": tx_row["currency"] or "USD",
+            }
+
+    return PmStatementOut(
+        id=d["id"],
+        account_id=d["account_id"],
+        month=d["month"],
+        manager_name=d["manager_name"],
+        source_filename=d["source_filename"],
+        accounting_mode=d["accounting_mode"],
+        gross_rent=gross_rent,
+        total_expenses=total_expenses,
+        owner_draw=owner_draw,
+        net_owner_draw=net_owner_draw,
+        reconciled_transaction_id=d["reconciled_transaction_id"],
+        reconciled_transaction=reconciled_tx,
+        notes=d["notes"],
+        created_at=d["created_at"],
+        lines=lines,
+    )
+
+
+def _rental_config_dict(row: Optional[sqlite3.Row], account_id: int) -> dict:
+    if row is None:
+        return {
+            "id": 0,
+            "account_id": account_id,
+            "monthly_rent": None,
+            "purchase_price": None,
+            "notes": None,
+            "cash_invested": None,
+            "auto_link_transactions": True,
+            "property_address": None,
+        }
+    d = row_to_dict(row)
+    return {
+        "id": d["id"],
+        "account_id": d["account_id"],
+        "monthly_rent": d["monthly_rent"],
+        "purchase_price": d["purchase_price"],
+        "notes": d["notes"],
+        "cash_invested": d.get("cash_invested"),
+        "auto_link_transactions": bool(d.get("auto_link_transactions", 1))
+        if d.get("auto_link_transactions") is not None
+        else True,
+        "property_address": d.get("property_address"),
+    }
+
+
+def _fixed_cost_active_in_year(fc: RentalFixedCostOut, year: str) -> bool:
+    if not fc.active:
+        return False
+    if fc.effective_start and fc.effective_start > f"{year}-12":
+        return False
+    if fc.effective_end and fc.effective_end < f"{year}-01":
+        return False
+    return True
+
+
+def _fixed_cost_active_in_month(fc: RentalFixedCostOut, month: str) -> bool:
+    if not fc.active:
+        return False
+    if fc.effective_start and fc.effective_start > month:
+        return False
+    if fc.effective_end and fc.effective_end < month:
+        return False
+    return True
+
 
 @app.get("/api/rental/config", response_model=RentalConfigOut)
 def get_rental_config(account_id: int = Query(...), conn: sqlite3.Connection = Depends(get_db)):
     row = conn.execute("SELECT * FROM rental_config WHERE account_id = ?", (account_id,)).fetchone()
-    if row is None:
-        # Not configured yet — return zeroed defaults rather than a 404 so the
-        # frontend can render an empty form on first visit.
-        return RentalConfigOut(
-            id=0, account_id=account_id, monthly_rent=None, purchase_price=None, notes=None
-        )
-    return RentalConfigOut(**row_to_dict(row))
+    return RentalConfigOut(**_rental_config_dict(row, account_id))
 
 
 @app.post("/api/rental/config", response_model=RentalConfigOut)
@@ -5218,19 +6265,910 @@ def set_rental_config(config: RentalConfigIn, conn: sqlite3.Connection = Depends
         raise HTTPException(status_code=404, detail="account_id not found")
     conn.execute(
         """
-        INSERT INTO rental_config (account_id, monthly_rent, purchase_price, notes)
-        VALUES (?, ?, ?, ?)
+        INSERT INTO rental_config (
+            account_id, monthly_rent, purchase_price, notes,
+            cash_invested, auto_link_transactions, property_address
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (account_id) DO UPDATE SET
             monthly_rent = excluded.monthly_rent,
             purchase_price = excluded.purchase_price,
-            notes = excluded.notes
+            notes = excluded.notes,
+            cash_invested = excluded.cash_invested,
+            auto_link_transactions = excluded.auto_link_transactions,
+            property_address = excluded.property_address
         """,
-        (config.account_id, config.monthly_rent, config.purchase_price, config.notes),
+        (
+            config.account_id,
+            config.monthly_rent,
+            config.purchase_price,
+            config.notes,
+            config.cash_invested,
+            1 if config.auto_link_transactions else 0,
+            config.property_address,
+        ),
     )
     row = conn.execute(
         "SELECT * FROM rental_config WHERE account_id = ?", (config.account_id,)
     ).fetchone()
-    return RentalConfigOut(**row_to_dict(row))
+    return RentalConfigOut(**_rental_config_dict(row, config.account_id))
+
+
+@app.put("/api/rental/transactions/{transaction_id}/property")
+def assign_rental_transaction_property(
+    transaction_id: int,
+    body: RentalTransactionAssignmentIn,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    tx = conn.execute("SELECT id FROM transactions WHERE id = ?", (transaction_id,)).fetchone()
+    if tx is None:
+        raise HTTPException(status_code=404, detail="transaction_id not found")
+
+    if body.property_account_id is None:
+        conn.execute(
+            "DELETE FROM rental_transaction_assignments WHERE transaction_id = ?",
+            (transaction_id,),
+        )
+    else:
+        acct = conn.execute(
+            "SELECT id, type FROM accounts WHERE id = ?", (body.property_account_id,)
+        ).fetchone()
+        if acct is None:
+            raise HTTPException(status_code=404, detail="property_account_id not found")
+        if acct["type"] != "real_estate":
+            raise HTTPException(
+                status_code=400, detail="Target account must be a real_estate account"
+            )
+        conn.execute(
+            """
+            INSERT INTO rental_transaction_assignments (transaction_id, property_account_id)
+            VALUES (?, ?)
+            ON CONFLICT (transaction_id) DO UPDATE SET
+                property_account_id = excluded.property_account_id
+            """,
+            (transaction_id, body.property_account_id),
+        )
+    return {
+        "transaction_id": transaction_id,
+        "property_account_id": body.property_account_id,
+    }
+
+
+@app.get("/api/rental/fixed-costs", response_model=list[RentalFixedCostOut])
+def list_rental_fixed_costs(
+    account_id: int = Query(...), conn: sqlite3.Connection = Depends(get_db)
+):
+    acct = conn.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if acct is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+    rows = conn.execute(
+        """
+        SELECT * FROM rental_fixed_costs
+        WHERE account_id = ?
+        ORDER BY is_mortgage ASC, name COLLATE NOCASE ASC, id ASC
+        """,
+        (account_id,),
+    ).fetchall()
+    return [_serialize_fixed_cost(r) for r in rows]
+
+
+@app.post("/api/rental/fixed-costs", response_model=RentalFixedCostOut)
+def create_rental_fixed_cost(body: RentalFixedCostIn, conn: sqlite3.Connection = Depends(get_db)):
+    acct = conn.execute("SELECT id FROM accounts WHERE id = ?", (body.account_id,)).fetchone()
+    if acct is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+    created_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cur = conn.execute(
+        """
+        INSERT INTO rental_fixed_costs (
+            account_id, name, category, schedule_e_line, amount, frequency,
+            is_mortgage, interest_portion, effective_start, effective_end,
+            active, notes, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            body.account_id,
+            body.name,
+            body.category,
+            body.schedule_e_line,
+            round(body.amount, 2),
+            body.frequency,
+            1 if body.is_mortgage else 0,
+            round(body.interest_portion, 2) if body.interest_portion is not None else None,
+            body.effective_start,
+            body.effective_end,
+            1 if body.active else 0,
+            body.notes,
+            created_at,
+        ),
+    )
+    row = conn.execute("SELECT * FROM rental_fixed_costs WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return _serialize_fixed_cost(row)
+
+
+@app.patch("/api/rental/fixed-costs/{cost_id}", response_model=RentalFixedCostOut)
+def update_rental_fixed_cost(
+    cost_id: int,
+    body: RentalFixedCostPatch,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    row = conn.execute("SELECT * FROM rental_fixed_costs WHERE id = ?", (cost_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="fixed cost not found")
+    cur_data = row_to_dict(row)
+    updates = body.model_dump(exclude_unset=True)
+    merged = {**cur_data, **updates}
+
+    if merged["interest_portion"] is not None and merged["interest_portion"] > merged["amount"]:
+        raise HTTPException(status_code=422, detail="interest_portion cannot exceed amount")
+    if (
+        merged["effective_start"] is not None
+        and merged["effective_end"] is not None
+        and merged["effective_end"] < merged["effective_start"]
+    ):
+        raise HTTPException(
+            status_code=422, detail="effective_end must be on or after effective_start"
+        )
+
+    conn.execute(
+        """
+        UPDATE rental_fixed_costs
+        SET name = ?, category = ?, schedule_e_line = ?, amount = ?, frequency = ?,
+            is_mortgage = ?, interest_portion = ?, effective_start = ?, effective_end = ?,
+            active = ?, notes = ?
+        WHERE id = ?
+        """,
+        (
+            merged["name"],
+            merged["category"],
+            merged["schedule_e_line"],
+            round(float(merged["amount"]), 2),
+            merged["frequency"],
+            1 if merged["is_mortgage"] else 0,
+            round(float(merged["interest_portion"]), 2)
+            if merged["interest_portion"] is not None
+            else None,
+            merged["effective_start"],
+            merged["effective_end"],
+            1 if merged["active"] else 0,
+            merged["notes"],
+            cost_id,
+        ),
+    )
+    updated = conn.execute("SELECT * FROM rental_fixed_costs WHERE id = ?", (cost_id,)).fetchone()
+    return _serialize_fixed_cost(updated)
+
+
+@app.delete("/api/rental/fixed-costs/{cost_id}")
+def delete_rental_fixed_cost(cost_id: int, conn: sqlite3.Connection = Depends(get_db)):
+    row = conn.execute("SELECT id FROM rental_fixed_costs WHERE id = ?", (cost_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="fixed cost not found")
+    conn.execute("DELETE FROM rental_fixed_costs WHERE id = ?", (cost_id,))
+    return {"status": "ok"}
+
+
+@app.post("/api/rental/pm-statements/parse", response_model=PmStatementParseOut)
+async def parse_pm_statement(
+    account_id: int = Query(...),
+    month: Optional[str] = Query(None),
+    file: UploadFile = File(...),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    acct = conn.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if acct is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+    filename = file.filename or ""
+    ext = Path(filename).suffix.lower()
+    if ext not in (".pdf", ".csv"):
+        raise HTTPException(
+            status_code=400, detail="Unsupported file type. Upload a .pdf or .csv PM statement."
+        )
+    raw_bytes = await file.read()
+    parsed = _parse_pm_pdf(raw_bytes, month) if ext == ".pdf" else _parse_pm_csv(raw_bytes, month)
+    gross_rent = round(
+        sum(ln["amount"] for ln in parsed["lines"] if ln["line_type"] == "income"), 2
+    )
+    total_expenses = round(
+        sum(ln["amount"] for ln in parsed["lines"] if ln["line_type"] == "expense"), 2
+    )
+    owner_draw = parsed["owner_draw"]
+    if owner_draw is None and parsed["lines"]:
+        owner_draw = round(gross_rent - total_expenses, 2)
+    candidates = _pm_candidate_bank_transactions(
+        conn,
+        account_id,
+        parsed["month"],
+        owner_draw,
+        year=(parsed["month"][:4] if parsed["month"] else None),
+    )
+    return PmStatementParseOut(
+        account_id=account_id,
+        month=parsed["month"],
+        manager_name=parsed["manager_name"],
+        source_filename=filename or None,
+        lines=parsed["lines"],
+        gross_rent=gross_rent,
+        total_expenses=total_expenses,
+        owner_draw=owner_draw,
+        candidate_bank_transactions=candidates,
+        warnings=parsed["warnings"],
+    )
+
+
+@app.get("/api/rental/pm-statements", response_model=list[PmStatementOut])
+def list_pm_statements(
+    account_id: int = Query(...),
+    year: Optional[str] = Query(None),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    acct = conn.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if acct is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+    if year:
+        if not _RENTAL_YEAR_RE.match(year):
+            raise HTTPException(status_code=422, detail="year must be YYYY")
+        rows = conn.execute(
+            """
+            SELECT * FROM rental_pm_statements
+            WHERE account_id = ? AND month LIKE ?
+            ORDER BY month ASC
+            """,
+            (account_id, f"{year}-%"),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT * FROM rental_pm_statements
+            WHERE account_id = ?
+            ORDER BY month ASC
+            """,
+            (account_id,),
+        ).fetchall()
+    return [_serialize_pm_statement(conn, r) for r in rows]
+
+
+@app.post("/api/rental/pm-statements", response_model=PmStatementOut)
+def create_pm_statement(body: PmStatementIn, conn: sqlite3.Connection = Depends(get_db)):
+    acct = conn.execute("SELECT id FROM accounts WHERE id = ?", (body.account_id,)).fetchone()
+    if acct is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+
+    if body.reconciled_transaction_id is not None:
+        tx = conn.execute(
+            "SELECT id FROM transactions WHERE id = ?", (body.reconciled_transaction_id,)
+        ).fetchone()
+        if tx is None:
+            raise HTTPException(status_code=404, detail="reconciled_transaction_id not found")
+
+    existing = conn.execute(
+        "SELECT id FROM rental_pm_statements WHERE account_id = ? AND month = ?",
+        (body.account_id, body.month),
+    ).fetchone()
+    if existing is not None and not body.replace:
+        raise HTTPException(status_code=409, detail="A PM statement already exists for this month")
+
+    gross_rent = round(sum(ln.amount for ln in body.lines if ln.line_type == "income"), 2)
+    total_expenses = round(sum(ln.amount for ln in body.lines if ln.line_type == "expense"), 2)
+    net_owner_draw = round(gross_rent - total_expenses, 2)
+    owner_draw_for_match = (
+        round(body.owner_draw, 2) if body.owner_draw is not None else net_owner_draw
+    )
+
+    reconciled_tx_id = body.reconciled_transaction_id
+    if reconciled_tx_id is None and body.auto_reconcile:
+        candidates = _pm_candidate_bank_transactions(
+            conn,
+            body.account_id,
+            body.month,
+            owner_draw_for_match,
+            exclude_statement_id=(existing["id"] if existing is not None else None),
+        )
+        exact = [c for c in candidates if c["exact_amount_match"]]
+        if len(exact) == 1:
+            reconciled_tx_id = exact[0]["id"]
+
+    created_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if existing is not None:
+        stmt_id = existing["id"]
+        conn.execute(
+            """
+            UPDATE rental_pm_statements
+            SET manager_name = ?, source_filename = ?, accounting_mode = ?,
+                owner_draw = ?, reconciled_transaction_id = ?, notes = ?, created_at = ?
+            WHERE id = ?
+            """,
+            (
+                body.manager_name,
+                body.source_filename,
+                body.accounting_mode,
+                round(body.owner_draw, 2) if body.owner_draw is not None else None,
+                reconciled_tx_id,
+                body.notes,
+                created_at,
+                stmt_id,
+            ),
+        )
+        conn.execute("DELETE FROM rental_pm_statement_lines WHERE statement_id = ?", (stmt_id,))
+    else:
+        cur = conn.execute(
+            """
+            INSERT INTO rental_pm_statements (
+                account_id, month, manager_name, source_filename, accounting_mode,
+                owner_draw, reconciled_transaction_id, notes, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                body.account_id,
+                body.month,
+                body.manager_name,
+                body.source_filename,
+                body.accounting_mode,
+                round(body.owner_draw, 2) if body.owner_draw is not None else None,
+                reconciled_tx_id,
+                body.notes,
+                created_at,
+            ),
+        )
+        stmt_id = int(cur.lastrowid)
+
+    for ln in body.lines:
+        conn.execute(
+            """
+            INSERT INTO rental_pm_statement_lines (
+                statement_id, line_type, date, description, category, schedule_e_line, amount
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                stmt_id,
+                ln.line_type,
+                ln.date,
+                ln.description,
+                ln.category,
+                ln.schedule_e_line,
+                round(ln.amount, 2),
+            ),
+        )
+
+    saved_row = conn.execute(
+        "SELECT * FROM rental_pm_statements WHERE id = ?", (stmt_id,)
+    ).fetchone()
+    return _serialize_pm_statement(conn, saved_row)
+
+
+@app.patch("/api/rental/pm-statements/{statement_id}", response_model=PmStatementOut)
+def update_pm_statement(
+    statement_id: int,
+    body: PmStatementPatch,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    row = conn.execute(
+        "SELECT * FROM rental_pm_statements WHERE id = ?", (statement_id,)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="PM statement not found")
+    cur_data = row_to_dict(row)
+    updates = body.model_dump(exclude_unset=True)
+    if "reconciled_transaction_id" in updates and updates["reconciled_transaction_id"] is not None:
+        tx = conn.execute(
+            "SELECT id FROM transactions WHERE id = ?",
+            (updates["reconciled_transaction_id"],),
+        ).fetchone()
+        if tx is None:
+            raise HTTPException(status_code=404, detail="reconciled_transaction_id not found")
+
+    conn.execute(
+        """
+        UPDATE rental_pm_statements
+        SET manager_name = ?, accounting_mode = ?, owner_draw = ?,
+            reconciled_transaction_id = ?, notes = ?
+        WHERE id = ?
+        """,
+        (
+            updates.get("manager_name", cur_data["manager_name"]),
+            updates.get("accounting_mode", cur_data["accounting_mode"]),
+            round(float(updates["owner_draw"]), 2)
+            if "owner_draw" in updates and updates["owner_draw"] is not None
+            else (None if "owner_draw" in updates else cur_data["owner_draw"]),
+            updates.get("reconciled_transaction_id", cur_data["reconciled_transaction_id"]),
+            updates.get("notes", cur_data["notes"]),
+            statement_id,
+        ),
+    )
+
+    if body.lines is not None:
+        conn.execute(
+            "DELETE FROM rental_pm_statement_lines WHERE statement_id = ?", (statement_id,)
+        )
+        for ln in body.lines:
+            conn.execute(
+                """
+                INSERT INTO rental_pm_statement_lines (
+                    statement_id, line_type, date, description, category, schedule_e_line, amount
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    statement_id,
+                    ln.line_type,
+                    ln.date,
+                    ln.description,
+                    ln.category,
+                    ln.schedule_e_line,
+                    round(ln.amount, 2),
+                ),
+            )
+
+    updated = conn.execute(
+        "SELECT * FROM rental_pm_statements WHERE id = ?", (statement_id,)
+    ).fetchone()
+    return _serialize_pm_statement(conn, updated)
+
+
+@app.delete("/api/rental/pm-statements/{statement_id}")
+def delete_pm_statement(statement_id: int, conn: sqlite3.Connection = Depends(get_db)):
+    row = conn.execute(
+        "SELECT id FROM rental_pm_statements WHERE id = ?", (statement_id,)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="PM statement not found")
+    conn.execute("DELETE FROM rental_pm_statements WHERE id = ?", (statement_id,))
+    return {"status": "ok"}
+
+
+def _compute_rental_summary(
+    conn: sqlite3.Connection, account_id: int, year: Optional[str] = None
+) -> dict:
+    account = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if account is None:
+        raise HTTPException(status_code=404, detail="account_id not found")
+
+    year = year or date.today().strftime("%Y")
+    if not _RENTAL_YEAR_RE.match(year):
+        raise HTTPException(status_code=422, detail="year must be YYYY")
+
+    rates = _fx_rate_map(conn)
+    prop_cur = account["currency"] or "USD"
+    prop_rate = rates.get(prop_cur, 1.0) or 1.0
+
+    def _to_usd(val_prop: float) -> float:
+        return _convert_usd(val_prop, prop_cur, rates)
+
+    config_row = conn.execute(
+        "SELECT * FROM rental_config WHERE account_id = ?", (account_id,)
+    ).fetchone()
+    cfg = _rental_config_dict(config_row, account_id)
+    monthly_rent_target = cfg["monthly_rent"]
+    purchase_price = cfg["purchase_price"]
+    cash_invested = cfg["cash_invested"]
+    auto_link_enabled = bool(cfg["auto_link_transactions"])
+    property_address = cfg["property_address"]
+
+    latest_snapshot = conn.execute(
+        "SELECT balance, month FROM net_worth_snapshots WHERE account_id = ? ORDER BY month DESC LIMIT 1",
+        (account_id,),
+    ).fetchone()
+    property_value = latest_snapshot["balance"] if latest_snapshot else purchase_price
+
+    # Cross-year reconciliation map for gross_statement PM statements
+    recon_rows = conn.execute(
+        """
+        SELECT id, reconciled_transaction_id FROM rental_pm_statements
+        WHERE account_id = ? AND accounting_mode = 'gross_statement'
+          AND reconciled_transaction_id IS NOT NULL
+        """,
+        (account_id,),
+    ).fetchall()
+    reconciled_tx_map = {r["reconciled_transaction_id"]: r["id"] for r in recon_rows}
+
+    pm_rows = conn.execute(
+        """
+        SELECT * FROM rental_pm_statements
+        WHERE account_id = ? AND month LIKE ?
+        ORDER BY month ASC
+        """,
+        (account_id, f"{year}-%"),
+    ).fetchall()
+    pm_statements = [_serialize_pm_statement(conn, r) for r in pm_rows]
+    gross_statement_months = {
+        s.month: s.id for s in pm_statements if s.accounting_mode == "gross_statement"
+    }
+
+    # Fetch direct transactions + explicitly assigned + auto-link candidates
+    tx_rows = conn.execute(
+        """
+        SELECT t.*, a.name AS source_account_name, a.type AS source_account_type,
+               a.currency AS source_account_currency,
+               rta.property_account_id AS assigned_property_id
+        FROM transactions t
+        JOIN accounts a ON a.id = t.account_id
+        LEFT JOIN rental_transaction_assignments rta ON rta.transaction_id = t.id
+        WHERE t.date LIKE ?
+          AND (
+              t.account_id = ?
+              OR rta.property_account_id = ?
+              OR (rta.property_account_id IS NULL AND a.type IN ('checking', 'savings', 'credit'))
+          )
+        ORDER BY t.date ASC, t.id ASC
+        """,
+        (f"{year}%", account_id, account_id),
+    ).fetchall()
+
+    # Load fixed costs
+    fc_rows = conn.execute(
+        """
+        SELECT * FROM rental_fixed_costs
+        WHERE account_id = ?
+        ORDER BY is_mortgage ASC, name COLLATE NOCASE ASC, id ASC
+        """,
+        (account_id,),
+    ).fetchall()
+    all_fixed_costs = [_serialize_fixed_cost(r) for r in fc_rows]
+    active_fixed_costs = [fc for fc in all_fixed_costs if _fixed_cost_active_in_year(fc, year)]
+    covered_operating_groups = {
+        _fixed_cost_group(fc.category, fc.schedule_e_line, False)
+        for fc in active_fixed_costs
+        if not fc.is_mortgage
+    }
+    has_mortgage_fixed_cost = any(fc.is_mortgage for fc in active_fixed_costs)
+
+    transactions: list[dict] = []
+    income_total = 0.0
+    actual_operating_expenses = 0.0
+    actual_mortgage_payments = 0.0
+    variable_actual_operating = 0.0
+    expense_by_category: dict[str, float] = {}
+    monthly_buckets: dict[str, dict] = {}
+    active_months: set[str] = set()
+
+    def _ensure_month(m: str) -> dict:
+        return monthly_buckets.setdefault(
+            m,
+            {
+                "month": m,
+                "income": 0.0,
+                "operating_expenses": 0.0,
+                "mortgage": 0.0,
+                "expenses": 0.0,
+                "covered_actual_operating": 0.0,
+            },
+        )
+
+    for r in tx_rows:
+        src_type = r["source_account_type"]
+        src_cur = r["source_account_currency"] or "USD"
+        is_direct = r["account_id"] == account_id
+        is_assigned = r["assigned_property_id"] == account_id
+        cat_norm = _normalize_rental_category(r["category"])
+
+        is_income_cat = cat_norm in RENTAL_INCOME_CATEGORIES
+        is_expense_cat = cat_norm in RENTAL_EXPENSE_CATEGORY_MAP
+
+        if not is_direct and not is_assigned:
+            if not auto_link_enabled:
+                continue
+            if src_type == "credit":
+                if not is_expense_cat:
+                    continue
+            else:
+                if not (is_income_cat or is_expense_cat):
+                    continue
+
+        raw_usd = _convert_usd(r["amount"], src_cur, rates)
+        raw_prop = r["amount"] if src_cur == prop_cur else _cents(raw_usd / prop_rate)
+
+        if is_direct:
+            rental_impact = round(raw_prop, 2)
+            rental_impact_usd = _cents(raw_usd)
+            is_income_entry = rental_impact > 0
+            se_line, group, is_mortgage, interest_only = (
+                (None, "income", False, False)
+                if is_income_entry
+                else _classify_rental_expense(r["category"], direct=True)
+            )
+            source_kind = "direct"
+        elif src_type == "credit":
+            rental_impact = round(-raw_prop, 2)
+            rental_impact_usd = _cents(-raw_usd)
+            is_income_entry = False
+            se_line, group, is_mortgage, interest_only = _classify_rental_expense(
+                r["category"], direct=True if is_assigned else False
+            )
+            source_kind = "assigned" if is_assigned else "auto_linked"
+        else:
+            # checking / savings
+            rental_impact = round(raw_prop, 2)
+            rental_impact_usd = _cents(raw_usd)
+            is_income_entry = is_income_cat
+            if is_income_entry:
+                se_line, group, is_mortgage, interest_only = (None, "income", False, False)
+            else:
+                se_line, group, is_mortgage, interest_only = _classify_rental_expense(
+                    r["category"], direct=True if is_assigned else False
+                )
+            source_kind = "assigned" if is_assigned else "auto_linked"
+
+        excluded = False
+        exclusion_reason = None
+        reconciled_by_stmt_id = None
+        tx_month = r["date"][:7]
+
+        if not is_direct and src_type in ("checking", "savings") and is_income_entry:
+            if r["id"] in reconciled_tx_map:
+                excluded = True
+                exclusion_reason = "reconciled_to_pm_statement"
+                reconciled_by_stmt_id = reconciled_tx_map[r["id"]]
+            elif tx_month in gross_statement_months:
+                excluded = True
+                exclusion_reason = "superseded_by_pm_statement"
+                reconciled_by_stmt_id = gross_statement_months[tx_month]
+
+        tx_dict = {
+            "id": r["id"],
+            "account_id": r["account_id"],
+            "date": r["date"],
+            "description": r["description"],
+            "amount": round(r["amount"], 2),
+            "amount_usd": _cents(raw_usd),
+            "category": r["category"],
+            "source": source_kind,
+            "source_kind": source_kind,
+            "account_name": r["source_account_name"],
+            "account_type": src_type,
+            "source_account_name": r["source_account_name"],
+            "source_account_type": src_type,
+            "source_currency": src_cur,
+            "rental_impact": rental_impact,
+            "rental_impact_usd": rental_impact_usd,
+            "schedule_e_line": se_line,
+            "category_group": group,
+            "is_mortgage": is_mortgage,
+            "interest_only": interest_only,
+            "excluded_from_totals": excluded,
+            "exclusion_reason": exclusion_reason,
+            "reconciled_by_pm_statement_id": reconciled_by_stmt_id,
+            "assigned_property_id": r["assigned_property_id"],
+        }
+        transactions.append(tx_dict)
+
+        if excluded:
+            continue
+
+        active_months.add(tx_month)
+        mb = _ensure_month(tx_month)
+        if is_income_entry:
+            income_total = round(income_total + rental_impact, 2)
+            mb["income"] = round(mb["income"] + rental_impact, 2)
+        else:
+            exp_mag = round(-rental_impact, 2)
+            cat_label = r["category"] or "Uncategorized"
+            expense_by_category[cat_label] = round(
+                expense_by_category.get(cat_label, 0.0) + exp_mag, 2
+            )
+            mb["expenses"] = round(mb["expenses"] + exp_mag, 2)
+            if is_mortgage:
+                actual_mortgage_payments = round(actual_mortgage_payments + exp_mag, 2)
+                mb["mortgage"] = round(mb["mortgage"] + exp_mag, 2)
+            else:
+                actual_operating_expenses = round(actual_operating_expenses + exp_mag, 2)
+                mb["operating_expenses"] = round(mb["operating_expenses"] + exp_mag, 2)
+                if group in covered_operating_groups:
+                    mb["covered_actual_operating"] = round(
+                        mb["covered_actual_operating"] + exp_mag, 2
+                    )
+                else:
+                    variable_actual_operating = round(variable_actual_operating + exp_mag, 2)
+
+    # Fold in gross_statement PM statements
+    for stmt in pm_statements:
+        if stmt.accounting_mode != "gross_statement":
+            continue
+        active_months.add(stmt.month)
+        mb = _ensure_month(stmt.month)
+        for ln in stmt.lines:
+            if ln.line_type == "income":
+                income_total = round(income_total + ln.amount, 2)
+                mb["income"] = round(mb["income"] + ln.amount, 2)
+            else:
+                se_line, group, is_mortgage, _ = _classify_rental_expense(ln.category, direct=True)
+                eff_se_line = ln.schedule_e_line or se_line
+                if eff_se_line == "mortgage_interest" and not is_mortgage:
+                    is_mortgage = True
+                    group = "mortgage"
+                exp_mag = round(ln.amount, 2)
+                cat_label = ln.category or "Rental Expenses"
+                expense_by_category[cat_label] = round(
+                    expense_by_category.get(cat_label, 0.0) + exp_mag, 2
+                )
+                mb["expenses"] = round(mb["expenses"] + exp_mag, 2)
+                if is_mortgage:
+                    actual_mortgage_payments = round(actual_mortgage_payments + exp_mag, 2)
+                    mb["mortgage"] = round(mb["mortgage"] + exp_mag, 2)
+                else:
+                    actual_operating_expenses = round(actual_operating_expenses + exp_mag, 2)
+                    mb["operating_expenses"] = round(mb["operating_expenses"] + exp_mag, 2)
+                    if group in covered_operating_groups:
+                        mb["covered_actual_operating"] = round(
+                            mb["covered_actual_operating"] + exp_mag, 2
+                        )
+                    else:
+                        variable_actual_operating = round(variable_actual_operating + exp_mag, 2)
+
+    ytd_expenses = round(actual_operating_expenses + actual_mortgage_payments, 2)
+    ytd_noi = round(income_total - actual_operating_expenses, 2)
+    ytd_net_profit = round(income_total - ytd_expenses, 2)
+    months_with_activity = len(active_months)
+
+    annualized_gross_rent = (
+        round(income_total / months_with_activity * 12, 2)
+        if months_with_activity > 0
+        else round((monthly_rent_target or 0.0) * 12, 2)
+    )
+    annualized_variable_operating = (
+        round(variable_actual_operating / months_with_activity * 12, 2)
+        if months_with_activity > 0
+        else 0.0
+    )
+    annualized_scheduled_operating = round(
+        sum(fc.annual_amount for fc in active_fixed_costs if not fc.is_mortgage), 2
+    )
+    annualized_operating_expenses = round(
+        annualized_variable_operating + annualized_scheduled_operating, 2
+    )
+    annualized_mortgage = (
+        round(sum(fc.annual_amount for fc in active_fixed_costs if fc.is_mortgage), 2)
+        if has_mortgage_fixed_cost
+        else (
+            round(actual_mortgage_payments / months_with_activity * 12, 2)
+            if months_with_activity > 0
+            else 0.0
+        )
+    )
+    annualized_expenses = round(annualized_operating_expenses + annualized_mortgage, 2)
+    annualized_noi = round(annualized_gross_rent - annualized_operating_expenses, 2)
+    annualized_net_cash_flow = round(annualized_noi - annualized_mortgage, 2)
+    monthly_noi = round(annualized_noi / 12, 2)
+    monthly_net_cash_flow = round(annualized_net_cash_flow / 12, 2)
+
+    cap_rate_pct = (
+        round(annualized_noi / property_value * 100, 2)
+        if property_value and property_value > 0
+        else None
+    )
+    cash_on_cash_return_pct = (
+        round(annualized_net_cash_flow / cash_invested * 100, 2)
+        if cash_invested and cash_invested > 0
+        else None
+    )
+    gross_yield_pct = (
+        round(annualized_gross_rent / property_value * 100, 2)
+        if property_value and property_value > 0
+        else None
+    )
+    net_yield_pct = (
+        round(annualized_net_cash_flow / property_value * 100, 2)
+        if property_value and property_value > 0
+        else None
+    )
+
+    monthly_cashflow = []
+    for m_key in sorted(monthly_buckets.keys()):
+        b = monthly_buckets[m_key]
+        sched_op = round(
+            sum(
+                fc.monthly_equivalent
+                for fc in active_fixed_costs
+                if not fc.is_mortgage and _fixed_cost_active_in_month(fc, m_key)
+            ),
+            2,
+        )
+        sched_mtg = round(
+            sum(
+                fc.monthly_equivalent
+                for fc in active_fixed_costs
+                if fc.is_mortgage and _fixed_cost_active_in_month(fc, m_key)
+            ),
+            2,
+        )
+        norm_op = round((b["operating_expenses"] - b["covered_actual_operating"]) + sched_op, 2)
+        norm_mtg = sched_mtg if has_mortgage_fixed_cost else b["mortgage"]
+        norm_exp = round(norm_op + norm_mtg, 2)
+        monthly_cashflow.append(
+            {
+                "month": m_key,
+                "income": b["income"],
+                "operating_expenses": b["operating_expenses"],
+                "mortgage": b["mortgage"],
+                "expenses": b["expenses"],
+                "noi": round(b["income"] - b["operating_expenses"], 2),
+                "net": round(b["income"] - b["expenses"], 2),
+                "scheduled_operating": sched_op,
+                "scheduled_mortgage": sched_mtg,
+                "normalized_expenses": norm_exp,
+                "normalized_net": round(b["income"] - norm_exp, 2),
+            }
+        )
+
+    fixed_costs_monthly_operating = round(
+        sum(fc.monthly_equivalent for fc in active_fixed_costs if not fc.is_mortgage), 2
+    )
+    fixed_costs_monthly_mortgage = round(
+        sum(fc.monthly_equivalent for fc in active_fixed_costs if fc.is_mortgage), 2
+    )
+
+    property_value_usd = _to_usd(property_value) if property_value is not None else None
+    cash_invested_usd = _to_usd(cash_invested) if cash_invested is not None else None
+
+    return {
+        "currency": prop_cur,
+        "fx_rate_to_usd": prop_rate,
+        "account": {
+            "id": account["id"],
+            "name": account["name"],
+            "owner": account["owner"],
+            "currency": prop_cur,
+            "fx_rate_to_usd": prop_rate,
+        },
+        "year": year,
+        "property_value": property_value,
+        "property_value_usd": property_value_usd,
+        "purchase_price": purchase_price,
+        "cash_invested": cash_invested,
+        "cash_invested_usd": cash_invested_usd,
+        "auto_link_transactions": auto_link_enabled,
+        "property_address": property_address,
+        "monthly_rent_target": monthly_rent_target,
+        "months_with_activity": months_with_activity,
+        "ytd_income": income_total,
+        "ytd_income_usd": _to_usd(income_total),
+        "actual_operating_expenses": actual_operating_expenses,
+        "actual_operating_expenses_usd": _to_usd(actual_operating_expenses),
+        "actual_mortgage_payments": actual_mortgage_payments,
+        "actual_mortgage_payments_usd": _to_usd(actual_mortgage_payments),
+        "ytd_expenses": ytd_expenses,
+        "ytd_expenses_usd": _to_usd(ytd_expenses),
+        "ytd_noi": ytd_noi,
+        "ytd_noi_usd": _to_usd(ytd_noi),
+        "ytd_net_profit": ytd_net_profit,
+        "ytd_net_profit_usd": _to_usd(ytd_net_profit),
+        "annualized_gross_rent": annualized_gross_rent,
+        "annualized_gross_rent_usd": _to_usd(annualized_gross_rent),
+        "annualized_income": annualized_gross_rent,
+        "annualized_income_usd": _to_usd(annualized_gross_rent),
+        "annualized_operating_expenses": annualized_operating_expenses,
+        "annualized_operating_expenses_usd": _to_usd(annualized_operating_expenses),
+        "annualized_mortgage": annualized_mortgage,
+        "annualized_mortgage_usd": _to_usd(annualized_mortgage),
+        "annualized_expenses": annualized_expenses,
+        "annualized_expenses_usd": _to_usd(annualized_expenses),
+        "annualized_noi": annualized_noi,
+        "annualized_noi_usd": _to_usd(annualized_noi),
+        "annualized_net_cash_flow": annualized_net_cash_flow,
+        "annualized_net_cash_flow_usd": _to_usd(annualized_net_cash_flow),
+        "annualized_net_profit": annualized_net_cash_flow,
+        "annualized_net_profit_usd": _to_usd(annualized_net_cash_flow),
+        "monthly_noi": monthly_noi,
+        "monthly_noi_usd": _to_usd(monthly_noi),
+        "monthly_net_cash_flow": monthly_net_cash_flow,
+        "monthly_net_cash_flow_usd": _to_usd(monthly_net_cash_flow),
+        "cap_rate_pct": cap_rate_pct,
+        "cash_on_cash_return_pct": cash_on_cash_return_pct,
+        "gross_rental_yield_pct": gross_yield_pct,
+        "net_rental_yield_pct": net_yield_pct,
+        "fixed_costs_monthly_operating": fixed_costs_monthly_operating,
+        "fixed_costs_monthly_mortgage": fixed_costs_monthly_mortgage,
+        "has_fixed_costs": bool(active_fixed_costs),
+        "pm_statements": [s.model_dump() for s in pm_statements],
+        "expense_by_category": [
+            {"category": k, "total": v}
+            for k, v in sorted(expense_by_category.items(), key=lambda kv: -kv[1])
+        ],
+        "monthly_cashflow": monthly_cashflow,
+        "transactions": transactions,
+    }
 
 
 @app.get("/api/rental/summary")
@@ -5239,106 +7177,246 @@ def rental_summary(
     year: Optional[str] = Query(None, description="YYYY; defaults to current year"),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    account = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
-    if account is None:
-        raise HTTPException(status_code=404, detail="account_id not found")
+    return _compute_rental_summary(conn, account_id, year)
 
-    year = year or date.today().strftime("%Y")
 
-    txn_rows = conn.execute(
-        "SELECT * FROM transactions WHERE account_id = ? AND date LIKE ? ORDER BY date",
-        (account_id, f"{year}%"),
+def _compute_schedule_e(
+    conn: sqlite3.Connection,
+    account_id: int,
+    year: Optional[str],
+    include_scheduled_fallback: bool,
+) -> ScheduleEOut:
+    summary = _compute_rental_summary(conn, account_id, year)
+    rates = _fx_rate_map(conn)
+    cur = summary["currency"]
+    fx_rate = summary["fx_rate_to_usd"]
+
+    def _to_usd(val: float) -> float:
+        return _convert_usd(val, cur, rates)
+
+    fc_rows = conn.execute(
+        "SELECT * FROM rental_fixed_costs WHERE account_id = ?", (account_id,)
     ).fetchall()
-    transactions = [row_to_dict(r) for r in txn_rows]
-
-    income_total = round(sum(t["amount"] for t in transactions if t["amount"] > 0), 2)
-    expense_total = round(sum(-t["amount"] for t in transactions if t["amount"] < 0), 2)
-    net_profit = round(income_total - expense_total, 2)
-
-    expense_by_category: dict[str, float] = {}
-    for t in transactions:
-        if t["amount"] < 0:
-            key = t["category"] or "Uncategorized"
-            expense_by_category[key] = round(expense_by_category.get(key, 0.0) + (-t["amount"]), 2)
-
-    monthly: dict[str, dict] = {}
-    for t in transactions:
-        m = t["date"][:7]
-        bucket = monthly.setdefault(m, {"month": m, "income": 0.0, "expenses": 0.0})
-        if t["amount"] > 0:
-            bucket["income"] = round(bucket["income"] + t["amount"], 2)
-        else:
-            bucket["expenses"] = round(bucket["expenses"] + (-t["amount"]), 2)
-    monthly_cashflow = [
-        {**v, "net": round(v["income"] - v["expenses"], 2)} for _, v in sorted(monthly.items())
+    active_fcs = [
+        fc
+        for fc in (_serialize_fixed_cost(r) for r in fc_rows)
+        if _fixed_cost_active_in_year(fc, summary["year"])
     ]
 
-    config_row = conn.execute(
-        "SELECT * FROM rental_config WHERE account_id = ?", (account_id,)
-    ).fetchone()
-    monthly_rent_target = config_row["monthly_rent"] if config_row else None
-    purchase_price = config_row["purchase_price"] if config_row else None
-
-    latest_snapshot = conn.execute(
-        "SELECT balance, month FROM net_worth_snapshots WHERE account_id = ? ORDER BY month DESC LIMIT 1",
-        (account_id,),
-    ).fetchone()
-    property_value = latest_snapshot["balance"] if latest_snapshot else purchase_price
-
-    # Annualize actual income/expenses using months-with-activity so a partial
-    # year (e.g. you just started logging in October) doesn't understate yield.
-    months_with_txns = len(monthly) or 1
-    annualized_income = (
-        round(income_total / months_with_txns * 12, 2)
-        if transactions
-        else (round((monthly_rent_target or 0) * 12, 2))
-    )
-    annualized_expenses = round(expense_total / months_with_txns * 12, 2) if transactions else 0.0
-    annualized_profit = round(annualized_income - annualized_expenses, 2)
-
-    gross_yield_pct = round(annualized_income / property_value * 100, 2) if property_value else None
-    net_yield_pct = round(annualized_profit / property_value * 100, 2) if property_value else None
-
-    rates = _fx_rate_map(conn)
-    cur = account["currency"] or "USD"
-    rate = rates.get(cur, 1.0)
-    property_value_usd = (
-        _convert_usd(property_value, cur, rates) if property_value is not None else None
+    # Weighted average interest ratio across active mortgage fixed costs with interest_portion set
+    mtg_with_interest = [
+        fc for fc in active_fcs if fc.is_mortgage and fc.interest_portion is not None
+    ]
+    total_mtg_amt = sum(fc.amount for fc in mtg_with_interest)
+    interest_ratio: Optional[float] = (
+        (sum(fc.interest_portion or 0.0 for fc in mtg_with_interest) / total_mtg_amt)
+        if total_mtg_amt > 0
+        else None
     )
 
-    return {
-        "currency": cur,
-        "fx_rate_to_usd": rate,
-        "account": {
-            "id": account["id"],
-            "name": account["name"],
-            "owner": account["owner"],
-            "currency": cur,
-            "fx_rate_to_usd": rate,
-        },
-        "year": year,
-        "property_value": property_value,
-        "property_value_usd": property_value_usd,
-        "purchase_price": purchase_price,
-        "monthly_rent_target": monthly_rent_target,
-        "ytd_income": income_total,
-        "ytd_income_usd": _convert_usd(income_total, cur, rates),
-        "ytd_expenses": expense_total,
-        "ytd_expenses_usd": _convert_usd(expense_total, cur, rates),
-        "ytd_net_profit": net_profit,
-        "ytd_net_profit_usd": _convert_usd(net_profit, cur, rates),
-        "annualized_income": annualized_income,
-        "annualized_expenses": annualized_expenses,
-        "annualized_net_profit": annualized_profit,
-        "gross_rental_yield_pct": gross_yield_pct,
-        "net_rental_yield_pct": net_yield_pct,
-        "expense_by_category": [
-            {"category": k, "total": v}
-            for k, v in sorted(expense_by_category.items(), key=lambda kv: -kv[1])
-        ],
-        "monthly_cashflow": monthly_cashflow,
-        "transactions": transactions,
-    }
+    actual_by_line: dict[str, float] = {e["key"]: 0.0 for e in SCHEDULE_E_LINES}
+    count_by_line: dict[str, int] = {e["key"]: 0 for e in SCHEDULE_E_LINES}
+    scheduled_by_line: dict[str, float] = {e["key"]: 0.0 for e in SCHEDULE_E_LINES}
+
+    has_unprorated_pi = False
+
+    for tx in summary["transactions"]:
+        if tx["excluded_from_totals"] or tx["schedule_e_line"] is None:
+            continue
+        key = tx["schedule_e_line"]
+        if key not in actual_by_line:
+            key = "other"
+        amt = -tx["rental_impact"]
+        if tx["is_mortgage"] and not tx["interest_only"]:
+            if interest_ratio is not None:
+                amt = round(amt * interest_ratio, 2)
+            else:
+                has_unprorated_pi = True
+        actual_by_line[key] = round(actual_by_line[key] + amt, 2)
+        count_by_line[key] += 1
+
+    for stmt in summary["pm_statements"]:
+        if stmt["accounting_mode"] != "gross_statement":
+            continue
+        for ln in stmt["lines"]:
+            if ln["line_type"] != "expense":
+                continue
+            key = (
+                ln.get("schedule_e_line")
+                or _classify_rental_expense(ln["category"], direct=True)[0]
+            )
+            if key not in actual_by_line:
+                key = "other"
+            amt = ln["amount"]
+            if key == "mortgage_interest" and "interest" not in ln["category"].lower():
+                if interest_ratio is not None:
+                    amt = round(amt * interest_ratio, 2)
+                else:
+                    has_unprorated_pi = True
+            actual_by_line[key] = round(actual_by_line[key] + amt, 2)
+            count_by_line[key] += 1
+
+    for fc in active_fcs:
+        key = fc.schedule_e_line if fc.schedule_e_line in scheduled_by_line else "other"
+        if fc.is_mortgage and fc.interest_portion is not None:
+            cycles = FIXED_COST_FREQUENCY_CYCLES[fc.frequency]
+            sched_amt = round(fc.interest_portion * cycles, 2)
+        else:
+            sched_amt = fc.annual_amount
+        scheduled_by_line[key] = round(scheduled_by_line[key] + sched_amt, 2)
+
+    lines: list[ScheduleELineOut] = []
+    total_actual = 0.0
+    total_effective = 0.0
+    for entry in SCHEDULE_E_LINES:
+        key = entry["key"]
+        act = round(actual_by_line[key], 2)
+        sched = round(scheduled_by_line[key], 2)
+        eff = sched if (include_scheduled_fallback and act == 0.0 and sched > 0.0) else act
+        total_actual = round(total_actual + act, 2)
+        total_effective = round(total_effective + eff, 2)
+        lines.append(
+            ScheduleELineOut(
+                key=key,
+                irs_line=entry["irs_line"],
+                label=entry["label"],
+                actual=act,
+                actual_usd=_to_usd(act),
+                scheduled_annual=sched,
+                scheduled_annual_usd=_to_usd(sched),
+                effective=eff,
+                effective_usd=_to_usd(eff),
+                item_count=count_by_line[key],
+            )
+        )
+
+    warnings: list[str] = []
+    if has_unprorated_pi:
+        warnings.append(
+            "Mortgage P&I payments are included at 100% on Line 12. Verify deductible interest "
+            "against IRS Form 1098 or set interest_portion on your mortgage fixed cost."
+        )
+    warnings.append(
+        "IRS Schedule E Line 18 (Depreciation) is non-cash and calculated separately by your CPA."
+    )
+
+    rents_received = round(summary["ytd_income"], 2)
+    net_rental_income = round(rents_received - total_effective, 2)
+
+    return ScheduleEOut(
+        account_id=account_id,
+        property_name=summary["account"]["name"],
+        property_address=summary["property_address"],
+        year=summary["year"],
+        currency=cur,
+        fx_rate_to_usd=fx_rate,
+        include_scheduled_fallback=include_scheduled_fallback,
+        rents_received=rents_received,
+        rents_received_usd=_to_usd(rents_received),
+        lines=lines,
+        total_actual_expenses=total_actual,
+        total_actual_expenses_usd=_to_usd(total_actual),
+        total_expenses=total_effective,
+        total_expenses_usd=_to_usd(total_effective),
+        net_rental_income=net_rental_income,
+        net_rental_income_usd=_to_usd(net_rental_income),
+        warnings=warnings,
+    )
+
+
+@app.get("/api/rental/schedule-e", response_model=ScheduleEOut)
+def get_rental_schedule_e(
+    account_id: int = Query(...),
+    year: Optional[str] = Query(None),
+    include_scheduled_fallback: bool = Query(False),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    return _compute_schedule_e(conn, account_id, year, include_scheduled_fallback)
+
+
+@app.get("/api/rental/schedule-e/export")
+def export_rental_schedule_e(
+    account_id: int = Query(...),
+    year: Optional[str] = Query(None),
+    include_scheduled_fallback: bool = Query(False),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    report = _compute_schedule_e(conn, account_id, year, include_scheduled_fallback)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["property", _sanitize_csv_cell(report.property_name)])
+    if report.property_address:
+        writer.writerow(["property_address", _sanitize_csv_cell(report.property_address)])
+    writer.writerow(["year", _sanitize_csv_cell(report.year)])
+    writer.writerow([])
+    writer.writerow(
+        [
+            "irs_line",
+            "category",
+            "actual_amount",
+            "scheduled_annual",
+            "report_amount",
+            "currency",
+            "report_amount_usd",
+            "item_count",
+        ]
+    )
+    writer.writerow(
+        [
+            _sanitize_csv_cell("Line 3"),
+            _sanitize_csv_cell("Rents received"),
+            f"{report.rents_received:.2f}",
+            "",
+            f"{report.rents_received:.2f}",
+            _sanitize_csv_cell(report.currency),
+            f"{report.rents_received_usd:.2f}",
+            "",
+        ]
+    )
+    for ln in report.lines:
+        writer.writerow(
+            [
+                _sanitize_csv_cell(ln.irs_line),
+                _sanitize_csv_cell(ln.label),
+                f"{ln.actual:.2f}",
+                f"{ln.scheduled_annual:.2f}",
+                f"{ln.effective:.2f}",
+                _sanitize_csv_cell(report.currency),
+                f"{ln.effective_usd:.2f}",
+                ln.item_count,
+            ]
+        )
+    writer.writerow(
+        [
+            _sanitize_csv_cell("Line 20"),
+            _sanitize_csv_cell("Total expenses"),
+            f"{report.total_actual_expenses:.2f}",
+            "",
+            f"{report.total_expenses:.2f}",
+            _sanitize_csv_cell(report.currency),
+            f"{report.total_expenses_usd:.2f}",
+            "",
+        ]
+    )
+    writer.writerow(
+        [
+            _sanitize_csv_cell("Line 21"),
+            _sanitize_csv_cell("Net rental income / (loss)"),
+            "",
+            "",
+            f"{report.net_rental_income:.2f}",
+            _sanitize_csv_cell(report.currency),
+            f"{report.net_rental_income_usd:.2f}",
+            "",
+        ]
+    )
+    slug = re.sub(r"[^a-z0-9]+", "-", report.property_name.lower()).strip("-") or "property"
+    filename = f"schedule-e-{slug}-{report.year}.csv"
+    return Response(
+        content=buf.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.post("/api/networth", response_model=NetWorthSnapshotOut)
