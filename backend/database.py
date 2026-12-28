@@ -223,7 +223,12 @@ CREATE TABLE IF NOT EXISTS retirement_assumptions (
     spending_pattern TEXT NOT NULL DEFAULT 'constant',
     rsu_vest_tax_rate_pct REAL NOT NULL DEFAULT 40,
     guardrail_trigger_pct REAL NOT NULL DEFAULT 20,
-    guardrail_cut_pct REAL NOT NULL DEFAULT 0
+    guardrail_cut_pct REAL NOT NULL DEFAULT 0,
+    include_rental_income INTEGER DEFAULT NULL,
+    rental_income_source TEXT NOT NULL DEFAULT 'configured_run_rate',
+    rental_income_growth_pct REAL DEFAULT NULL,
+    rental_taxable_pct REAL NOT NULL DEFAULT 100.0,
+    rental_income_end_age INTEGER DEFAULT NULL
 );
 
 -- One row per person in the household plan; name matches accounts.owner.
@@ -252,6 +257,22 @@ CREATE TABLE IF NOT EXISTS retirement_contribution_sources (
     tax_bucket TEXT NOT NULL CHECK (tax_bucket IN ('pretax', 'roth')),
     balance REAL NOT NULL,
     UNIQUE(account_id, month, source_name)
+);
+
+CREATE TABLE IF NOT EXISTS retirement_scenarios (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    notes TEXT NOT NULL DEFAULT '',
+    annual_return_pct REAL NOT NULL,
+    inflation_pct REAL NOT NULL,
+    retirement_spending_monthly REAL,
+    roth_conversion_strategy TEXT NOT NULL DEFAULT 'none',
+    roth_conversion_bracket_pct REAL NOT NULL DEFAULT 22,
+    roth_conversion_annual REAL NOT NULL DEFAULT 0,
+    roth_conversion_stop_age INTEGER,
+    people_overrides_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS insurance_policies (
@@ -346,6 +367,13 @@ CREATE TABLE IF NOT EXISTS checkin_skips (
 CREATE TABLE IF NOT EXISTS checkin_dismissals (
     month TEXT PRIMARY KEY,
     dismissed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS plan_coach_rule_states (
+    rule_key TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK (status IN ('dismissed', 'snoozed')),
+    snoozed_until TEXT DEFAULT NULL,
+    updated_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions (account_id);
@@ -730,6 +758,26 @@ def _migrate_rental_config_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE rental_config ADD COLUMN property_address TEXT DEFAULT NULL")
 
 
+def _migrate_retirement_rental_columns(conn: sqlite3.Connection) -> None:
+    """Add net rental income retirement assumption columns to older databases.
+
+    Same PRAGMA-check pattern as _migrate_retirement_drawdown_columns:
+    idempotent no-op for fresh and already-migrated databases. Existing rows
+    keep include_rental_income as NULL so the app auto-enables when net rental
+    cash flow is positive.
+    """
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(retirement_assumptions)")}
+    for name, ddl in [
+        ("include_rental_income", "INTEGER DEFAULT NULL"),
+        ("rental_income_source", "TEXT NOT NULL DEFAULT 'configured_run_rate'"),
+        ("rental_income_growth_pct", "REAL DEFAULT NULL"),
+        ("rental_taxable_pct", "REAL NOT NULL DEFAULT 100.0"),
+        ("rental_income_end_age", "INTEGER DEFAULT NULL"),
+    ]:
+        if name not in columns:
+            conn.execute(f"ALTER TABLE retirement_assumptions ADD COLUMN {name} {ddl}")
+
+
 def _migrate_categories_rollover(conn: sqlite3.Connection) -> None:
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(categories)")}
     if "rollover_enabled" not in columns:
@@ -761,6 +809,7 @@ def init_db(seed_users: bool = True) -> None:
         _migrate_insurance_policies_disability(conn)
         _migrate_retirement_effective_tax_rate(conn)
         _migrate_retirement_drawdown_columns(conn)
+        _migrate_retirement_rental_columns(conn)
         _migrate_retirement_people(conn)
         _migrate_sessions_last_active_at(conn)
         _migrate_rental_config_columns(conn)
