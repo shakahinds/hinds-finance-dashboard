@@ -4,16 +4,23 @@ Issue: #73 · Status: Draft · Planner model: Gemini 4 Neon (google-vertex/gemin
 
 ## Goal
 
-The household can manage real rental properties end to end on the **Rental** tab:
-rent deposits and property expenses categorized on Checking, Savings, and Credit
-Card accounts flow into the property automatically alongside direct entries,
-monthly Property Manager PDF/CSV statements (with a manual line-item fallback)
-reconcile against Checking owner draws without double-counting, recurring and
-annual fixed costs smooth monthly cash flow and yields between bills, and a
-Year-End IRS Schedule E summary exports cleanly to CSV or print for tax prep.
-This also exposes clean, USD-converted monthly NOI and net rental cash flow so
-Issue #5 (*Count net rental income as retirement income*) can consume it
-directly.
+The household can analyze and manage real rental properties end to end while
+honoring `#21`'s read-first layout: the **Rental** tab (`#tab-rental`) is a
+pure reading and analysis dashboard (landlord KPIs, P&L and expense charts,
+read-only Property Manager statement and Scheduled Fixed Cost summaries, the
+Rental Transactions ledger, and a Year-End IRS Schedule E report), while all
+rental data-entry workflows (Property Manager PDF/CSV statement import and
+line-item editing, Rental Property Config, Recurring & Annual Fixed Costs CRUD,
+and Direct Rental Entry logging) live in the consolidated **Data & Settings**
+tab (`#tab-backup`). Rent deposits and property expenses categorized on
+Checking, Savings, and Credit Card accounts flow into the property automatically
+alongside direct entries, monthly Property Manager statements (with a manual
+line-item fallback) reconcile against Checking owner draws without
+double-counting, recurring and annual fixed costs smooth monthly cash flow and
+yields between bills, and the Year-End IRS Schedule E summary exports cleanly to
+CSV or print for tax prep. This also exposes clean, USD-converted monthly NOI
+and net rental cash flow so Issue #5 (*Count net rental income as retirement
+income*) can consume it directly.
 
 ## Non-goals
 
@@ -36,6 +43,45 @@ directly.
 - No external OCR, cloud PDF API, or CDN scripts (offline-first `pdfplumber`
   extraction plus manual line-item fallback).
 - No changes to `.github/` or `scripts/check_pipeline.py`.
+
+### Overlap with `#21` (Reading layout & Data & Settings)
+
+Issue #73 builds directly on Issue #21 (*Reading layout: accounts sidebar and a
+separate data-entry page*) and follows its UI architecture and sequencing:
+
+- **Sequencing:** Merge `#21` into `main` first (and bring
+  `feat/073-rental-tab-overhaul` up to date with `main`) before Stage 4 Build
+  so `#73` extends `#21`'s existing `#tab-backup`, `#data-settings-nav`,
+  `openDataSettingsSection`, `loadAccountsSidebar`, `formatWholeMoney`,
+  `formatExactMoney`, and `tabular-nums` CSS directly without merge conflicts.
+- **Read-first separation:** `#tab-rental` contains **only** reading and
+  analysis surfaces (with lightweight inline reading/triage controls matching
+  `#21`'s pattern on Spending: the per-month `Gross Statement` ↔ `Net Bank`
+  mode toggle, direct-entry Delete, and multi-property Assign Property
+  dropdown). All rental data-entry forms (`#rental-pm-import-card`,
+  `#rental-config-card`, `#rental-fixed-costs-card`, `#rental-direct-entry-card`)
+  live inside `#tab-backup` (**Data & Settings**), reachable in 1 click via the
+  **Rental** pill in `#data-settings-nav` or from **Manage Rental Data &
+  Statements →** and section links on `#tab-rental`.
+- **Print isolation (`#30` & `#21`):** Every rental card placed inside
+  `#tab-backup` carries `class="no-print"` so default `window.print()` still
+  prints **only** `#plan-report-card` with zero form leakage. Clicking **Print
+  Schedule E** on `#tab-rental` toggles `body.printing-schedule-e` around
+  `window.print()` to print only `#rental-schedule-e-card` cleanly in light
+  mode while keeping `#accounts-sidebar`, `#sidebar-toggle-btn`, `#tab-backup`,
+  and Spec 008 mobile navigation hidden.
+- **Unified number formatting (`#21`):** Rental KPI cards and chart y-axis
+  ticks/tooltips use `#21`'s `formatWholeMoney` (and dual native/USD
+  `formatDualNativePrimary(..., { decimals: 0 })` for non-USD properties).
+  Rental Transactions ledger rows, PM statement line-item amounts, Fixed Costs
+  tables, and IRS Schedule E rows use `#21`'s `formatExactMoney` with
+  `font-variant-numeric: tabular-nums`. Negative values everywhere place
+  ASCII `-` before the currency symbol (`-$1,234` / `-$1,234.56`, never
+  `$-1,234` and never Unicode minus `−$1,234`).
+- **Sidebar & state freshness (`#21`):** Saving any rental config, PM
+  statement, fixed cost, or direct entry inside `#tab-backup` refreshes Rental
+  tab state cleanly and calls `loadAccountsSidebar()` when applicable so the
+  desktop sidebar and Rental dashboard never display stale data.
 
 ## Acceptance criteria
 
@@ -282,58 +328,131 @@ session (`401` when signed out).
     or notes contain a spreadsheet formula prefix (`=`, `+`, `-`, `@`), the
     exported cell is prefixed with `'` via `_sanitize_csv_cell`.
 
+### Document, stylesheet & script contract (stage 3 tests via `GET /`)
+
+11. **Given** `GET /` returns 200 HTML, **when** `#tab-rental`, `#tab-backup`,
+    the inline `<style>`, and the inline `<script>` are inspected, **then**:
+    - `#tab-rental` contains `#rental-account`, `#rental-year`, a 1-click jump
+      button `#rental-manage-data-btn` (labeled `Manage Rental Data & Statements →`
+      calling `openRentalDataSettings`), the landlord KPI elements
+      (`#rental-income`, `#rental-opex`, `#rental-noi`, `#rental-net-cashflow`,
+      `#rental-value`, `#rental-cap-rate`, `#rental-coc-return`,
+      `#rental-gross-yield`, `#rental-net-yield`), `#rental-expense-chart` and
+      `#rental-cashflow-chart` inside `.chart-scroll-wrap > .chart-scroll-inner`,
+      read-only summary cards `#rental-pm-summary-card` and
+      `#rental-fixed-costs-summary-card`, the Rental Transactions ledger
+      (`#rental-txn-tbody`), and `#rental-schedule-e-card`;
+    - `#tab-rental` does **not** contain `#rental-config-form`,
+      `#rental-txn-form`, `#rental-pm-import-card`, `#rental-pm-editor`,
+      `#rental-fixed-costs-card`, or `#rental-fixed-cost-form`;
+    - `#tab-backup` (**Data & Settings**) contains:
+      - `#data-settings-nav` with a **Rental** pill button jumping to the
+        Rental data-entry section;
+      - `#rental-data-selector-card` (class `no-print`, containing
+        `#rental-data-account`),
+      - `#rental-pm-import-card` (class `no-print`, containing PM PDF/CSV
+        upload, Parse PM Statement, Manual PM Entry, `#rental-pm-editor`,
+        Checking deposit reconciliation selector, and saved statements list),
+      - `#rental-config-card` (class `no-print`, containing `#rental-config-form`),
+      - `#rental-fixed-costs-card` (class `no-print`, containing
+        `#rental-fixed-cost-form` and the fixed-costs management table),
+      - `#rental-direct-entry-card` (class `no-print`, containing
+        `#rental-txn-form` with a recognized rental category `<datalist>`);
+      - `#plan-report-card` still does **not** carry class `no-print` and has
+        no `no-print` ancestor inside `#tab-backup`;
+    - the inline `<script>` defines `openRentalDataSettings` (delegating to
+      `#21`'s `openDataSettingsSection`), keeps `#rental-account` and
+      `#rental-data-account` synchronized, uses `formatWholeMoney` (never
+      `$-...`) for rental KPIs and chart axes/tooltips, uses `formatExactMoney`
+      for rental transactions, fixed-cost tables, PM line items, and Schedule E
+      rows, and refreshes rental state (and `loadAccountsSidebar()` where
+      applicable) after saving rental data;
+    - the inline `<style>` scopes `@media print` for `body.printing-schedule-e`
+      so only `#rental-schedule-e-card` prints when invoked, while default
+      `@media print` continues hiding `.no-print` cards and `#accounts-sidebar`
+      and printing only `#plan-report-card`.
+
 ### UI (stage 6 verifies these against the running app on demo data)
 
-11. **Given** an authenticated user on the **Rental** tab with a `real_estate`
-    account selected, **when** the page loads, **then**:
-    - the property selector (`#rental-account`), year picker (`#rental-year`),
-      and Rental Config form (including `Total cash invested`, `Property address`,
-      and `Auto-link rental transactions across accounts`) render cleanly;
-    - the KPI cards display **Gross Rent**, **Operating Expenses**, **NOI**,
-      **Net Cash Flow (after mortgage)**, **Cap Rate**, **Cash-on-Cash Return**,
-      **Property Value**, and **Gross/Net Yield** (with dual native/USD
-      formatting for non-USD properties);
+12. **Given** an authenticated user on the **Rental** tab (`#tab-rental`) with
+    a `real_estate` account selected, **when** the page loads, **then**:
+    - the top bar displays the property selector (`#rental-account`), year
+      picker (`#rental-year`), and 1-click **"Manage Rental Data & Statements →"**
+      button (`#rental-manage-data-btn`), and `#tab-rental` contains **zero**
+      data-entry forms (no `#rental-config-form`, `#rental-txn-form`, PM
+      statement upload/editor, or fixed-cost add/edit form);
+    - the landlord KPI cards display **Gross Rent**, **Operating Expenses**,
+      **NOI**, **Net Cash Flow (after mortgage)**, **Property Value**,
+      **Cap Rate**, **Cash-on-Cash Return**, and **Gross/Net Yield** formatted
+      in whole dollars via `formatWholeMoney` with ASCII `-` before `$` (never
+      `$-1,234`, and dual native/USD display for non-USD properties);
     - `#rental-expense-chart` and `#rental-cashflow-chart` remain inside their
       Spec 008 `.chart-scroll-wrap > .chart-scroll-inner` wrappers and render
-      the expense breakdown and Monthly P&L (with an Actual vs. Normalized
-      toggle when fixed costs exist);
+      the expense breakdown and Monthly P&L (with whole-dollar y-axis ticks /
+      tooltips and an **Actual / Normalized** toggle when fixed costs exist);
+    - read-only **Property Manager Statements** (`#rental-pm-summary-card`) and
+      **Scheduled Fixed Costs** (`#rental-fixed-costs-summary-card`) summaries
+      each provide a 1-click link into the matching section of **Data &
+      Settings** (`#tab-backup`);
     - clicking **"Use net rental income"** on the **Retirement** tab populates
       `#ret-other-income` with the rounded `monthly_net_cash_flow_usd` integer
       (never `NaN`).
 
-12. **Given** an authenticated user on the **Rental** tab, **when** they upload
-    a PM statement PDF or CSV (or click **Manual PM Entry**), **then** an
-    editable line-item review editor opens pre-populated with parsed lines (or
-    blank starter rows in manual mode), allows adding/editing/removing income
-    and expense lines and selecting a matching Checking deposit to reconcile,
-    saves via `POST /api/rental/pm-statements`, and displays the saved statement
-    in the PM Statements list with a working per-month **Gross Statement / Net
-    Bank** mode toggle, linked deposit badge, edit action, and delete action
-    that immediately refresh KPIs, charts, and Schedule E.
+13. **Given** an authenticated user clicking **"Manage Rental Data &
+    Statements →"** on `#tab-rental` (or the **Rental** pill in
+    `#data-settings-nav` on **Data & Settings**), **when** they open
+    `#rental-pm-import-card` in `#tab-backup` (with `#rental-data-account`
+    pre-selected to the active property) and upload a PM statement PDF or CSV
+    (or click **Manual PM Entry**), **then**:
+    - `#rental-pm-editor` opens pre-populated with parsed lines (or blank
+      starter rows in manual mode), allows adding/editing/removing income and
+      expense lines and selecting a matching Checking deposit to reconcile,
+      saves via `POST /api/rental/pm-statements`, and lists the saved statement
+      with Edit and Delete actions inside `#rental-pm-import-card`;
+    - returning to `#tab-rental` immediately shows the saved statement in the
+      read-only **Property Manager Statements** summary
+      (`#rental-pm-summary-card`) with its linked deposit badge and a working
+      per-month **Gross Statement / Net Bank** toggle that refreshes KPIs,
+      charts, and Schedule E without reloading the page.
 
-13. **Given** an authenticated user on the **Rental** tab, **when** they add,
-    edit, pause/resume, or delete recurring/annual fixed costs (such as annual
-    Property Tax, annual Property Insurance, monthly HOA, and monthly Mortgage
-    P&I with optional Interest Portion), **then** the Fixed Costs table shows
-    billing amount, frequency, monthly accrual, and annual total, and KPIs
-    (NOI, Net Cash Flow, Cap Rate, Cash-on-Cash Return) and the Monthly P&L
-    chart update immediately without reloading the page.
+14. **Given** an authenticated user in **Data & Settings** (`#tab-backup`),
+    **when** they switch properties via `#rental-data-account`, save
+    `#rental-config-form` inside `#rental-config-card` (Monthly Rent, Purchase
+    Price, Cash Invested, Property Address, Auto-link toggle, Notes), add /
+    edit / pause / delete recurring or annual fixed costs in
+    `#rental-fixed-costs-card`, or log a direct rental entry via
+    `#rental-txn-form` in `#rental-direct-entry-card`, **then**:
+    - `#rental-data-account` and `#rental-account` remain synchronized across
+      multi-property households;
+    - `#rental-fixed-costs-card` displays billing amount, frequency, monthly
+      accrual, and annual total in exact cents with `tabular-nums`, and saving
+      any config, fixed cost, or direct entry updates `#tab-rental`'s KPIs,
+      Monthly P&L chart, read-only **Scheduled Fixed Costs** summary
+      (`#rental-fixed-costs-summary-card`), transactions ledger, and Schedule E
+      cleanly (and refreshes `#accounts-sidebar` via `loadAccountsSidebar()`
+      when applicable) without reloading the page.
 
-14. **Given** an authenticated user on the **Rental** tab with auto-linked
+15. **Given** an authenticated user on `#tab-rental` with auto-linked
     bank/card transactions, direct entries, and a reconciled PM statement,
     **then**:
-    - the Rental Transactions table shows source account badges (`Direct`,
+    - the **Rental Transactions** table shows source account badges (`Direct`,
       `Checking`, `Credit`, etc.), Schedule E line tags, `Reconciled (Excluded)`
       / `Superseded by PM` badges on excluded bank deposits, a Delete action for
-      direct entries, and a Property selector when two or more `real_estate`
-      accounts exist;
-    - the **Year-End IRS Schedule E** card renders Line 3, all 13 expense lines
-      (Lines 5–19), Line 20, and Line 21 with Actual and Scheduled columns, a
-      checkbox for `Include scheduled fixed costs for lines with $0 actuals`,
-      a working **Download Schedule E CSV** button, and a **Print Schedule E**
-      button whose `@media print` styling prints only the clean light-mode
-      Schedule E report while leaving Spec 030's `#tab-backup` Plan Summary
-      print output and Spec 008's hidden mobile nav rules intact.
+      direct entries, a Property selector when two or more `real_estate`
+      accounts exist, and exact-cent amounts formatted via `formatExactMoney`
+      with `tabular-nums` (ASCII `-` before `$`);
+    - the **Year-End IRS Schedule E** card (`#rental-schedule-e-card`) renders
+      Line 3, all 13 expense lines (Lines 5–19), Line 20, and Line 21 with
+      Actual and Scheduled columns in exact cents (`formatExactMoney`,
+      `tabular-nums`), a checkbox for `Include scheduled fixed costs for lines
+      with $0 actuals`, a working **Download Schedule E CSV** button, and a
+      **Print Schedule E** button whose `@media print` styling
+      (`body.printing-schedule-e`) prints only `#rental-schedule-e-card` in
+      clean light mode;
+    - default `@media print` on `#tab-backup` hides every `.no-print` rental
+      data-entry card (plus `#accounts-sidebar` and `#sidebar-toggle-btn`) so
+      only Spec 030's `#plan-report-card` prints, while preserving Spec 008's
+      hidden mobile navigation rules.
 
 ## API and data changes
 
@@ -733,77 +852,90 @@ Issue #5 can call it directly without HTTP overhead.
 
 ## UI changes
 
-All changes live in `frontend/index.html` inside `#tab-rental` (plus a small
-one-line fix in `useRentalIncome()` and scoped `@media print` rules):
+All frontend changes live in `frontend/index.html`, split cleanly between the
+read-first **Rental** tab (`#tab-rental`) and the consolidated **Data &
+Settings** tab (`#tab-backup`, introduced by `#21`), plus a small fix in
+`useRentalIncome()` and scoped `@media print` rules.
 
-1. **Property Selector & Config (`#tab-rental`)**:
-   - Keep `#rental-account` selector and `#rental-year` input at the top so the
-     tab scales cleanly across multiple properties.
-   - Extend `#rental-config-form` with:
-     - `Total cash invested ($)` (`#rental-cfg-cash-invested`)
-     - `Property address (optional, for Schedule E)` (`#rental-cfg-address`)
-     - Checkbox `Auto-link rental transactions across Checking, Savings & Credit Cards`
-       (`#rental-cfg-auto-link`, checked by default).
+### Part A: Read-First `#tab-rental` (Analysis & Reading Surfaces Only)
 
-2. **Landlord KPI Cards**:
+`#tab-rental` must **not** contain `#rental-config-form`, `#rental-txn-form`,
+the PM statement upload/editor form (`#rental-pm-import-card` /
+`#rental-pm-editor`), or the fixed-cost add/edit form
+(`#rental-fixed-costs-card` / `#rental-fixed-cost-form`). It contains only:
+
+1. **Top Property & Year Bar (`#tab-rental`)**:
+   - Keep `#rental-account` property selector and `#rental-year` year picker at
+     the top so the tab scales cleanly across multiple properties.
+   - Add a 1-click button `#rental-manage-data-btn` labeled
+     **"Manage Rental Data & Statements →"** calling
+     `openRentalDataSettings('rental-data-selector-card')`, which jumps directly
+     to the Rental section of **Data & Settings** (`#tab-backup`) with the
+     currently selected property pre-selected in `#rental-data-account`.
+   - When no `real_estate` accounts exist, show an empty state with a button
+     calling `openDataSettingsSection('manage-accounts-card')`.
+
+2. **Landlord KPI Cards (Whole Dollars via `formatWholeMoney`)**:
    - Replace the old 2x3 basic yield boxes with clear landlord metric rows:
-     - Primary P&L row: **Gross Rent (Annualized)**, **Operating Expenses (Annualized)**,
-       **NOI (Net Operating Income)**, **Net Cash Flow (After Mortgage)** (each
-       showing YTD actual subtitle alongside annualized figure, and dual
-       native/USD display for foreign-currency properties).
+     - Primary P&L row: **Gross Rent (Annualized)**, **Operating Expenses
+       (Annualized)**, **NOI (Net Operating Income)**, **Net Cash Flow (After
+       Mortgage)** — each showing YTD actual subtitle alongside the annualized
+       figure.
      - Valuation & Returns row: **Property Value**, **Cap Rate**, **Cash-on-Cash
-       Return** (with subtle hint to set Cash Invested when `—`), and
-       **Gross / Net Yield**.
+       Return** (with subtle hint to set Cash Invested in Data & Settings when
+       `—`), and **Gross / Net Yield**.
+   - Format all KPI currency values in whole dollars via `#21`'s
+     `formatWholeMoney` (and `formatDualNativePrimary(..., { decimals: 0 })`
+     for non-USD properties), placing ASCII `-` before `$` (never `$-1,234` or
+     Unicode `−$1,234`), with `font-variant-numeric: tabular-nums`.
    - Keep existing element IDs (`#rental-income`, `#rental-expenses`,
      `#rental-profit`, `#rental-value`, `#rental-gross-yield`,
      `#rental-net-yield`) populated or cleanly mapped alongside new KPI IDs
      (`#rental-noi`, `#rental-net-cashflow`, `#rental-cap-rate`,
      `#rental-coc-return`, `#rental-opex`).
 
-3. **Charts (Spec 008 mobile-compatible)**:
+3. **Charts (Spec 008 mobile-compatible, whole-dollar axes)**:
    - Keep `#rental-expense-chart` inside `.chart-scroll-wrap > .chart-scroll-inner`
-     (donut/pie breakdown of expenses by category, combining actuals + PM lines).
+     (donut/pie breakdown of expenses by category, combining actuals + PM
+     lines, with `formatWholeMoney` tooltips).
    - Keep `#rental-cashflow-chart` inside
      `.chart-scroll-wrap > .chart-scroll-inner.chart-scroll-wide`, upgraded to a
      Monthly P&L grouped/stacked bar + net line chart (Gross Rent, Operating
-     Expenses, Mortgage, Net Cash Flow) with an inline **Actual / Normalized**
-     toggle button when fixed costs are configured.
+     Expenses, Mortgage, Net Cash Flow) with whole-dollar y-axis ticks and
+     tooltips (`formatWholeMoney`) and an inline **Actual / Normalized** toggle
+     button when fixed costs are configured.
 
-4. **Property Manager Statements Card (`#rental-pm-card`)**:
-   - Upload controls: file input accepting `.pdf,.csv` + **Parse PM Statement**
-     button + **Manual PM Entry** button.
-   - Collapsible/inline **Statement Review & Line-Item Editor** showing detected
-     `month`, `manager_name`, `owner_draw`, warnings banner (including manual
-     fallback prompt when a PDF has 0 auto-parsed lines), dynamic rows table
-     (wrapped in `.table-scroll`) for `Type (Income/Expense)`, `Date`,
-     `Description`, `Category`, `Schedule E Line`, `Amount`, and remove button,
-     `+ Add Income Line` / `+ Add Expense Line` buttons, a **Reconcile Checking
-     Deposit** `<select>` pre-populated with `candidate_bank_transactions`, and
-     **Save Statement** / **Cancel** buttons.
-   - **Saved Statements Table** (wrapped in `.table-scroll`) listing each
-     month's statement (`Month`, `Manager`, `Gross Rent`, `PM Expenses`,
-     `Owner Draw`, `Linked Bank Deposit`, `Mode` toggle button switching
-     `Gross Statement` ↔ `Net Bank`, `Edit`, `Delete`).
+4. **Read-Only Property Manager Statements Summary (`#rental-pm-summary-card`)**:
+   - Compact `.table-scroll` table listing saved statements for the selected
+     property and year (`Month`, `Manager`, `Gross Rent`, `PM Expenses`,
+     `Owner Draw`, `Linked Bank Deposit` badge, and a lightweight per-month
+     **Gross Statement ↔ Net Bank** mode toggle button calling
+     `PATCH /api/rental/pm-statements/{id}` and immediately refreshing KPIs,
+     charts, and Schedule E).
+   - Header/footer 1-click link button (**"Import / Edit Statements in Data &
+     Settings →"**) calling `openRentalDataSettings('rental-pm-import-card')`.
+   - All money cells use `formatExactMoney` with `tabular-nums`.
 
-5. **Recurring & Annual Fixed Costs Card (`#rental-fixed-costs-card`)**:
-   - Compact form to add or edit a fixed cost (`Name`, `Category`, `Schedule E Line`,
-     `Amount`, `Frequency`, `Mortgage P&I` checkbox + conditional `Interest Portion`
-     input, optional `Effective Start` / `Effective End` months).
-   - Table (wrapped in `.table-scroll`) showing active/paused rows with
-     `Billing Amount`, `Frequency`, `Monthly Accrual`, `Annual Total`,
-     `Schedule E Line`, `Active` toggle, `Edit`, and `Delete`.
+5. **Read-Only Scheduled Fixed Costs Summary (`#rental-fixed-costs-summary-card`)**:
+   - Compact `.table-scroll` table displaying active scheduled fixed costs
+     (Property Tax, Insurance, HOA, Mortgage P&I) with `Name / Category`,
+     `Frequency`, `Monthly Accrual`, `Annual Total`, and `Schedule E Line` plus
+     operating/mortgage monthly & annual subtotals (exact cents via
+     `formatExactMoney`, `tabular-nums`).
+   - Header/footer 1-click link button (**"Manage Fixed Costs in Data &
+     Settings →"**) calling `openRentalDataSettings('rental-fixed-costs-card')`.
 
-6. **Log Direct Entry Card & Rental Transactions Ledger**:
-   - Keep `#rental-txn-form` for quick direct entries on the `real_estate`
-     account, upgrading `#rental-txn-category` with a `<datalist>` of recognized
-     rental categories plus user categories.
-   - Upgrade the Rental Transactions table (`.table-scroll`) to display
-     `Date`, `Source` (account badge: `Direct`, `Checking`, `Credit`, etc.),
-     `Description`, `Category / Schedule E`, `Impact` (signed in property
-     currency, muted/strikethrough with `Reconciled` or `Superseded by PM` badge
-     when `excluded_from_totals` is true), and `Action` (`Delete` for direct
-     entries; `Assign Property` `<select>` for auto-linked bank/card entries
-     when multiple `real_estate` accounts exist).
+6. **Rental Transactions Ledger**:
+   - Upgrade the Rental Transactions table (`.table-scroll`, `#rental-txn-tbody`)
+     to display `Date`, `Source` (account badge: `Direct`, `Checking`,
+     `Savings`, `Credit`), `Description`, `Category / Schedule E` tag, `Impact`
+     (exact cents via `formatExactMoney` with `tabular-nums` and ASCII `-`
+     before `$`, muted/strikethrough with `Reconciled (Excluded)` or
+     `Superseded by PM` badge when `excluded_from_totals` is true), and `Action`
+     (`Delete` for direct entries; `Assign Property` `<select>` for auto-linked
+     bank/card entries when two or more `real_estate` accounts exist).
+   - Include a subtle 1-click link (**"Log Direct Entry in Data & Settings →"**)
+     calling `openRentalDataSettings('rental-direct-entry-card')`.
 
 7. **Year-End IRS Schedule E Tax Summary Card (`#rental-schedule-e-card`)**:
    - Header showing property name, address (if configured), tax year,
@@ -811,23 +943,106 @@ one-line fix in `useRentalIncome()` and scoped `@media print` rules):
      **Download Schedule E CSV** button, and **Print Schedule E** button.
    - Table (wrapped in `.table-scroll`) listing Line 3 (`Rents received`),
      all 13 expense lines (Line 5 through Line 19) with `Actual (YTD)`,
-     `Scheduled (Annual)`, and `Tax Summary Amount` columns, Line 20
-     (`Total expenses`), and Line 21 (`Net rental income / (loss) before depreciation`),
-     plus advisory warnings/CPA footnote.
-   - **Print CSS (`@media print`)**:
-     - Default print continues to show `#tab-backup` (Spec 030 unchanged) and
-       hides all mobile nav elements (Spec 008 unchanged).
-     - Clicking **Print Schedule E** toggles `body.printing-schedule-e` around
-       `window.print()`; under `@media print`, `body.printing-schedule-e` hides
-       `#tab-backup` and all non-Schedule-E cards in `#tab-rental`, printing
-       only `#rental-schedule-e-card` cleanly in light mode.
+     `Scheduled (Annual)`, and `Tax Summary Amount` columns (all exact cents via
+     `formatExactMoney` and `tabular-nums`), Line 20 (`Total expenses`), and
+     Line 21 (`Net rental income / (loss) before depreciation`), plus advisory
+     warnings and CPA Line 18 depreciation footnote.
 
-8. **Retirement Tab Integration Fix**:
-   - Update `useRentalIncome()` in `frontend/index.html` to fill
-     `#ret-other-income` using `Math.round(summary.monthly_net_cash_flow_usd)`
-     (and fall back cleanly when `months_with_activity === 0` and no fixed costs
-     exist), fixing the existing `summary.net_profit` (`undefined` -> `NaN`)
-     bug.
+### Part B: Rental Data Entry inside `#tab-backup` (Data & Settings)
+
+Every rental data-entry card inside `#tab-backup` **must** carry
+`class="card no-print"` (preserving `#30`'s `#plan-report-card` print output).
+Place these cards inside `#tab-backup` between `#manage-categories-card` and
+`#plan-report-card`:
+
+1. **`#data-settings-nav` Quick-Jump Pill**:
+   - Add a **Rental** pill button (`class="data-settings-pill"`,
+     `onclick="openDataSettingsSection('rental-data-selector-card')"`) to
+     `#21`'s `#data-settings-nav` bar between `Categories` and
+     `Backup & Report`.
+
+2. **Rental Property Selector Bar (`#rental-data-selector-card`, `.no-print`)**:
+   - Houses `<select id="rental-data-account">` synced bidirectionally with
+     `#rental-account` so multi-property households can choose any `real_estate`
+     account directly inside Data & Settings.
+   - Includes a 1-click **"← View Rental Dashboard"** button calling
+     `showTab('rental')`, and an empty-state hint linking to
+     `#manage-accounts-card` when no `real_estate` accounts exist.
+
+3. **Import Property Manager Statement (`#rental-pm-import-card`, `.no-print`)**:
+   - Upload controls: file input accepting `.pdf,.csv` + **Parse PM Statement**
+     button + **Manual PM Entry** button.
+   - Collapsible/inline **Statement Review & Line-Item Editor**
+     (`#rental-pm-editor`) showing detected `month`, `manager_name`,
+     `owner_draw`, warnings banner (including manual fallback prompt when a PDF
+     has 0 auto-parsed lines), dynamic rows table (wrapped in `.table-scroll`)
+     for `Type (Income/Expense)`, `Date`, `Description`, `Category`,
+     `Schedule E Line`, `Amount`, and remove button, `+ Add Income Line` /
+     `+ Add Expense Line` buttons, a **Reconcile Checking Deposit** `<select>`
+     pre-populated with `candidate_bank_transactions`, and **Save Statement** /
+     **Cancel** buttons.
+   - **Saved Statements Management Table** (wrapped in `.table-scroll`) listing
+     saved statements for the selected property & year with `Month`, `Manager`,
+     `Gross Rent`, `PM Expenses`, `Owner Draw`, `Linked Bank Deposit`, `Mode`,
+     `Edit`, and `Delete` actions (exact cents via `formatExactMoney`,
+     `tabular-nums`).
+
+4. **Rental Property Config (`#rental-config-card`, `.no-print`)**:
+   - Hosts `#rental-config-form` with:
+     - `Target monthly rent` (`#rental-cfg-rent`)
+     - `Purchase price (optional)` (`#rental-cfg-price`)
+     - `Total cash invested` (`#rental-cfg-cash-invested`)
+     - `Property address (optional, for Schedule E)` (`#rental-cfg-address`)
+     - Checkbox `Auto-link rental transactions across Checking, Savings & Credit Cards`
+       (`#rental-cfg-auto-link`, checked by default)
+     - `Notes` (`#rental-cfg-notes`)
+     - Submit button and `#rental-cfg-status`.
+
+5. **Recurring & Annual Fixed Costs (`#rental-fixed-costs-card`, `.no-print`)**:
+   - Hosts `#rental-fixed-cost-form` to add or edit a fixed cost (`Name`,
+     `Category`, `Schedule E Line`, `Amount`, `Frequency`, `Mortgage P&I`
+     checkbox + conditional `Interest Portion` input, optional
+     `Effective Start` / `Effective End` months).
+   - Management table (wrapped in `.table-scroll`) showing active and paused
+     rows with `Billing Amount`, `Frequency`, `Monthly Accrual`, `Annual Total`
+     (exact cents via `formatExactMoney`, `tabular-nums`), `Schedule E Line`,
+     `Active` toggle, `Edit`, and `Delete`.
+
+6. **Log Direct Rental Entry (`#rental-direct-entry-card`, `.no-print`)**:
+   - Hosts `#rental-txn-form` for logging direct income/expense entries on the
+     selected `real_estate` account, upgrading `#rental-txn-category` with a
+     `<datalist>` of recognized rental categories plus user categories.
+
+7. **Cross-Tab Navigation & State Sync**:
+   - `openRentalDataSettings(sectionId = 'rental-data-selector-card')` syncs
+     `#rental-data-account` to `#rental-account`'s value, loads the rental
+     data-entry state for that property, and delegates to `#21`'s
+     `openDataSettingsSection(sectionId)`.
+   - Changing `#rental-data-account` updates `#rental-account` (and vice versa)
+     and reloads config, fixed costs, PM statements, and summary for that
+     property.
+   - Saving any PM statement, config, fixed cost, or direct rental entry
+     refreshes Rental tab state cleanly (`loadRentalTab()` / summary & Schedule
+     E caches) and calls `loadAccountsSidebar()` when applicable.
+
+### Part C: Print CSS (`@media print`) & Retirement Tab Fix
+
+- **Print CSS (`@media print`)**:
+  - Default print continues to show `#tab-backup`'s `#plan-report-card` only
+    (Spec 030 unchanged), hides `#accounts-sidebar` and `#sidebar-toggle-btn`
+    (`#21`), hides all `.no-print` cards including the 5 rental data-entry
+    cards, and hides all mobile nav elements (Spec 008 unchanged).
+  - Clicking **Print Schedule E** on `#tab-rental` toggles
+    `body.printing-schedule-e` around `window.print()`; under `@media print`,
+    `body.printing-schedule-e` hides `#tab-backup`, `#accounts-sidebar`,
+    `#sidebar-toggle-btn`, and all non-Schedule-E cards in `#tab-rental`,
+    printing only `#rental-schedule-e-card` cleanly in light mode.
+- **Retirement Tab Integration Fix**:
+  - Update `useRentalIncome()` in `frontend/index.html` to fill
+    `#ret-other-income` using `Math.round(summary.monthly_net_cash_flow_usd)`
+    (and fall back cleanly when `months_with_activity === 0` and no fixed costs
+    exist), fixing the existing `summary.net_profit` (`undefined` -> `NaN`)
+    bug.
 
 ## Planner's choices the owner can change
 
@@ -870,6 +1085,16 @@ one-line fix in `useRentalIncome()` and scoped `@media print` rules):
    accounts, while short names (`Insurance`, `Utilities`, `Taxes`) still work
    for direct entries on the `real_estate` account or explicitly assigned
    transactions.
+7. **Lightweight inline reading/triage controls stay on `#tab-rental`, while
+   all rental data-entry forms live in `#tab-backup` (Data & Settings)**:
+   Following `#21`'s read-first model (where Spending keeps inline category
+   dropdowns while moving CSV import and Manage Categories into `#tab-backup`),
+   `#tab-rental` keeps the per-month `Gross Statement` ↔ `Net Bank` toggle,
+   direct-entry Delete, and multi-property Assign Property `<select>`, while
+   PM statement import/editing, Rental Config, Fixed Costs CRUD, and Direct
+   Entry logging all live in `#tab-backup` behind 1-click jump buttons. If you
+   prefer moving the `Gross Statement` ↔ `Net Bank` toggle exclusively into
+   Data & Settings as well, it can be removed from `#rental-pm-summary-card`.
 
 ## Risks for the reviewer
 
@@ -909,12 +1134,26 @@ one-line fix in `useRentalIncome()` and scoped `@media print` rules):
    `PRAGMA table_info(rental_config)` checks and `ALTER TABLE ... ADD COLUMN`
    with safe defaults (`auto_link_transactions INTEGER NOT NULL DEFAULT 1`)
    without rebuilding or truncating existing `rental_config` rows.
-8. **Preserving Spec 008 mobile layout, Spec 030 print CSS, and Spec 063
-   default categories**: Verify `#rental-expense-chart` and
-   `#rental-cashflow-chart` retain their `.chart-scroll-wrap > .chart-scroll-inner`
-   structure, all new tables sit inside `.table-scroll`, `@media print` still
-   prints `#tab-backup` by default and hides mobile nav elements, and
-   `DEFAULT_CATEGORIES` remains untouched (15 items).
+8. **Preserving Spec 008 mobile layout, Spec 021 Data & Settings `.no-print`
+   isolation, Spec 030 print CSS, and Spec 063 default categories**: Verify
+   `#rental-expense-chart` and `#rental-cashflow-chart` retain their
+   `.chart-scroll-wrap > .chart-scroll-inner` structure, all new tables sit
+   inside `.table-scroll`, **every** rental data-entry card inside `#tab-backup`
+   (`#rental-data-selector-card`, `#rental-pm-import-card`, `#rental-config-card`,
+   `#rental-fixed-costs-card`, `#rental-direct-entry-card`) carries
+   `class="no-print"` while `#plan-report-card` does not, `@media print` still
+   prints only `#plan-report-card` by default (and only `#rental-schedule-e-card`
+   when `body.printing-schedule-e` is active, hiding `#accounts-sidebar` and
+   mobile nav elements in both cases), and `DEFAULT_CATEGORIES` remains
+   untouched (15 items).
 9. **CSV formula injection on Schedule E export**: Property names or addresses
    starting with `=`, `+`, `-`, or `@` must pass through `_sanitize_csv_cell`
    in `GET /api/rental/schedule-e/export`.
+10. **Cross-tab property selector sync & `#21` money formatting**: Verify
+    `#rental-account` and `#rental-data-account` stay synchronized in both
+    directions across multi-property households, saving any rental form in
+    `#tab-backup` refreshes `#tab-rental` state (and `loadAccountsSidebar()`
+    where applicable), KPI cards and chart axes use `formatWholeMoney`, ledgers
+    and Schedule E use `formatExactMoney` with `tabular-nums`, and negative
+    numbers always render with ASCII `-` before `$` (never `$-1,234` or
+    Unicode `−$1,234`).
