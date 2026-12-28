@@ -5656,10 +5656,14 @@ def _parse_pm_pdf(raw_bytes: bytes, month_hint: Optional[str]) -> dict:
         line = " ".join(raw_line.split()).strip()
         if not line:
             continue
-        if manager_name is None and re.search(
-            r"\b(property\s+management|realty|properties|management\s+llc|management\s+inc)\b",
-            line,
-            re.IGNORECASE,
+        if (
+            manager_name is None
+            and not _PM_AMOUNT_RE.search(line)
+            and re.search(
+                r"\b(property\s+management|realty|properties|management\s+llc|management\s+inc)\b",
+                line,
+                re.IGNORECASE,
+            )
         ):
             manager_name = line[:120]
             continue

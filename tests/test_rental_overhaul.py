@@ -240,3 +240,40 @@ def test_rental_parser_helpers() -> None:
     assert _parse_money_token("-$42.10") == -42.10
     assert _parse_money_token("  ") is None
     assert _parse_money_token("abc") is None
+
+
+def test_parse_pm_pdf_does_not_swallow_pm_fee_line_as_manager_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: a PDF with no company header must parse PM Fee lines as expenses."""
+    from backend import main as main_mod
+
+    class _FakePage:
+        def extract_text(self) -> str:
+            return (
+                "Statement Period: March 2026\n"
+                "Monthly Rent $2,800.00\n"
+                "Property Management Fee -$280.00\n"
+                "Owner Draw -$2,520.00\n"
+            )
+
+    class _FakePdf:
+        pages = [_FakePage()]
+
+        def __enter__(self) -> "_FakePdf":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    monkeypatch.setattr(main_mod.pdfplumber, "open", lambda *a, **kw: _FakePdf())
+    parsed = main_mod._parse_pm_pdf(b"%PDF-fake", None)
+    assert parsed["manager_name"] is None
+    assert parsed["month"] == "2026-03"
+    assert parsed["owner_draw"] == pytest.approx(2520.0)
+    descs = [ln["description"] for ln in parsed["lines"]]
+    assert "Property Management Fee" in descs
+    fee_line = next(ln for ln in parsed["lines"] if ln["description"] == "Property Management Fee")
+    assert fee_line["line_type"] == "expense"
+    assert fee_line["schedule_e_line"] == "management_fees"
+    assert fee_line["amount"] == pytest.approx(280.0)

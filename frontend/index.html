@@ -1484,6 +1484,14 @@
       margin: 0 !important;
     }
     body.printing-schedule-e #rental-schedule-e-card .no-print { display: none !important; }
+    body.printing-schedule-e #rental-schedule-e-card .rental-warning-box {
+      color: #111111 !important;
+      background: #fffbeb !important;
+      border-color: #d97706 !important;
+    }
+    body.printing-schedule-e #rental-schedule-e-card .rental-kpi-sub {
+      color: #4b5563 !important;
+    }
     body.printing-schedule-e .table-scroll { overflow: visible !important; }
     }
     .rental-topbar {
@@ -9037,7 +9045,7 @@
           },
           {
             label: useNorm ? 'Normalized Operating Exp.' : 'Operating Expenses',
-            data: rows.map(m => -(useNorm ? Math.max(0, m.normalized_expenses - (data.fixed_costs_monthly_mortgage || m.mortgage || 0)) : (m.operating_expenses ?? m.expenses))),
+            data: rows.map(m => -(useNorm ? Math.max(0, m.normalized_expenses - ((m.scheduled_mortgage > 0 || data.has_fixed_costs) ? (m.scheduled_mortgage || 0) : (m.mortgage || 0))) : (m.operating_expenses ?? m.expenses))),
             backgroundColor: '#ff9f0a',
             stack: 'pnl',
           },
@@ -10914,7 +10922,7 @@
     const bulkMonth = document.getElementById('bulk-balance-month');
     if (bulkMonth && !bulkMonth.value) bulkMonth.value = currentMonthStr();
     Promise.allSettled([
-      loadAccounts(),
+      loadAccounts().then(() => loadRentalDataSettings()),
       loadFxRates({ silent: true }),
       loadCategories(),
       loadBulkBalanceEntry(),
