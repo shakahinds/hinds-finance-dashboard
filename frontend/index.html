@@ -2369,6 +2369,165 @@
     color: var(--muted);
     margin: 0.25rem 0;
   }
+  /* Portfolio Analysis (#003) */
+  .portfolio-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.75rem;
+  }
+  .portfolio-card-header h2,
+  .portfolio-card-header h3 { margin: 0; }
+  .portfolio-coverage-note {
+    font-size: 0.88rem;
+    color: var(--muted);
+    margin: -0.25rem 0 0.85rem;
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+  }
+  .portfolio-alloc-grid {
+    display: grid;
+    grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+    gap: 1.25rem;
+    align-items: start;
+  }
+  .portfolio-alloc-grid > * { min-width: 0; }
+  .portfolio-card-header .btn,
+  .portfolio-targets-actions .btn,
+  #holdings-tbody .btn { margin-top: 0; }
+  .portfolio-chart-wrap {
+    position: relative;
+    height: 240px;
+    width: 100%;
+    max-width: 300px;
+    margin: 0 auto;
+  }
+  .portfolio-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 0.85rem;
+  }
+  .portfolio-targets-editor {
+    margin-bottom: 1rem;
+    padding: 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg);
+  }
+  .portfolio-targets-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 0.6rem 0.9rem;
+    margin-bottom: 0.75rem;
+  }
+  .portfolio-targets-grid label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .portfolio-targets-grid input {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .portfolio-targets-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+  .portfolio-badge {
+    display: inline-block;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .portfolio-badge-ok { background: rgba(22, 163, 74, 0.15); color: var(--good); }
+  .portfolio-badge-warn { background: rgba(217, 119, 6, 0.16); color: var(--warn); }
+  .portfolio-badge-high { background: rgba(220, 38, 38, 0.15); color: var(--bad); }
+  .portfolio-drift-warn { color: var(--warn); font-weight: 600; }
+  .portfolio-drift-ok { color: var(--good); }
+  .portfolio-drift-muted { color: var(--muted); }
+  .portfolio-conc-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+  .portfolio-conc-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .portfolio-conc-meta {
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .portfolio-conc-right {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .portfolio-toggle-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.86rem;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .portfolio-toggle-label input[type="checkbox"] { width: auto; margin: 0; }
+  .portfolio-inline-select {
+    min-width: 150px;
+    padding: 0.25rem 0.4rem;
+    font-size: 0.84rem;
+  }
+  .portfolio-inline-er {
+    width: 78px;
+    padding: 0.25rem 0.4rem;
+    font-size: 0.84rem;
+    text-align: right;
+  }
+  .portfolio-sub-pct {
+    display: block;
+    font-size: 0.76rem;
+    color: var(--muted);
+  }
+  .portfolio-row-actions {
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .portfolio-form-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.65rem;
+  }
+  @media (max-width: 767px) {
+    .portfolio-alloc-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .portfolio-kpi-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .portfolio-form-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
 </style>
 </head>
 <body>
@@ -2412,6 +2571,71 @@
       <div class="cat-modal-actions">
         <button type="button" class="btn secondary" id="cat-modal-cancel-btn">Cancel</button>
         <button type="submit" class="btn" id="cat-modal-submit-btn">Create Category</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="cat-modal-backdrop" id="add-holding-modal" role="dialog" aria-modal="true" aria-labelledby="add-holding-modal-title" hidden>
+  <div class="cat-modal-dialog" style="max-width:480px;">
+    <h3 id="add-holding-modal-title">Add Holding</h3>
+    <p class="cat-modal-context" id="add-holding-lookup-hint" hidden></p>
+    <form id="add-holding-form" onsubmit="submitAddHolding(event)" novalidate>
+      <div class="cat-modal-field">
+        <label for="add-holding-account">Account</label>
+        <select id="add-holding-account" name="account_id" required></select>
+      </div>
+      <div class="portfolio-form-row">
+        <div class="cat-modal-field">
+          <label for="add-holding-symbol">Symbol</label>
+          <input type="text" id="add-holding-symbol" name="symbol" maxlength="20" placeholder="e.g. VOO, QQQ, AAPL" oninput="scheduleHoldingSymbolLookup()" onblur="lookupHoldingSymbol()" required>
+        </div>
+        <div class="cat-modal-field">
+          <label for="add-holding-asof">As-of Date</label>
+          <input type="date" id="add-holding-asof" name="as_of_date">
+        </div>
+      </div>
+      <div class="cat-modal-field">
+        <label for="add-holding-description">Description</label>
+        <input type="text" id="add-holding-description" name="description" maxlength="120" placeholder="Fund or stock name">
+      </div>
+      <div class="portfolio-form-row">
+        <div class="cat-modal-field">
+          <label for="add-holding-asset-class">Asset Class</label>
+          <select id="add-holding-asset-class" name="asset_class">
+            <option value="">Unclassified</option>
+            <option value="us_stocks">US Stocks</option>
+            <option value="intl_stocks">International Stocks</option>
+            <option value="bonds">Bonds</option>
+            <option value="cash">Cash &amp; Money Market</option>
+            <option value="real_estate">Real Estate / REITs</option>
+            <option value="single_stock">Single Stock</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div class="cat-modal-field">
+          <label for="add-holding-er">Expense Ratio (%)</label>
+          <input type="number" id="add-holding-er" name="expense_ratio" step="0.005" min="0" max="10" placeholder="e.g. 0.03">
+        </div>
+      </div>
+      <div class="portfolio-form-row">
+        <div class="cat-modal-field">
+          <label for="add-holding-shares">Shares (optional)</label>
+          <input type="number" id="add-holding-shares" name="shares" step="any" min="0" oninput="updateAddHoldingValuePreview()" placeholder="e.g. 10">
+        </div>
+        <div class="cat-modal-field">
+          <label for="add-holding-price">Price (optional)</label>
+          <input type="number" id="add-holding-price" name="price" step="any" min="0" oninput="updateAddHoldingValuePreview()" placeholder="e.g. 500.00">
+        </div>
+      </div>
+      <div class="cat-modal-field">
+        <label for="add-holding-value">Market Value (optional if Shares &amp; Price set)</label>
+        <input type="number" id="add-holding-value" name="value" step="0.01" min="0" placeholder="Auto-calculated from Shares × Price">
+      </div>
+      <div class="cat-inline-error" id="add-holding-error" role="alert" hidden></div>
+      <div class="cat-modal-actions">
+        <button type="button" class="btn secondary" onclick="closeAddHoldingModal()">Cancel</button>
+        <button type="submit" class="btn" id="add-holding-submit-btn">Save Holding</button>
       </div>
     </form>
   </div>
@@ -2849,6 +3073,125 @@
     <!-- ═══════════ INVESTMENTS TAB ═══════════ -->
     <section id="tab-investments" class="tab-page">
 
+      <div id="portfolio-analysis-section">
+        <div class="card">
+          <div class="portfolio-card-header">
+            <h2>📊 Portfolio Analysis</h2>
+            <button type="button" class="btn secondary" id="portfolio-import-jump-btn" onclick="jumpToImportHoldings()" style="display:none;">Import Holdings</button>
+          </div>
+          <div class="portfolio-coverage-note" id="portfolio-coverage-note">Loading portfolio analysis…</div>
+          <div id="portfolio-empty-state" style="display:none; padding:0.75rem 0; color:var(--muted);">
+            No holdings have been imported yet. Import a brokerage CSV/PDF/XLSX in <strong>Data &amp; Settings</strong> or add individual holdings from an account below to unlock allocation, fees, concentration, and tax-location analysis.
+          </div>
+        </div>
+
+        <div class="card" id="portfolio-allocation-card">
+          <div class="portfolio-card-header">
+            <h3>Asset Allocation</h3>
+            <button type="button" class="btn secondary" id="portfolio-edit-targets-btn" onclick="togglePortfolioTargetsEditor()">Set Target Mix</button>
+          </div>
+          <div id="portfolio-targets-editor" class="portfolio-targets-editor" style="display:none;">
+            <div id="portfolio-targets-inputs" class="portfolio-targets-grid"></div>
+            <div class="portfolio-targets-actions">
+              <span id="portfolio-targets-sum-badge" class="portfolio-badge portfolio-badge-ok tabular-nums">Total: 0%</span>
+              <button type="button" class="btn" onclick="savePortfolioTargets()">Save Targets</button>
+              <button type="button" class="btn secondary" onclick="clearPortfolioTargets()">Clear Targets</button>
+              <button type="button" class="btn secondary" onclick="togglePortfolioTargetsEditor(false)">Cancel</button>
+            </div>
+          </div>
+          <div class="portfolio-alloc-grid">
+            <div class="portfolio-chart-wrap">
+              <canvas id="portfolio-allocation-chart"></canvas>
+            </div>
+            <div class="table-scroll">
+              <table id="portfolio-allocation-table">
+                <thead>
+                  <tr>
+                    <th>Asset Class</th>
+                    <th style="text-align:right;">Value</th>
+                    <th style="text-align:right;">Actual %</th>
+                    <th id="portfolio-alloc-target-th" style="text-align:right; display:none;">Target %</th>
+                    <th id="portfolio-alloc-drift-th" style="text-align:right; display:none;">Drift</th>
+                  </tr>
+                </thead>
+                <tbody id="portfolio-allocation-tbody">
+                  <tr><td colspan="5" class="empty-state">No holdings data yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="portfolio-fees-card">
+          <h3>Fund Fees &amp; 10-Year Drag</h3>
+          <div class="portfolio-kpi-grid">
+            <div class="stat-box">
+              <div class="label">Weighted Expense Ratio</div>
+              <div class="value tabular-nums" id="portfolio-weighted-er">—</div>
+            </div>
+            <div class="stat-box">
+              <div class="label">Annual Fee Cost</div>
+              <div class="value tabular-nums" id="portfolio-annual-fee">—</div>
+              <div class="sub tabular-nums" id="portfolio-annual-fee-sub" style="font-size:0.78rem; color:var(--muted);"></div>
+            </div>
+            <div class="stat-box">
+              <div class="label">Projected 10-Year Fee Drag</div>
+              <div class="value tabular-nums" id="portfolio-fee-drag-10yr">—</div>
+              <div class="sub" id="portfolio-fee-drag-sub" style="font-size:0.78rem; color:var(--muted);"></div>
+            </div>
+          </div>
+          <div id="portfolio-fees-coverage" style="font-size:0.84rem; color:var(--muted); margin-bottom:0.65rem; display:none;"></div>
+          <div class="table-scroll" id="portfolio-fees-table-wrap" style="display:none;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Account</th>
+                  <th style="text-align:right;">Value</th>
+                  <th style="text-align:right;">ER %</th>
+                  <th style="text-align:right;">Annual Fee</th>
+                </tr>
+              </thead>
+              <tbody id="portfolio-fees-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card" id="portfolio-concentration-card">
+          <div class="portfolio-card-header">
+            <h3>Single-Stock Concentration</h3>
+            <label class="portfolio-toggle-label">
+              <input type="checkbox" id="portfolio-include-rsu" onchange="loadPortfolioAnalysis()">
+              <span id="portfolio-include-rsu-label">Include unvested RSUs</span>
+            </label>
+          </div>
+          <div id="portfolio-concentration-list" class="portfolio-conc-list">
+            <div style="color:var(--muted); font-size:0.9rem;">Loading…</div>
+          </div>
+        </div>
+
+        <div class="card" id="portfolio-location-card">
+          <h3>Asset Location Matrix</h3>
+          <div class="table-scroll">
+            <table id="portfolio-location-table">
+              <thead>
+                <tr>
+                  <th>Asset Class</th>
+                  <th style="text-align:right;">Taxable</th>
+                  <th style="text-align:right;">Tax-Deferred</th>
+                  <th style="text-align:right;">Roth</th>
+                  <th style="text-align:right;">Total</th>
+                </tr>
+              </thead>
+              <tbody id="portfolio-location-tbody">
+                <tr><td colspan="5" class="empty-state">No holdings data yet.</td></tr>
+              </tbody>
+              <tfoot id="portfolio-location-tfoot"></tfoot>
+            </table>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <h2>💼 Investment Accounts</h2>
         <table id="inv-accounts-table" class="mobile-cards-table">
@@ -2863,11 +3206,24 @@
 
       <div class="card" id="holdings-card" style="display:none;">
         <div id="holdings-table-wrap" style="display:none;">
-          <h3 id="holdings-table-title">Holdings</h3>
+          <div class="portfolio-card-header">
+            <h3 id="holdings-table-title">Holdings</h3>
+            <button type="button" class="btn secondary" id="add-holding-btn" onclick="openAddHoldingModal()">+ Add Holding</button>
+          </div>
           <div class="table-scroll">
             <table>
               <thead>
-                <tr><th>Symbol</th><th>Description</th><th>Shares</th><th>Price</th><th>Value</th><th>As of</th></tr>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Description</th>
+                  <th>Asset Class</th>
+                  <th style="text-align:right;">Expense Ratio</th>
+                  <th style="text-align:right;">Shares</th>
+                  <th style="text-align:right;">Price</th>
+                  <th style="text-align:right;">Value</th>
+                  <th>As of</th>
+                  <th></th>
+                </tr>
               </thead>
               <tbody id="holdings-tbody"></tbody>
             </table>
@@ -8412,20 +8768,13 @@
   }
 
   function nwMoney(v) {
-    const num = Number(v);
-    if (!Number.isFinite(num)) return '—';
-    const clean = Math.abs(num) < 0.005 ? 0 : num;
-    return `${clean < 0 ? '-' : ''}$${Math.abs(clean).toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`;
+    if (v == null || !Number.isFinite(Number(v))) return '—';
+    return formatExactMoney(v, 'USD');
   }
 
   function nwAxisTick(v) {
-    const rounded = Math.round(Number(v));
-    if (!Number.isFinite(rounded)) return '';
-    const clean = rounded === 0 ? 0 : rounded;
-    return `${clean < 0 ? '-' : ''}$${Math.abs(clean).toLocaleString('en-US')}`;
+    if (v == null || !Number.isFinite(Number(v))) return '';
+    return formatWholeMoney(v, 'USD');
   }
 
   function nwFormatChange(amount, pct) {
@@ -9484,8 +9833,491 @@
   // ═══════════════════════════════════════════
   const INVESTMENT_TYPES = ['investment', 'retirement', '529', 'real_estate'];
 
+  const PORTFOLIO_ASSET_CLASSES = [
+    { key: 'us_stocks', label: 'US Stocks', color: '#2563eb' },
+    { key: 'intl_stocks', label: 'International Stocks', color: '#0d9488' },
+    { key: 'bonds', label: 'Bonds', color: '#6366f1' },
+    { key: 'cash', label: 'Cash & Money Market', color: '#64748b' },
+    { key: 'real_estate', label: 'Real Estate / REITs', color: '#d97706' },
+    { key: 'single_stock', label: 'Single Stock', color: '#dc2626' },
+    { key: 'other', label: 'Other', color: '#8b5cf6' },
+  ];
+  const PORTFOLIO_UNCLASSIFIED_COLOR = '#94a3b8';
+  let lastPortfolioAnalysis = null;
+  let currentHoldingsAccountId = null;
+  let _holdingLookupTimer = null;
+
+  function portfolioAssetClassColor(key) {
+    const found = PORTFOLIO_ASSET_CLASSES.find(c => c.key === key);
+    return found ? found.color : PORTFOLIO_UNCLASSIFIED_COLOR;
+  }
+
+  function portfolioAssetClassOptionsHtml(selectedKey) {
+    const sel = selectedKey || '';
+    return [
+      `<option value=""${sel === '' ? ' selected' : ''}>Unclassified</option>`,
+      ...PORTFOLIO_ASSET_CLASSES.map(
+        c => `<option value="${c.key}"${sel === c.key ? ' selected' : ''}>${escapeHtml(c.label)}</option>`
+      ),
+    ].join('');
+  }
+
+  function jumpToImportHoldings() {
+    showTab('backup');
+    setTimeout(() => {
+      const card = document.getElementById('import-holdings-card');
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }
+
+  function buildPortfolioTargetsInputs(targets) {
+    const wrap = document.getElementById('portfolio-targets-inputs');
+    if (!wrap) return;
+    wrap.innerHTML = PORTFOLIO_ASSET_CLASSES.map(c => {
+      const val = targets && targets[c.key] != null ? targets[c.key] : '';
+      return `<label>${escapeHtml(c.label)} (%)
+        <input type="number" class="portfolio-target-input tabular-nums" data-asset-class="${c.key}"
+               step="0.5" min="0" max="100" value="${escapeHtml(val)}"
+               oninput="updatePortfolioTargetsTotal()" placeholder="0">
+      </label>`;
+    }).join('');
+    updatePortfolioTargetsTotal();
+  }
+
+  function togglePortfolioTargetsEditor(forceState) {
+    const editor = document.getElementById('portfolio-targets-editor');
+    if (!editor) return;
+    const isHidden = editor.style.display === 'none' || !editor.style.display;
+    const show = typeof forceState === 'boolean' ? forceState : isHidden;
+    editor.style.display = show ? 'block' : 'none';
+    if (show) {
+      buildPortfolioTargetsInputs(lastPortfolioAnalysis ? lastPortfolioAnalysis.targets : {});
+    }
+  }
+
+  function updatePortfolioTargetsTotal() {
+    const badge = document.getElementById('portfolio-targets-sum-badge');
+    if (!badge) return;
+    let total = 0;
+    document.querySelectorAll('.portfolio-target-input').forEach(inp => {
+      const v = Number(inp.value);
+      if (Number.isFinite(v) && v > 0) total += v;
+    });
+    total = Math.round(total * 100) / 100;
+    badge.textContent = `Total: ${total}%`;
+    const ok = total === 0 || Math.abs(total - 100) <= 0.01;
+    badge.className = `portfolio-badge tabular-nums ${ok ? 'portfolio-badge-ok' : 'portfolio-badge-warn'}`;
+  }
+
+  async function savePortfolioTargets() {
+    const targets = {};
+    document.querySelectorAll('.portfolio-target-input').forEach(inp => {
+      const cls = inp.getAttribute('data-asset-class');
+      const raw = inp.value.trim();
+      if (raw === '') return;
+      const v = Number(raw);
+      if (Number.isFinite(v) && v > 0) targets[cls] = v;
+    });
+    try {
+      await apiFetch(`${API}/portfolio/targets`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targets }),
+      });
+      togglePortfolioTargetsEditor(false);
+      showToast('✅ Saved target allocation mix');
+      await loadPortfolioAnalysis();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function clearPortfolioTargets() {
+    try {
+      await apiFetch(`${API}/portfolio/targets`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targets: {} }),
+      });
+      togglePortfolioTargetsEditor(false);
+      showToast('Cleared target allocation mix');
+      await loadPortfolioAnalysis();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function loadPortfolioAnalysis() {
+    const rsuToggle = document.getElementById('portfolio-include-rsu');
+    const includeRsu = !!(rsuToggle && rsuToggle.checked);
+    try {
+      const url = `${API}/portfolio/analysis${includeRsu ? '?include_unvested_rsu=true' : ''}`;
+      const data = await apiFetch(url);
+      lastPortfolioAnalysis = data;
+
+      // Coverage note & empty state
+      const noteEl = document.getElementById('portfolio-coverage-note');
+      const emptyEl = document.getElementById('portfolio-empty-state');
+      const jumpBtn = document.getElementById('portfolio-import-jump-btn');
+      const missing = data.accounts_without_holdings || [];
+      if (data.holdings_count === 0) {
+        if (noteEl) noteEl.textContent = '0 holdings analyzed across 0 accounts.';
+        if (emptyEl) emptyEl.style.display = 'block';
+        if (jumpBtn) jumpBtn.style.display = 'inline-flex';
+      } else {
+        if (emptyEl) emptyEl.style.display = 'none';
+        let text = `Analyzing ${formatWholeMoney(data.total_holdings_value_usd, 'USD')} across ${data.holdings_count} holding${data.holdings_count === 1 ? '' : 's'} in ${data.accounts_with_holdings} account${data.accounts_with_holdings === 1 ? '' : 's'}.`;
+        if (missing.length > 0) {
+          text += ` No holdings imported yet for: ${missing.join(', ')}.`;
+        }
+        if (noteEl) noteEl.textContent = text;
+        if (jumpBtn) jumpBtn.style.display = missing.length > 0 ? 'inline-flex' : 'none';
+      }
+
+      // Edit target button label
+      const editBtn = document.getElementById('portfolio-edit-targets-btn');
+      if (editBtn) editBtn.textContent = data.has_targets ? 'Edit Target Mix' : 'Set Target Mix';
+
+      // Card 1: Asset Allocation
+      const allocRows = data.allocation || [];
+      const hasTargets = !!data.has_targets;
+      const targetTh = document.getElementById('portfolio-alloc-target-th');
+      const driftTh = document.getElementById('portfolio-alloc-drift-th');
+      if (targetTh) targetTh.style.display = hasTargets ? '' : 'none';
+      if (driftTh) driftTh.style.display = hasTargets ? '' : 'none';
+
+      const allocTbody = document.getElementById('portfolio-allocation-tbody');
+      if (allocTbody) {
+        if (allocRows.length === 0) {
+          allocTbody.innerHTML = '<tr><td colspan="5" class="empty-state">No holdings data yet.</td></tr>';
+        } else {
+          allocTbody.innerHTML = allocRows.map(r => {
+            const swatch = `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${portfolioAssetClassColor(r.asset_class)};margin-right:0.45rem;"></span>`;
+            const targetCell = hasTargets
+              ? `<td style="text-align:right;" class="tabular-nums">${r.target_pct != null ? `${r.target_pct.toFixed(1)}%` : '—'}</td>`
+              : '';
+            let driftCell = '';
+            if (hasTargets) {
+              const dp = r.drift_pct || 0;
+              const dd = r.drift_usd || 0;
+              const sign = dp > 0 ? '+' : '';
+              const cls = Math.abs(dp) >= 5 ? 'portfolio-drift-warn' : (Math.abs(dp) < 1 ? 'portfolio-drift-ok' : 'portfolio-drift-muted');
+              driftCell = `<td style="text-align:right;" class="tabular-nums ${cls}">${sign}${dp.toFixed(2)}%<span class="portfolio-sub-pct">${formatWholeMoney(dd, 'USD', { showPlus: true })}</span></td>`;
+            }
+            return `<tr>
+              <td>${swatch}${escapeHtml(r.label)}</td>
+              <td style="text-align:right;" class="tabular-nums">${formatWholeMoney(r.actual_value_usd, 'USD')}</td>
+              <td style="text-align:right;" class="tabular-nums">${r.actual_pct.toFixed(2)}%</td>
+              ${targetCell}
+              ${driftCell}
+            </tr>`;
+          }).join('');
+        }
+      }
+
+      const chartSlices = allocRows.filter(r => r.actual_value_usd > 0);
+      if (chartSlices.length > 0) {
+        renderChart('portfolio-allocation-chart', {
+          type: 'doughnut',
+          data: {
+            labels: chartSlices.map(r => r.label),
+            datasets: [{
+              data: chartSlices.map(r => r.actual_value_usd),
+              backgroundColor: chartSlices.map(r => portfolioAssetClassColor(r.asset_class)),
+              borderWidth: 1,
+            }],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                callbacks: {
+                  label: ctx => {
+                    const row = chartSlices[ctx.dataIndex];
+                    return `${ctx.label}: ${formatWholeMoney(ctx.parsed, 'USD')} (${row ? row.actual_pct.toFixed(1) : '0.0'}%)`;
+                  },
+                },
+              },
+            },
+          },
+        });
+      } else if (charts['portfolio-allocation-chart']) {
+        charts['portfolio-allocation-chart'].destroy();
+        delete charts['portfolio-allocation-chart'];
+      }
+
+      // Card 2: Fund Fees & 10-Year Drag
+      const fees = data.fees || {};
+      const erEl = document.getElementById('portfolio-weighted-er');
+      const annualEl = document.getElementById('portfolio-annual-fee');
+      const annualSubEl = document.getElementById('portfolio-annual-fee-sub');
+      const dragEl = document.getElementById('portfolio-fee-drag-10yr');
+      const dragSubEl = document.getElementById('portfolio-fee-drag-sub');
+      if (erEl) {
+        erEl.textContent = fees.weighted_expense_ratio_pct != null
+          ? `${fees.weighted_expense_ratio_pct.toFixed(2)}%`
+          : '—';
+      }
+      if (annualEl) {
+        annualEl.textContent = `${formatWholeMoney(fees.annual_fee_cost_usd || 0, 'USD')}/yr`;
+      }
+      if (annualSubEl) {
+        annualSubEl.textContent = (fees.annual_fee_cost_usd || 0) > 0 && fees.annual_fee_cost_usd < 100
+          ? `${formatExactMoney(fees.annual_fee_cost_usd, 'USD')}/yr exact`
+          : '';
+      }
+      if (dragEl) {
+        dragEl.textContent = formatWholeMoney(fees.fee_drag_10yr_usd || 0, 'USD');
+      }
+      if (dragSubEl) {
+        dragSubEl.textContent = `At ${(fees.assumed_return_pct ?? 7.0).toFixed(1)}% annual return, compounded`;
+      }
+      const feeCovEl = document.getElementById('portfolio-fees-coverage');
+      if (feeCovEl) {
+        if ((fees.unrated_holdings_count || 0) > 0) {
+          feeCovEl.style.display = 'block';
+          feeCovEl.textContent = `Based on ${formatWholeMoney(fees.rated_value_usd || 0, 'USD')} across ${fees.rated_holdings_count} rated holding${fees.rated_holdings_count === 1 ? '' : 's'}; ${fees.unrated_holdings_count} holding${fees.unrated_holdings_count === 1 ? '' : 's'} missing expense ratio.`;
+        } else {
+          feeCovEl.style.display = 'none';
+        }
+      }
+      const topFees = (fees.holdings || []).filter(h => h.annual_fee_usd > 0).slice(0, 8);
+      const feesWrap = document.getElementById('portfolio-fees-table-wrap');
+      const feesTbody = document.getElementById('portfolio-fees-tbody');
+      if (feesWrap && feesTbody) {
+        if (topFees.length === 0) {
+          feesWrap.style.display = 'none';
+        } else {
+          feesWrap.style.display = 'block';
+          feesTbody.innerHTML = topFees.map(h => `<tr>
+            <td><strong>${escapeHtml(h.symbol)}</strong></td>
+            <td>${escapeHtml(h.account_name)}</td>
+            <td style="text-align:right;" class="tabular-nums">${formatWholeMoney(h.value_usd, 'USD')}</td>
+            <td style="text-align:right;" class="tabular-nums">${Number(h.expense_ratio).toFixed(2)}%</td>
+            <td style="text-align:right;" class="tabular-nums">${formatExactMoney(h.annual_fee_usd, 'USD')}</td>
+          </tr>`).join('');
+        }
+      }
+
+      // Card 3: Single-Stock Concentration
+      const conc = data.concentration || {};
+      const rsuLabelEl = document.getElementById('portfolio-include-rsu-label');
+      if (rsuLabelEl) {
+        const rsuVal = conc.unvested_rsu_value_usd || 0;
+        rsuLabelEl.textContent = rsuVal > 0
+          ? `Include unvested RSUs (${formatWholeMoney(rsuVal, 'USD')})`
+          : 'Include unvested RSUs';
+      }
+      const concListEl = document.getElementById('portfolio-concentration-list');
+      if (concListEl) {
+        const positions = conc.positions || [];
+        if (positions.length === 0) {
+          concListEl.innerHTML = '<div style="color:var(--muted); font-size:0.9rem;">No single-stock positions above threshold — mark individual stocks as Single Stock in Holdings to track concentration.</div>';
+        } else {
+          concListEl.innerHTML = positions.map(p => {
+            let badgeCls = 'portfolio-badge-ok';
+            let badgeText = 'Within Limit';
+            if (p.severity === 'high') {
+              badgeCls = 'portfolio-badge-high';
+              badgeText = 'High Alert (>20%)';
+            } else if (p.severity === 'warning') {
+              badgeCls = 'portfolio-badge-warn';
+              badgeText = 'Warning (>10%)';
+            }
+            const accts = (p.account_names || []).join(', ');
+            return `<div class="portfolio-conc-row">
+              <div>
+                <div><strong>${escapeHtml(p.label)}</strong></div>
+                <div class="portfolio-conc-meta">${escapeHtml(accts)}</div>
+              </div>
+              <div class="portfolio-conc-right">
+                <span class="tabular-nums"><strong>${formatWholeMoney(p.value_usd, 'USD')}</strong> · ${p.pct_of_portfolio.toFixed(2)}%</span>
+                <span class="portfolio-badge ${badgeCls}">${badgeText}</span>
+              </div>
+            </div>`;
+          }).join('');
+        }
+      }
+
+      // Card 4: Asset Location Matrix
+      const loc = data.asset_location || {};
+      const locRows = loc.rows || [];
+      const locTotals = loc.bucket_totals || {};
+      const locTbody = document.getElementById('portfolio-location-tbody');
+      const locTfoot = document.getElementById('portfolio-location-tfoot');
+      const fmtLocCell = (usd, pct) => {
+        if (!usd || usd <= 0) return '<span style="color:var(--muted);">—</span>';
+        return `${formatWholeMoney(usd, 'USD')}<span class="portfolio-sub-pct">${pct.toFixed(1)}%</span>`;
+      };
+      if (locTbody) {
+        if (locRows.length === 0) {
+          locTbody.innerHTML = '<tr><td colspan="5" class="empty-state">No holdings data yet.</td></tr>';
+          if (locTfoot) locTfoot.innerHTML = '';
+        } else {
+          locTbody.innerHTML = locRows.map(r => `<tr>
+            <td>${escapeHtml(r.label)}</td>
+            <td style="text-align:right;" class="tabular-nums">${fmtLocCell(r.taxable_usd, r.taxable_pct)}</td>
+            <td style="text-align:right;" class="tabular-nums">${fmtLocCell(r.tax_deferred_usd, r.tax_deferred_pct)}</td>
+            <td style="text-align:right;" class="tabular-nums">${fmtLocCell(r.roth_usd, r.roth_pct)}</td>
+            <td style="text-align:right;" class="tabular-nums"><strong>${formatWholeMoney(r.total_usd, 'USD')}</strong></td>
+          </tr>`).join('');
+          if (locTfoot) {
+            locTfoot.innerHTML = `<tr style="font-weight:700; border-top:2px solid var(--border);">
+              <td>Total</td>
+              <td style="text-align:right;" class="tabular-nums">${fmtLocCell(locTotals.taxable_usd, locTotals.taxable_pct || 0)}</td>
+              <td style="text-align:right;" class="tabular-nums">${fmtLocCell(locTotals.tax_deferred_usd, locTotals.tax_deferred_pct || 0)}</td>
+              <td style="text-align:right;" class="tabular-nums">${fmtLocCell(locTotals.roth_usd, locTotals.roth_pct || 0)}</td>
+              <td style="text-align:right;" class="tabular-nums">${formatWholeMoney(locTotals.total_usd || 0, 'USD')}</td>
+            </tr>`;
+          }
+        }
+      }
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function updateHoldingMetadata(holdingId, patch) {
+    try {
+      await apiFetch(`${API}/holdings/${holdingId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      await loadPortfolioAnalysis();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function deleteHoldingRow(holdingId, accountId) {
+    try {
+      await apiFetch(`${API}/holdings/${holdingId}`, { method: 'DELETE' });
+      showToast('Deleted holding');
+      if (accountId != null) await loadHoldings(accountId);
+      await loadPortfolioAnalysis();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  function openAddHoldingModal(accountId) {
+    const modal = document.getElementById('add-holding-modal');
+    if (!modal) return;
+    const acctSel = document.getElementById('add-holding-account');
+    const invAccounts = accounts.filter(a => INVESTMENT_TYPES.includes(a.type) && a.type !== 'real_estate');
+    const chosenId = accountId != null ? accountId : currentHoldingsAccountId;
+    if (acctSel) {
+      acctSel.innerHTML = invAccounts.map(
+        a => `<option value="${a.id}"${String(a.id) === String(chosenId) ? ' selected' : ''}>${escapeHtml(accountDisplayName(a))}</option>`
+      ).join('');
+    }
+    const form = document.getElementById('add-holding-form');
+    if (form) form.reset();
+    if (acctSel && chosenId != null) acctSel.value = String(chosenId);
+    const asOfEl = document.getElementById('add-holding-asof');
+    if (asOfEl) asOfEl.value = new Date().toISOString().slice(0, 10);
+    const hint = document.getElementById('add-holding-lookup-hint');
+    if (hint) { hint.hidden = true; hint.textContent = ''; }
+    const err = document.getElementById('add-holding-error');
+    if (err) { err.hidden = true; err.textContent = ''; }
+    modal.hidden = false;
+    const symEl = document.getElementById('add-holding-symbol');
+    if (symEl) symEl.focus();
+  }
+
+  function closeAddHoldingModal() {
+    const modal = document.getElementById('add-holding-modal');
+    if (modal) modal.hidden = true;
+  }
+
+  function scheduleHoldingSymbolLookup() {
+    if (_holdingLookupTimer) clearTimeout(_holdingLookupTimer);
+    _holdingLookupTimer = setTimeout(() => lookupHoldingSymbol(), 250);
+  }
+
+  async function lookupHoldingSymbol() {
+    const symEl = document.getElementById('add-holding-symbol');
+    const hintEl = document.getElementById('add-holding-lookup-hint');
+    if (!symEl) return;
+    const symbol = symEl.value.trim().toUpperCase();
+    if (!symbol) {
+      if (hintEl) { hintEl.hidden = true; hintEl.textContent = ''; }
+      return;
+    }
+    try {
+      const res = await apiFetch(`${API}/holdings/lookup?symbol=${encodeURIComponent(symbol)}`);
+      if (res && res.found) {
+        const descEl = document.getElementById('add-holding-description');
+        const clsEl = document.getElementById('add-holding-asset-class');
+        const erEl = document.getElementById('add-holding-er');
+        if (descEl && !descEl.value.trim()) descEl.value = res.name || '';
+        if (clsEl && !clsEl.value) clsEl.value = res.asset_class || '';
+        if (erEl && erEl.value === '' && res.expense_ratio != null) erEl.value = String(res.expense_ratio);
+        if (hintEl) {
+          hintEl.hidden = false;
+          hintEl.textContent = 'Auto-filled from built-in catalog — editable';
+        }
+      } else if (hintEl) {
+        hintEl.hidden = true;
+        hintEl.textContent = '';
+      }
+    } catch (e) { /* non-fatal */ }
+  }
+
+  function updateAddHoldingValuePreview() {
+    const shEl = document.getElementById('add-holding-shares');
+    const prEl = document.getElementById('add-holding-price');
+    const valEl = document.getElementById('add-holding-value');
+    if (!shEl || !prEl || !valEl) return;
+    const shares = Number(shEl.value);
+    const price = Number(prEl.value);
+    if (shEl.value !== '' && prEl.value !== '' && Number.isFinite(shares) && Number.isFinite(price)) {
+      valEl.placeholder = `Computed: ${(shares * price).toFixed(2)}`;
+    } else {
+      valEl.placeholder = 'Auto-calculated from Shares × Price';
+    }
+  }
+
+  async function submitAddHolding(event) {
+    event.preventDefault();
+    const errEl = document.getElementById('add-holding-error');
+    const showErr = msg => { if (errEl) { errEl.textContent = msg; errEl.hidden = false; } };
+    if (errEl) { errEl.hidden = true; errEl.textContent = ''; }
+
+    const accountId = Number(document.getElementById('add-holding-account').value);
+    const symbol = document.getElementById('add-holding-symbol').value.trim().toUpperCase();
+    if (!accountId || !symbol) {
+      showErr('Select an account and enter a ticker symbol.');
+      return;
+    }
+    const payload = { account_id: accountId, symbol };
+    const desc = document.getElementById('add-holding-description').value.trim();
+    if (desc) payload.description = desc;
+    const cls = document.getElementById('add-holding-asset-class').value;
+    if (cls !== '') payload.asset_class = cls;
+    const erRaw = document.getElementById('add-holding-er').value.trim();
+    if (erRaw !== '') payload.expense_ratio = Number(erRaw);
+    const shRaw = document.getElementById('add-holding-shares').value.trim();
+    if (shRaw !== '') payload.shares = Number(shRaw);
+    const prRaw = document.getElementById('add-holding-price').value.trim();
+    if (prRaw !== '') payload.price = Number(prRaw);
+    const valRaw = document.getElementById('add-holding-value').value.trim();
+    if (valRaw !== '') payload.value = Number(valRaw);
+    const asOfRaw = document.getElementById('add-holding-asof').value.trim();
+    if (asOfRaw) payload.as_of_date = asOfRaw;
+
+    try {
+      await apiFetch(`${API}/holdings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      closeAddHoldingModal();
+      showToast(`✅ Added ${symbol}`);
+      currentHoldingsAccountId = accountId;
+      await loadHoldings(accountId);
+      await loadPortfolioAnalysis();
+    } catch (e) {
+      showErr(e && e.message ? e.message : 'Failed to save holding.');
+    }
+  }
+
   async function loadInvestmentsTab() {
     await loadAccounts(); // refresh account list + selects
+    loadPortfolioAnalysis();
     loadEquityGrants(); // independent of the accounts table — fire and forget
     const tbody = document.getElementById('inv-accounts-tbody');
     const invAccounts = accounts.filter(a => INVESTMENT_TYPES.includes(a.type));
@@ -9578,6 +10410,7 @@
   }
 
   async function loadHoldings(accountId) {
+    currentHoldingsAccountId = accountId;
     try {
       const holdings = await apiFetch(`${API}/holdings?account_id=${accountId}`);
       const card = document.getElementById('holdings-card');
@@ -9590,7 +10423,7 @@
       if (card) card.style.display = 'block';
       wrap.style.display = 'block';
       if (holdings.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No holdings for this account.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-state">No holdings for this account.</td></tr>';
         return;
       }
       tbody.innerHTML = holdings.map(h => {
@@ -9601,14 +10434,28 @@
         const valCell = h.value == null
           ? '—'
           : formatDualNativePrimary(h.value, h.value_usd, cur);
+        const erVal = h.expense_ratio != null ? String(h.expense_ratio) : '';
         return `
         <tr>
-          <td>${escapeHtml(h.symbol)}</td>
+          <td><strong>${escapeHtml(h.symbol)}</strong></td>
           <td>${escapeHtml(h.description || '—')}</td>
-          <td>${h.shares == null ? '—' : h.shares.toLocaleString(undefined, { maximumFractionDigits: 4 })}</td>
-          <td>${priceCell}</td>
-          <td>${valCell}</td>
-          <td>${escapeHtml(h.as_of_date)}</td>
+          <td>
+            <select class="portfolio-inline-select" aria-label="Asset class for ${escapeHtml(h.symbol)}"
+                    onchange="updateHoldingMetadata(${h.id}, { asset_class: this.value || null })">
+              ${portfolioAssetClassOptionsHtml(h.asset_class)}
+            </select>
+          </td>
+          <td style="text-align:right;">
+            <input type="number" class="portfolio-inline-er tabular-nums" step="0.005" min="0" max="10"
+                   aria-label="Expense ratio for ${escapeHtml(h.symbol)}"
+                   value="${escapeHtml(erVal)}" placeholder="—"
+                   onchange="updateHoldingMetadata(${h.id}, { expense_ratio: this.value.trim() === '' ? null : Number(this.value) })">
+          </td>
+          <td style="text-align:right;" class="tabular-nums">${h.shares == null ? '—' : h.shares.toLocaleString(undefined, { maximumFractionDigits: 4 })}</td>
+          <td style="text-align:right;" class="tabular-nums">${priceCell}</td>
+          <td style="text-align:right;" class="tabular-nums">${valCell}</td>
+          <td class="tabular-nums">${escapeHtml(h.as_of_date)}</td>
+          <td><button type="button" class="btn secondary" style="padding:0.15rem 0.45rem;" title="Delete holding" aria-label="Delete ${escapeHtml(h.symbol)}" onclick="deleteHoldingRow(${h.id}, ${accountId})">×</button></td>
         </tr>
       `;
       }).join('');
@@ -13412,6 +14259,18 @@
       document.getElementById('tx-export-btn').addEventListener('click', exportTransactionsCsv);
       document.getElementById('tx-rules-btn').addEventListener('click', openCategoryRulesModal);
       document.getElementById('rules-close-btn').addEventListener('click', closeCategoryRulesModal);
+      const addHoldingModalEl = document.getElementById('add-holding-modal');
+      if (addHoldingModalEl) {
+        addHoldingModalEl.addEventListener('click', e => {
+          if (e.target.id === 'add-holding-modal') closeAddHoldingModal();
+        });
+      }
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+          const hm = document.getElementById('add-holding-modal');
+          if (hm && !hm.hidden) closeAddHoldingModal();
+        }
+      });
       document.getElementById('category-rules-modal').addEventListener('click', e => {
         if (e.target === e.currentTarget) closeCategoryRulesModal();
       });
