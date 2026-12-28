@@ -3,10 +3,10 @@
 - **Issue:** #27
 - **PR:** #66
 - **Branch:** `feat/027-recurring-charges-and-subscripti`
-- **Commit verified:** `38cf881`
+- **Commit verified:** `a9f6e7e` (post-merge re-verification after `685e222` merged `origin/main`; initial verification on `38cf881`)
 - **Verifier model:** `Google / google-vertex/gemini-4-neon, medium`
 - **Date:** 2026-12-28
-- **Environment:** Isolated worktree `/Users/shakahinds/bot-repos/wt-027-recurring-charges-and-subscripti`, uvicorn on `http://127.0.0.1:8127`, headless Chromium via Playwright (`1280×800` desktop and `390×844` mobile), full test suite (`455 passed in 36.65s`, including `12 passed` in `tests/acceptance/test_027_recurring_charges_and_subscriptions.py`).
+- **Environment:** Isolated worktree `/Users/shakahinds/bot-repos/wt-027-recurring-charges-and-subscripti`, uvicorn on `http://127.0.0.1:8127`, headless Chromium via Playwright (`1280×800` desktop and `390×844` mobile), full test suite (`491 passed in 36.13s`, including `12 passed` in `tests/acceptance/test_027_recurring_charges_and_subscriptions.py`).
 
 ## Summary
 
