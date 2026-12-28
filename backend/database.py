@@ -242,6 +242,17 @@ CREATE TABLE IF NOT EXISTS debt_paydown_config (
     FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS checkin_skips (
+    account_id INTEGER PRIMARY KEY,
+    skipped_at TEXT NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS checkin_dismissals (
+    month TEXT PRIMARY KEY,
+    dismissed_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions (account_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions (date);
 CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions (category);
