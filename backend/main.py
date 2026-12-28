@@ -169,13 +169,22 @@ class AccountPatch(BaseModel):
     beneficiary: Optional[str] = None
 
 
+DEFAULT_CATEGORY_NAMES: frozenset[str] = frozenset(name for name, _ in database.DEFAULT_CATEGORIES)
+
+
 class CategoryIn(BaseModel):
     name: str
     is_income: bool = False
 
 
+class CategoryPatch(BaseModel):
+    name: Optional[str] = None
+    is_income: Optional[bool] = None
+
+
 class CategoryOut(CategoryIn):
     id: int
+    is_default: bool = False
 
 
 class CategoryRuleIn(BaseModel):
@@ -1662,23 +1671,145 @@ def delete_account(account_id: int, conn: sqlite3.Connection = Depends(get_db)):
 # ---------------------------------------------------------------------------
 
 
+def _normalize_category_name(name: str) -> str:
+    cleaned = name.strip()
+    if not cleaned:
+        raise HTTPException(status_code=422, detail="Category name cannot be empty")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise HTTPException(
+            status_code=422, detail="Category name cannot contain control characters"
+        )
+    if len(cleaned) > 80:
+        raise HTTPException(status_code=422, detail="Category name must be 80 characters or fewer")
+    return cleaned
+
+
+def _category_out(row: sqlite3.Row) -> CategoryOut:
+    return CategoryOut(
+        id=row["id"],
+        name=row["name"],
+        is_income=bool(row["is_income"]),
+        is_default=row["name"] in DEFAULT_CATEGORY_NAMES,
+    )
+
+
 @app.get("/api/categories", response_model=list[CategoryOut])
 def list_categories(conn: sqlite3.Connection = Depends(get_db)):
-    rows = conn.execute("SELECT * FROM categories ORDER BY name").fetchall()
-    return [CategoryOut(id=r["id"], name=r["name"], is_income=bool(r["is_income"])) for r in rows]
+    rows = conn.execute(
+        "SELECT id, name, is_income FROM categories ORDER BY name COLLATE NOCASE, name"
+    ).fetchall()
+    return [_category_out(r) for r in rows]
 
 
 @app.post("/api/categories", response_model=CategoryOut)
 def create_category(category: CategoryIn, conn: sqlite3.Connection = Depends(get_db)):
+    name = _normalize_category_name(category.name)
+    dup = conn.execute("SELECT id FROM categories WHERE LOWER(name) = LOWER(?)", (name,)).fetchone()
+    if dup is not None:
+        raise HTTPException(status_code=400, detail="Category name already exists")
     try:
         cur = conn.execute(
             "INSERT INTO categories (name, is_income) VALUES (?, ?)",
-            (category.name, int(category.is_income)),
+            (name, int(category.is_income)),
         )
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=400, detail="Category name already exists")
-    row = conn.execute("SELECT * FROM categories WHERE id = ?", (cur.lastrowid,)).fetchone()
-    return CategoryOut(id=row["id"], name=row["name"], is_income=bool(row["is_income"]))
+    row = conn.execute(
+        "SELECT id, name, is_income FROM categories WHERE id = ?", (cur.lastrowid,)
+    ).fetchone()
+    return _category_out(row)
+
+
+@app.patch("/api/categories/{category_id}", response_model=CategoryOut)
+def update_category(
+    category_id: int,
+    patch: CategoryPatch,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    existing = conn.execute(
+        "SELECT id, name, is_income FROM categories WHERE id = ?", (category_id,)
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Category not found")
+    if existing["name"] in DEFAULT_CATEGORY_NAMES:
+        raise HTTPException(status_code=400, detail="Default categories cannot be modified")
+
+    updates = patch.model_dump(exclude_unset=True)
+    if "name" in updates:
+        if updates["name"] is None:
+            raise HTTPException(status_code=422, detail="Category name cannot be empty")
+        new_name = _normalize_category_name(updates["name"])
+        dup = conn.execute(
+            "SELECT id FROM categories WHERE LOWER(name) = LOWER(?) AND id != ?",
+            (new_name, category_id),
+        ).fetchone()
+        if dup is not None:
+            raise HTTPException(status_code=400, detail="Category name already exists")
+        updates["name"] = new_name
+    if "is_income" in updates:
+        if updates["is_income"] is None:
+            raise HTTPException(status_code=422, detail="is_income cannot be null")
+        updates["is_income"] = int(updates["is_income"])
+
+    if updates:
+        assignments = ", ".join(f"{col} = ?" for col in updates)
+        try:
+            conn.execute(
+                f"UPDATE categories SET {assignments} WHERE id = ?",
+                (*updates.values(), category_id),
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=400, detail="Category name already exists")
+        if "name" in updates and updates["name"] != existing["name"]:
+            conn.execute(
+                "UPDATE transactions SET category = ? WHERE category = ?",
+                (updates["name"], existing["name"]),
+            )
+
+    row = conn.execute(
+        "SELECT id, name, is_income FROM categories WHERE id = ?", (category_id,)
+    ).fetchone()
+    return _category_out(row)
+
+
+@app.delete("/api/categories/{category_id}")
+def delete_category(category_id: int, conn: sqlite3.Connection = Depends(get_db)):
+    existing = conn.execute(
+        "SELECT id, name, is_income FROM categories WHERE id = ?", (category_id,)
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Category not found")
+    if existing["name"] in DEFAULT_CATEGORY_NAMES:
+        raise HTTPException(status_code=400, detail="Default categories cannot be deleted")
+
+    tx_count = conn.execute(
+        "SELECT COUNT(*) AS n FROM transactions WHERE category = ?", (existing["name"],)
+    ).fetchone()["n"]
+    if tx_count > 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot delete: {tx_count} transactions reference this category",
+        )
+    budget_count = conn.execute(
+        "SELECT COUNT(*) AS n FROM budgets WHERE category_id = ? AND ROUND(amount, 2) > 0",
+        (category_id,),
+    ).fetchone()["n"]
+    if budget_count > 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot delete: {budget_count} budgets reference this category",
+        )
+    rule_count = conn.execute(
+        "SELECT COUNT(*) AS n FROM category_rules WHERE category_id = ?", (category_id,)
+    ).fetchone()["n"]
+    if rule_count > 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot delete: {rule_count} category rules reference this category",
+        )
+
+    conn.execute("DELETE FROM categories WHERE id = ?", (category_id,))
+    return {"status": "ok"}
 
 
 # ---------------------------------------------------------------------------
