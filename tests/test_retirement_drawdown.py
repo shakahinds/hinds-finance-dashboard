@@ -715,3 +715,50 @@ def test_migrate_retirement_healthcare_columns_adds_missing_columns():
     assert a_row["ltc_duration_years"] == 2
     assert p_row["medicare_monthly"] == 0.0
     conn.close()
+
+
+def test_spending_smile_does_not_scale_medicare_or_ltc(client):
+    _account(client, "Brokerage", "investment", "taxable", "Shaka", 2_000_000.0)
+    person = [_person("Shaka", 64, 64, life_expectancy=68, medicare_monthly=500.0)]
+    common = dict(
+        spending=5000.0,
+        healthcare_inflation_pct=5.0,
+        ltc_enabled=True,
+        ltc_annual_cost=85000.0,
+        ltc_duration_years=2,
+    )
+    constant = _plan(client, person, spending_pattern="constant", **common)
+    smile = _plan(client, person, spending_pattern="smile", **common)
+
+    assert _row(smile, 2)["living_spending"] != _row(constant, 2)["living_spending"]
+    for i in range(1, 5):
+        assert _row(smile, i)["healthcare_medicare"] == _row(constant, i)["healthcare_medicare"]
+        assert _row(smile, i)["healthcare_ltc"] == _row(constant, i)["healthcare_ltc"]
+        assert _row(smile, i)["healthcare"] == _row(constant, i)["healthcare"]
+    assert (
+        smile["summary"]["lifetime_healthcare_real"]
+        == (constant["summary"]["lifetime_healthcare_real"])
+    )
+
+
+def test_ltc_duration_one_year_boundary_and_stress_description(client):
+    _account(client, "Brokerage", "investment", "taxable", "Shaka", 1_000_000.0)
+    person = [_person("Shaka", 92, 65, life_expectancy=95, medicare_monthly=500.0)]
+    data = _plan(
+        client,
+        person,
+        spending=1000.0,
+        healthcare_inflation_pct=0.0,
+        ltc_enabled=True,
+        ltc_annual_cost=85000.0,
+        ltc_duration_years=1,
+    )
+    # Ages 93 (i=1) and 94 (i=2) must not incur LTC; only age 95 (i=3) does.
+    assert _row(data, 1)["healthcare_ltc"] == 0.0
+    assert _row(data, 2)["healthcare_ltc"] == 0.0
+    assert _row(data, 3)["healthcare_ltc"] == 85000.0
+    assert "LTC: Shaka" in _row(data, 3)["flags"]
+
+    st = client.get("/api/retirement/stress-tests").json()
+    assert st["ltc_duration_years_tested"] == 1
+    assert "final 1 year of each spouse's plan" in st["ltc_scenario"]["description"]
