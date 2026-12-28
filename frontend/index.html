@@ -214,6 +214,7 @@
 
   /* ── Monthly Check-In ── */
   .checkin-card { margin-bottom: 1rem; padding: 1.15rem 1.25rem; }
+  .card, #csv-import-form, #networth-form, #transactions-card { scroll-margin-top: 88px; }
   .checkin-card.checkin-pill-caught-up {
     background: rgba(48, 209, 88, 0.12);
     border: 1px solid rgba(48, 209, 88, 0.35);
@@ -2066,14 +2067,14 @@
     document.getElementById(`tab-${name}`).classList.add('active');
     document.querySelector(`.tab-btn[data-tab="${name}"]`).classList.add('active');
 
-    if (name === 'home') loadHomeTab();
-    if (name === 'spending') loadSpendingTab();
-    if (name === 'budget') loadBudgetTab();
-    if (name === 'networth') loadNetWorthTab();
-    if (name === 'investments') loadInvestmentsTab();
-    if (name === 'rental') loadRentalTab();
-    if (name === 'retirement') loadRetirementTab();
-    if (name === 'backup') loadBackupTab();
+    if (name === 'home') return loadHomeTab();
+    if (name === 'spending') return loadSpendingTab();
+    if (name === 'budget') return loadBudgetTab();
+    if (name === 'networth') return loadNetWorthTab();
+    if (name === 'investments') return loadInvestmentsTab();
+    if (name === 'rental') return loadRentalTab();
+    if (name === 'retirement') return loadRetirementTab();
+    if (name === 'backup') return loadBackupTab();
   }
 
   function toggleInline(id) {
@@ -3380,39 +3381,47 @@
     } catch (e) { /* toast already shown */ }
   }
 
-  function checkinJumpUncategorized(month, allDates) {
+  async function checkinJumpUncategorized(month, allDates) {
     resetTransactionFilterControls();
     document.getElementById('spending-month').value = month;
     document.getElementById('tx-category').value = 'Uncategorized';
     document.getElementById('tx-all-dates').checked = Boolean(allDates);
-    showTab('spending');
+    await showTab('spending');
+    await new Promise(resolve => requestAnimationFrame(() => resolve()));
     const card = document.getElementById('transactions-card');
-    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (card) card.scrollIntoView({ behavior: 'auto', block: 'start' });
   }
 
-  function checkinImportCsv(accountId, month) {
+  async function checkinImportCsv(accountId, month) {
     const acct = (checkinLastData && checkinLastData.accounts || [])
       .find(a => a.account_id === accountId);
     const label = acct ? accountDisplayName({ name: acct.account_name, beneficiary: acct.beneficiary }) : 'account';
     resetTransactionFilterControls();
     document.getElementById('spending-month').value = month;
-    showTab('spending');
+    await showTab('spending');
+    await new Promise(resolve => requestAnimationFrame(() => resolve()));
     const form = document.getElementById('csv-import-form');
-    if (form) form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const target = (form && form.closest('.card')) || form;
+    if (target) target.scrollIntoView({ behavior: 'auto', block: 'start' });
     const fileInput = document.getElementById('csv-file');
-    if (fileInput) fileInput.focus();
+    if (fileInput) fileInput.focus({ preventScroll: true });
     showToast(`Import ${homeMonth(month)} statement for ${label}`);
   }
 
-  function checkinUpdateBalance(accountId, month) {
+  async function checkinUpdateBalance(accountId, month) {
     document.getElementById('nw-month').value = month;
     const acctSelect = document.getElementById('nw-account');
     if (acctSelect) acctSelect.value = String(accountId);
-    showTab('networth');
+    await showTab('networth');
+    // Re-apply in case async loads updated controls while rendering.
+    document.getElementById('nw-month').value = month;
+    if (acctSelect) acctSelect.value = String(accountId);
+    await new Promise(resolve => requestAnimationFrame(() => resolve()));
     const form = document.getElementById('networth-form');
-    if (form) form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const target = (form && form.closest('.card')) || form;
+    if (target) target.scrollIntoView({ behavior: 'auto', block: 'start' });
     const balInput = document.getElementById('nw-balance');
-    if (balInput) balInput.focus();
+    if (balInput) balInput.focus({ preventScroll: true });
   }
 
   function renderCheckinCard(data) {
@@ -3947,9 +3956,11 @@
     if (!document.getElementById('nw-month').value) {
       document.getElementById('nw-month').value = currentMonthStr();
     }
-    loadInsurancePolicies(); // independent card — fire and forget
-    loadNetWorthTrackers(); // independent section — fire and forget
-    await loadNetWorthData();
+    await Promise.allSettled([
+      loadInsurancePolicies(),
+      loadNetWorthTrackers(),
+      loadNetWorthData(),
+    ]);
   }
 
   async function loadNetWorthData(isRetry = false, expectedSeq = null) {
