@@ -3,7 +3,7 @@
 - **Issue:** #3
 - **PR:** https://github.com/shakahinds/hinds-finance-dashboard/pull/77
 - **Branch:** `feat/003-portfolio-analysis`
-- **Commit verified:** `464d7ca` (`464d7ca3f9d31a90fb7d02ad6a1b9b9c5ea0bacd`)
+- **Commit verified:** `a8aa5c0` (`a8aa5c01d8fbc37b056f12a613176b64ac3d7424`; post-merge of `origin/main` `dd0826e` / `#5` via `4e21ca3`, originally verified at `464d7ca`)
 - **Verifier model:** Gemini 4 Neon (Medium)
 - **Date:** 2026-12-28
 - **Environment:** macOS arm64, Python `.venv`, FastAPI + Uvicorn on `127.0.0.1:8103` (fresh demo DB seeded via `scripts/seed_demo_db.py`, login `shaka` / `demo`), headless Chromium via Playwright (`1440×900` desktop and `393×852` mobile), isolated temporary SQLite databases via FastAPI `TestClient` for custom-fixture criteria.
@@ -13,7 +13,7 @@
 - **PASS:** 14
 - **FAIL:** 0
 - **Not checked:** 0
-- **Full test suite (`.venv/bin/python -m pytest -q`):** `626 passed in 64.56s`
+- **Full test suite (`.venv/bin/python -m pytest -q`):** `642 passed in 70.12s` (post-merge head `a8aa5c0`; pre-merge `464d7ca` was `626 passed`)
 
 ## Acceptance Criteria Verdicts
 
