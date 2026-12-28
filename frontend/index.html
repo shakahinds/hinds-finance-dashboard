@@ -740,6 +740,42 @@
   }
   .nw-badge-missing { background: rgba(142,142,147,0.18); color: var(--muted); }
   .nw-badge-stale { background: rgba(255,159,10,0.16); color: var(--warn); margin-left: 0.35rem; }
+  .ccy-badge {
+    display: inline-block; font-size: 0.7rem; font-weight: 600;
+    padding: 0.1rem 0.4rem; border-radius: 999px; white-space: nowrap;
+    background: rgba(10,132,255,0.15); color: var(--accent, #0a84ff);
+    margin-left: 0.35rem; vertical-align: middle;
+  }
+  .ccy-sub {
+    display: block; color: var(--muted); font-size: 0.78em;
+    font-weight: 400; white-space: nowrap;
+  }
+  .ccy-sub-inline {
+    color: var(--muted); font-size: 0.82em; font-weight: 400;
+    margin-left: 0.35rem; white-space: nowrap;
+  }
+  .ccy-custom-fields {
+    display: none; gap: 0.5rem; margin-top: 0.4rem; flex-wrap: wrap;
+    align-items: flex-end;
+  }
+  .ccy-custom-fields.active { display: flex; }
+  .ccy-custom-fields input { width: auto; min-width: 90px; }
+  .fx-header {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.5rem;
+  }
+  .fx-header h2 { margin: 0; }
+  .fx-rate-input {
+    width: 120px; padding: 0.3rem 0.45rem; font-size: 0.85rem;
+    text-align: right;
+  }
+  .fx-add-form {
+    display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: flex-end;
+    margin-top: 0.9rem; padding-top: 0.9rem; border-top: 1px dashed var(--border);
+  }
+  .fx-add-form label { display: block; font-size: 0.8rem; margin-bottom: 0.25rem; }
+  .fx-add-form input { width: 130px; }
+  .fx-src-meta { color: var(--muted); font-size: 0.82rem; white-space: nowrap; }
   @media (max-width: 600px) {
     .dash-body { padding: 1rem; }
     .card { padding: 1.1rem; }
@@ -1536,6 +1572,22 @@
                   <option value="529">529 College Savings</option>
                 </select>
               </div>
+              <div>
+                <label for="csv-new-account-currency">Currency</label>
+                <select id="csv-new-account-currency" onchange="onCurrencySelectChange('csv-new-account-currency', 'csv-new-account-custom')">
+                  <option value="USD">USD</option>
+                </select>
+              </div>
+            </div>
+            <div class="ccy-custom-fields" id="csv-new-account-custom">
+              <div>
+                <label for="csv-new-account-custom-code">Custom code (3 letters)</label>
+                <input type="text" id="csv-new-account-custom-code" maxlength="3" placeholder="e.g. TWD" style="width:110px; text-transform:uppercase;">
+              </div>
+              <div>
+                <label for="csv-new-account-custom-rate">Rate to USD</label>
+                <input type="number" id="csv-new-account-custom-rate" step="any" min="0" placeholder="e.g. 0.031" style="width:120px;">
+              </div>
             </div>
             <button type="button" class="btn secondary" onclick="createAccountInline('csv')">Create Account</button>
           </div>
@@ -1995,7 +2047,7 @@
         <h2>🏦 Update Account Balance</h2>
         <form id="networth-form" onsubmit="submitNetWorth(event)">
           <label for="nw-account">Account</label>
-          <select id="nw-account" required></select>
+          <select id="nw-account" required onchange="updateBalanceCurrencyLabel('nw-account', 'nw-balance-label', 'Balance')"></select>
           <button type="button" class="btn-link" onclick="toggleInline('nw-new-account')">+ Create a new account</button>
           <div class="inline-fields" id="nw-new-account">
             <div class="form-row">
@@ -2017,6 +2069,22 @@
                   <option value="529">529 College Savings</option>
                 </select>
               </div>
+              <div>
+                <label for="nw-new-account-currency">Currency</label>
+                <select id="nw-new-account-currency" onchange="onCurrencySelectChange('nw-new-account-currency', 'nw-new-account-custom')">
+                  <option value="USD">USD</option>
+                </select>
+              </div>
+            </div>
+            <div class="ccy-custom-fields" id="nw-new-account-custom">
+              <div>
+                <label for="nw-new-account-custom-code">Custom code (3 letters)</label>
+                <input type="text" id="nw-new-account-custom-code" maxlength="3" placeholder="e.g. TWD" style="width:110px; text-transform:uppercase;">
+              </div>
+              <div>
+                <label for="nw-new-account-custom-rate">Rate to USD</label>
+                <input type="number" id="nw-new-account-custom-rate" step="any" min="0" placeholder="e.g. 0.031" style="width:120px;">
+              </div>
             </div>
             <button type="button" class="btn secondary" onclick="createAccountInline('nw')">Create Account</button>
           </div>
@@ -2027,7 +2095,7 @@
               <input type="month" id="nw-month" required>
             </div>
             <div>
-              <label for="nw-balance">Balance ($)</label>
+              <label for="nw-balance" id="nw-balance-label">Balance (USD)</label>
               <input type="number" id="nw-balance" step="0.01" required>
             </div>
           </div>
@@ -2042,13 +2110,50 @@
         <div class="table-scroll mobile-cards-scroll" style="margin-top:0.75rem;">
           <table id="manage-accounts-table" class="mobile-cards-table">
             <thead>
-              <tr><th>Name</th><th>Type</th><th>Owner</th><th>Aliases</th><th></th></tr>
+              <tr><th>Name</th><th>Type</th><th>Currency</th><th>Owner</th><th>Aliases</th><th></th></tr>
             </thead>
             <tbody id="manage-accounts-tbody">
-              <tr><td colspan="5" class="empty-state">Loading…</td></tr>
+              <tr><td colspan="6" class="empty-state">Loading…</td></tr>
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div class="card" id="fx-rates-card">
+        <div class="fx-header">
+          <h2>💱 Exchange Rates (to USD)</h2>
+          <button type="button" class="btn secondary" id="fx-fetch-btn" onclick="fetchLatestFxRates()">Fetch latest rates</button>
+        </div>
+        <p class="file-hint" style="margin-top:0;">All portfolio totals roll up to USD using these rates. USD is fixed at 1.0.</p>
+        <div class="status-msg" id="fx-status"></div>
+        <div class="table-scroll" style="margin-top:0.75rem;">
+          <table id="fx-rates-table">
+            <thead>
+              <tr>
+                <th>Currency</th>
+                <th class="nw-num">Rate to USD</th>
+                <th class="nw-num">Inverse</th>
+                <th class="nw-num">Accounts</th>
+                <th>Source / Updated</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="fx-rates-tbody">
+              <tr><td colspan="6" class="empty-state">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <form class="fx-add-form" id="fx-add-form" onsubmit="addCustomFxRate(event)">
+          <div>
+            <label for="fx-add-code">3-letter code</label>
+            <input type="text" id="fx-add-code" maxlength="3" placeholder="e.g. TWD" style="text-transform:uppercase;" required>
+          </div>
+          <div>
+            <label for="fx-add-rate">Rate to USD</label>
+            <input type="number" id="fx-add-rate" step="any" min="0" placeholder="e.g. 0.031" required>
+          </div>
+          <button type="submit" class="btn secondary">Add Rate</button>
+        </form>
       </div>
     </section>
 
@@ -2157,15 +2262,35 @@
         <h2>🏠 Real Estate</h2>
         <form id="realestate-form" onsubmit="submitRealEstate(event)">
           <label for="re-account">Real estate account</label>
-          <select id="re-account" required></select>
+          <select id="re-account" required onchange="updateBalanceCurrencyLabel('re-account', 're-value-label', 'Zestimate value')"></select>
           <button type="button" class="btn-link" onclick="toggleInline('re-new-account')">+ Create a new real estate account</button>
           <div class="inline-fields" id="re-new-account">
-            <label>New account name</label>
-            <input type="text" id="re-new-account-name" placeholder="e.g. 123 Main St">
+            <div class="form-row">
+              <div>
+                <label>New account name</label>
+                <input type="text" id="re-new-account-name" placeholder="e.g. 123 Main St">
+              </div>
+              <div>
+                <label for="re-new-account-currency">Currency</label>
+                <select id="re-new-account-currency" onchange="onCurrencySelectChange('re-new-account-currency', 're-new-account-custom')">
+                  <option value="USD">USD</option>
+                </select>
+              </div>
+            </div>
+            <div class="ccy-custom-fields" id="re-new-account-custom">
+              <div>
+                <label for="re-new-account-custom-code">Custom code (3 letters)</label>
+                <input type="text" id="re-new-account-custom-code" maxlength="3" placeholder="e.g. TWD" style="width:110px; text-transform:uppercase;">
+              </div>
+              <div>
+                <label for="re-new-account-custom-rate">Rate to USD</label>
+                <input type="number" id="re-new-account-custom-rate" step="any" min="0" placeholder="e.g. 0.031" style="width:120px;">
+              </div>
+            </div>
             <button type="button" class="btn secondary" onclick="createRealEstateAccount()">Create Account</button>
           </div>
 
-          <label for="re-value">Zestimate value (enter manually from zillow.com)</label>
+          <label for="re-value" id="re-value-label">Zestimate value (USD) (enter manually from zillow.com)</label>
           <input type="number" id="re-value" step="0.01" required style="max-width:260px;">
           <p style="font-size:0.8rem; color:var(--muted); margin-top:0.5rem;">
             (No live Zillow integration available — Zillow does not offer a public API;
@@ -2688,6 +2813,364 @@
   let categories = [];
   let charts = {}; // chart.js instances keyed by canvas id
 
+  // ═══════════════════════════════════════════
+  //  MULTI-CURRENCY HELPERS & FX RATES STATE
+  // ═══════════════════════════════════════════
+  const DEFAULT_BUILTIN_CURRENCIES = ['USD', 'HKD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'SGD', 'CHF'];
+  const CURRENCY_SYMBOLS = {
+    USD: '$',
+    HKD: 'HK$',
+    EUR: '€',
+    GBP: '£',
+    CAD: 'CA$',
+    AUD: 'A$',
+    JPY: '¥',
+    SGD: 'S$',
+    CHF: 'CHF ',
+  };
+  let builtinCurrencies = DEFAULT_BUILTIN_CURRENCIES.slice();
+  let fxRatesState = [];
+  let fxRatesMap = { USD: 1.0 };
+
+  function normalizeCurrencyCode(code) {
+    const c = String(code || 'USD').trim().toUpperCase();
+    return c || 'USD';
+  }
+
+  function isForeignCurrency(currency) {
+    return normalizeCurrencyCode(currency) !== 'USD';
+  }
+
+  function currencySymbol(currency) {
+    const c = normalizeCurrencyCode(currency);
+    return CURRENCY_SYMBOLS[c] || `${c} `;
+  }
+
+  function currencyBadgeHtml(currency) {
+    const c = normalizeCurrencyCode(currency);
+    if (c === 'USD') return '';
+    return `<span class="ccy-badge">${escapeHtml(c)}</span>`;
+  }
+
+  function formatNativeMoney(amount, currency, opts = {}) {
+    const num = Number(amount);
+    if (amount == null || !Number.isFinite(num)) return '—';
+    const c = normalizeCurrencyCode(currency);
+    const sym = currencySymbol(c);
+    const isJpy = c === 'JPY';
+    const minDigits = opts.decimals != null ? opts.decimals : (isJpy ? 0 : 2);
+    const maxDigits = opts.maxDecimals != null ? opts.maxDecimals : (opts.decimals != null ? opts.decimals : 2);
+    const threshold = maxDigits === 0 ? 0.5 : 0.005;
+    const clean = Math.abs(num) < threshold ? 0 : num;
+    const sign = clean < 0 ? '-' : (opts.showPlus && clean > 0 ? '+' : '');
+    const formatted = Math.abs(clean).toLocaleString('en-US', {
+      minimumFractionDigits: minDigits,
+      maximumFractionDigits: maxDigits,
+    });
+    return `${sign}${sym}${formatted}`;
+  }
+
+  function formatUsdMoney(amount, opts = {}) {
+    return formatNativeMoney(amount, 'USD', opts);
+  }
+
+  function formatDualUsdPrimary(usdAmount, nativeAmount, currency, opts = {}) {
+    const c = normalizeCurrencyCode(currency);
+    const usdStr = formatUsdMoney(usdAmount, opts);
+    if (c === 'USD' || nativeAmount == null || !Number.isFinite(Number(nativeAmount))) {
+      return escapeHtml(usdStr);
+    }
+    const nativeStr = formatNativeMoney(nativeAmount, c, opts);
+    const cls = opts.inline ? 'ccy-sub-inline' : 'ccy-sub';
+    return `${escapeHtml(usdStr)}<span class="${cls}">${escapeHtml(nativeStr)}</span>`;
+  }
+
+  function formatDualNativePrimary(nativeAmount, usdAmount, currency, opts = {}) {
+    const c = normalizeCurrencyCode(currency);
+    const nativeStr = formatNativeMoney(nativeAmount, c, opts);
+    if (c === 'USD' || usdAmount == null || !Number.isFinite(Number(usdAmount))) {
+      return escapeHtml(nativeStr);
+    }
+    const usdStr = formatUsdMoney(usdAmount, opts);
+    const cls = opts.inline ? 'ccy-sub-inline' : 'ccy-sub';
+    return `${escapeHtml(nativeStr)}<span class="${cls}">${escapeHtml(usdStr)}</span>`;
+  }
+
+  function getCurrencyOptionsList() {
+    const set = new Set(builtinCurrencies);
+    for (const r of fxRatesState) {
+      if (r && r.currency) set.add(normalizeCurrencyCode(r.currency));
+    }
+    const builtins = builtinCurrencies.filter(c => set.has(c));
+    const customs = Array.from(set).filter(c => !builtinCurrencies.includes(c)).sort();
+    return [...builtins, ...customs];
+  }
+
+  function buildCurrencyOptionsHtml(selectedCurrency) {
+    const cur = normalizeCurrencyCode(selectedCurrency);
+    const list = getCurrencyOptionsList();
+    if (!list.includes(cur)) list.push(cur);
+    const opts = list.map(c =>
+      `<option value="${escapeHtml(c)}"${c === cur ? ' selected' : ''}>${escapeHtml(c)}</option>`
+    ).join('');
+    return `${opts}<option value="__CUSTOM__">Custom…</option>`;
+  }
+
+  function onCurrencySelectChange(selectId, customWrapId) {
+    const sel = document.getElementById(selectId);
+    const wrap = document.getElementById(customWrapId);
+    if (!sel || !wrap) return;
+    if (sel.value === '__CUSTOM__') {
+      wrap.classList.add('active');
+      const codeInput = wrap.querySelector('input[type="text"]');
+      if (codeInput) codeInput.focus();
+    } else {
+      wrap.classList.remove('active');
+    }
+  }
+
+  async function resolveCurrencySelection(selectId, customCodeId, customRateId) {
+    const sel = document.getElementById(selectId);
+    if (!sel) return 'USD';
+    if (sel.value !== '__CUSTOM__') return normalizeCurrencyCode(sel.value);
+    const codeEl = document.getElementById(customCodeId);
+    const rateEl = document.getElementById(customRateId);
+    const code = String((codeEl && codeEl.value) || '').trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(code)) {
+      showToast('⚠️ Enter a valid 3-letter currency code (e.g. TWD)');
+      throw new Error('Invalid currency code');
+    }
+    if (code === 'USD') return 'USD';
+    const existing = fxRatesMap[code];
+    const rawRate = rateEl ? String(rateEl.value).trim() : '';
+    const rate = rawRate ? parseFloat(rawRate) : (existing != null ? existing : NaN);
+    if (!Number.isFinite(rate) || rate <= 0) {
+      showToast(`⚠️ Enter a positive Rate to USD for ${code}`);
+      throw new Error('Invalid FX rate');
+    }
+    if (rawRate || existing == null) {
+      await apiFetch(`${API}/fx-rates/${encodeURIComponent(code)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ rate_to_usd: rate }),
+      });
+      await loadFxRates({ silent: true });
+    }
+    return code;
+  }
+
+  function resetCustomCurrencyFields(selectId, customWrapId, customCodeId, customRateId) {
+    const sel = document.getElementById(selectId);
+    if (sel) sel.value = 'USD';
+    const wrap = document.getElementById(customWrapId);
+    if (wrap) wrap.classList.remove('active');
+    const codeEl = document.getElementById(customCodeId);
+    if (codeEl) codeEl.value = '';
+    const rateEl = document.getElementById(customRateId);
+    if (rateEl) rateEl.value = '';
+  }
+
+  function updateBalanceCurrencyLabel(selectId, labelId, baseLabel) {
+    const sel = document.getElementById(selectId);
+    const lbl = document.getElementById(labelId);
+    if (!sel || !lbl) return;
+    const acct = accounts.find(a => String(a.id) === String(sel.value));
+    const cur = normalizeCurrencyCode(acct && acct.currency);
+    if (selectId === 're-account') {
+      lbl.textContent = `${baseLabel} (${cur}) (enter manually from zillow.com)`;
+    } else {
+      lbl.textContent = `${baseLabel} (${cur})`;
+    }
+  }
+
+  function refreshCurrencyDropdowns() {
+    ['csv-new-account-currency', 'nw-new-account-currency', 're-new-account-currency'].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const prev = el.value;
+      el.innerHTML = buildCurrencyOptionsHtml(prev === '__CUSTOM__' ? 'USD' : (prev || 'USD'));
+      if (prev === '__CUSTOM__') el.value = '__CUSTOM__';
+    });
+  }
+
+  function formatFxRateValue(v) {
+    const num = Number(v);
+    if (!Number.isFinite(num) || num <= 0) return '—';
+    if (num >= 1) return num.toFixed(6).replace(/\.?0+$/, '');
+    return num.toFixed(8).replace(/\.?0+$/, '');
+  }
+
+  function formatFxInverse(v) {
+    const num = Number(v);
+    if (!Number.isFinite(num) || num <= 0) return '—';
+    const inv = 1 / num;
+    return inv >= 100
+      ? inv.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      : inv.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  }
+
+  function setFxStatus(msg, kind = '') {
+    const el = document.getElementById('fx-status');
+    if (!el) return;
+    el.textContent = msg || '';
+    el.className = kind ? `status-msg ${kind}` : 'status-msg';
+  }
+
+  async function loadFxRates(opts = {}) {
+    try {
+      const data = await apiFetch(`${API}/fx-rates`);
+      if (Array.isArray(data.builtin_currencies) && data.builtin_currencies.length) {
+        builtinCurrencies = data.builtin_currencies.map(normalizeCurrencyCode);
+      }
+      fxRatesState = Array.isArray(data.rates) ? data.rates : [];
+      fxRatesMap = { USD: 1.0 };
+      for (const r of fxRatesState) {
+        fxRatesMap[normalizeCurrencyCode(r.currency)] = Number(r.rate_to_usd);
+      }
+      refreshCurrencyDropdowns();
+      renderFxRates();
+      if (accounts.length) renderManageAccounts();
+    } catch (e) {
+      if (!opts.silent) {
+        setFxStatus('Could not load exchange rates.', 'error');
+      }
+    }
+  }
+
+  function renderFxRates() {
+    const tbody = document.getElementById('fx-rates-tbody');
+    if (!tbody) return;
+    if (!fxRatesState.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No exchange rates configured.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = fxRatesState.map(r => {
+      const code = normalizeCurrencyCode(r.currency);
+      const isUsd = code === 'USD';
+      const isBuiltin = !!r.is_builtin || builtinCurrencies.includes(code);
+      const updatedShort = r.updated_at ? String(r.updated_at).replace('T', ' ').replace('Z', ' UTC') : '—';
+      const srcLabel = escapeHtml(r.source || 'manual');
+      const rateCell = isUsd
+        ? '<span>1.0</span>'
+        : `<input type="number" step="any" min="0" class="fx-rate-input" id="fx-rate-input-${escapeHtml(code)}" value="${escapeHtml(String(r.rate_to_usd))}" aria-label="Rate to USD for ${escapeHtml(code)}">`;
+      const inverseCell = isUsd ? '1 USD = 1 USD' : `1 USD = ${formatFxInverse(r.rate_to_usd)} ${escapeHtml(code)}`;
+      const actions = isUsd
+        ? '<span class="nw-muted" style="font-size:0.82rem;">Base</span>'
+        : `<button type="button" class="btn-link" onclick="saveFxRate('${escapeHtml(code)}')">Save</button>`
+          + (!isBuiltin && Number(r.account_count || 0) === 0
+            ? ` <button type="button" class="btn-link" style="color:var(--bad);" onclick="deleteFxRate('${escapeHtml(code)}')">Delete</button>`
+            : '');
+      return `<tr>
+        <td><strong>${escapeHtml(code)}</strong>${isBuiltin ? '' : ' <span class="ccy-badge">Custom</span>'}</td>
+        <td class="nw-num">${rateCell}</td>
+        <td class="nw-num fx-src-meta">${inverseCell}</td>
+        <td class="nw-num">${Number(r.account_count || 0)}</td>
+        <td class="fx-src-meta">${srcLabel} · ${escapeHtml(updatedShort)}</td>
+        <td style="white-space:nowrap;">${actions}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  async function saveFxRate(currency) {
+    const code = normalizeCurrencyCode(currency);
+    const input = document.getElementById(`fx-rate-input-${code}`);
+    const rate = input ? parseFloat(input.value) : NaN;
+    if (!Number.isFinite(rate) || rate <= 0) {
+      setFxStatus(`⚠️ Enter a positive numeric rate for ${code}.`, 'error');
+      return;
+    }
+    try {
+      await apiFetch(`${API}/fx-rates/${encodeURIComponent(code)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ rate_to_usd: rate }),
+      });
+      setFxStatus(`✅ Saved ${code} rate (${formatFxRateValue(rate)} USD).`, 'success');
+      await loadFxRates({ silent: true });
+      await loadNetWorthData();
+      await loadNetWorthTrackers();
+    } catch (e) {
+      setFxStatus(`⚠️ Failed to save ${code}: ${e.message || 'error'}`, 'error');
+    }
+  }
+
+  async function addCustomFxRate(event) {
+    event.preventDefault();
+    const codeEl = document.getElementById('fx-add-code');
+    const rateEl = document.getElementById('fx-add-rate');
+    const code = String((codeEl && codeEl.value) || '').trim().toUpperCase();
+    const rate = rateEl ? parseFloat(rateEl.value) : NaN;
+    if (!/^[A-Z]{3}$/.test(code) || code === 'USD') {
+      setFxStatus('⚠️ Enter a valid non-USD 3-letter currency code (e.g. TWD).', 'error');
+      return;
+    }
+    if (!Number.isFinite(rate) || rate <= 0) {
+      setFxStatus('⚠️ Enter a positive Rate to USD.', 'error');
+      return;
+    }
+    try {
+      await apiFetch(`${API}/fx-rates/${encodeURIComponent(code)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ rate_to_usd: rate }),
+      });
+      codeEl.value = '';
+      rateEl.value = '';
+      setFxStatus(`✅ Added rate for ${code}.`, 'success');
+      await loadFxRates({ silent: true });
+      await loadNetWorthData();
+      await loadNetWorthTrackers();
+    } catch (e) {
+      setFxStatus(`⚠️ Failed to add ${code}: ${e.message || 'error'}`, 'error');
+    }
+  }
+
+  async function deleteFxRate(currency) {
+    const code = normalizeCurrencyCode(currency);
+    if (!confirm(`Delete custom currency rate "${code}"?`)) return;
+    try {
+      await apiFetch(`${API}/fx-rates/${encodeURIComponent(code)}`, { method: 'DELETE' });
+      setFxStatus(`✅ Deleted ${code}.`, 'success');
+      await loadFxRates({ silent: true });
+      await loadNetWorthData();
+      await loadNetWorthTrackers();
+    } catch (e) {
+      setFxStatus(`⚠️ Could not delete ${code}: ${e.message || 'error'}`, 'error');
+    }
+  }
+
+  async function fetchLatestFxRates() {
+    const btn = document.getElementById('fx-fetch-btn');
+    if (btn) btn.disabled = true;
+    setFxStatus('Fetching latest exchange rates…', '');
+    try {
+      const resp = await fetch(`${API}/fx-rates/fetch`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      if (resp.status === 401) {
+        showLoginScreen();
+        showToast('Session expired — please sign in again');
+        return;
+      }
+      const payload = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const msg = formatApiErrorDetail(payload.detail, `HTTP ${resp.status}`);
+        setFxStatus(`⚠️ Offline / fetch failed: ${msg}. Existing rates were kept.`, 'error');
+        return;
+      }
+      const updatedCount = Array.isArray(payload.updated) ? payload.updated.length : 0;
+      const skipped = Array.isArray(payload.skipped) && payload.skipped.length
+        ? ` (skipped: ${payload.skipped.join(', ')})`
+        : '';
+      setFxStatus(`✅ Updated ${updatedCount} exchange rate${updatedCount === 1 ? '' : 's'}${skipped}.`, 'success');
+      await loadFxRates({ silent: true });
+      await loadNetWorthData();
+      await loadNetWorthTrackers();
+    } catch (e) {
+      setFxStatus('⚠️ Could not reach server to fetch rates. Existing rates were kept.', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   function currentMonthStr() {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -2929,7 +3412,7 @@
   function renderManageAccounts() {
     const tbody = document.getElementById('manage-accounts-tbody');
     if (!accounts.length) {
-      tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No accounts yet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No accounts yet.</td></tr>';
       return;
     }
     tbody.innerHTML = accounts.map(a => `
@@ -2942,6 +3425,15 @@
                  style="margin-top:0.25rem; font-size:0.85em; color:var(--muted);">` : ''}
         </td>
         <td data-label="Type">${TYPE_LABELS[a.type] || a.type}</td>
+        <td data-label="Currency">
+          <select class="acct-edit-input" id="acct-currency-${a.id}" onchange="onCurrencySelectChange('acct-currency-${a.id}', 'acct-currency-custom-${a.id}')">
+            ${buildCurrencyOptionsHtml(a.currency || 'USD')}
+          </select>
+          <div class="ccy-custom-fields" id="acct-currency-custom-${a.id}">
+            <input type="text" class="acct-edit-input" id="acct-currency-code-${a.id}" maxlength="3" placeholder="Code" style="width:62px; text-transform:uppercase;">
+            <input type="number" step="any" min="0" class="acct-edit-input" id="acct-currency-rate-${a.id}" placeholder="Rate" style="width:76px;">
+          </div>
+        </td>
         <td data-label="Owner"><input type="text" class="acct-edit-input" id="acct-owner-${a.id}" value="${escapeHtml(a.owner || '')}" placeholder="—"></td>
         <td data-label="Aliases"><input type="text" class="acct-edit-input" id="acct-aliases-${a.id}" value="${escapeHtml(a.aliases || '')}" placeholder="e.g. Metro, ...1111"></td>
         <td data-label="Actions" class="acct-actions-cell" style="white-space:nowrap;">
@@ -2957,7 +3449,15 @@
     const owner = document.getElementById(`acct-owner-${accountId}`).value.trim();
     const aliases = document.getElementById(`acct-aliases-${accountId}`).value.trim();
     if (!name) { showToast('⚠️ Account name cannot be empty'); return; }
-    const body = { name, owner: owner || null, aliases: aliases || null };
+    let currency;
+    try {
+      currency = await resolveCurrencySelection(
+        `acct-currency-${accountId}`,
+        `acct-currency-code-${accountId}`,
+        `acct-currency-rate-${accountId}`
+      );
+    } catch (e) { return; }
+    const body = { name, currency, owner: owner || null, aliases: aliases || null };
     const beneficiaryEl = document.getElementById(`acct-beneficiary-${accountId}`);
     if (beneficiaryEl) body.beneficiary = beneficiaryEl.value.trim() || null;
     try {
@@ -2969,6 +3469,8 @@
       if (idx !== -1) accounts[idx] = updated;
       renderAccountSelects();
       renderManageAccounts();
+      loadFxRates({ silent: true });
+      loadNetWorthData();
       loadNetWorthTrackers();
       showToast(`✅ Account "${updated.name}" updated`);
     } catch (e) { /* toast already shown (includes backend error message) */ }
@@ -2991,7 +3493,11 @@
 
   function renderAccountSelects() {
     const optionsFor = (list, emptyMsg) => list.length
-      ? list.map(a => `<option value="${a.id}">${accountDisplayName(a)} (${a.type})</option>`).join('')
+      ? list.map(a => {
+          const cur = normalizeCurrencyCode(a.currency);
+          const curTag = cur !== 'USD' ? ` [${cur}]` : '';
+          return `<option value="${a.id}">${escapeHtml(accountDisplayName(a))} (${escapeHtml(a.type)})${escapeHtml(curTag)}</option>`;
+        }).join('')
       : `<option value="">${emptyMsg}</option>`;
 
     const fill = (id, list, emptyMsg) => {
@@ -3008,6 +3514,8 @@
     fill('rental-account',
          accounts.filter(a => a.type === 'real_estate'),
          'No real estate accounts yet');
+    updateBalanceCurrencyLabel('nw-account', 'nw-balance-label', 'Balance');
+    updateBalanceCurrencyLabel('re-account', 're-value-label', 'Zestimate value');
 
     const txAcct = document.getElementById('tx-account');
     if (txAcct) {
@@ -3295,19 +3803,35 @@
     const name = document.getElementById(`${prefix}-new-account-name`).value.trim();
     const type = document.getElementById(`${prefix}-new-account-type`).value;
     if (!name) { showToast('⚠️ Enter an account name'); return; }
+    let currency;
+    try {
+      currency = await resolveCurrencySelection(
+        `${prefix}-new-account-currency`,
+        `${prefix}-new-account-custom-code`,
+        `${prefix}-new-account-custom-rate`
+      );
+    } catch (e) { return; }
     try {
       const account = await apiFetch(`${API}/accounts`, {
         method: 'POST',
-        body: JSON.stringify({ name, type }),
+        body: JSON.stringify({ name, type, currency }),
       });
       accounts.push(account);
       renderAccountSelects();
       renderManageAccounts();
+      loadFxRates({ silent: true });
       if (prefix === 'nw') {
         document.getElementById('nw-account').value = account.id;
+        updateBalanceCurrencyLabel('nw-account', 'nw-balance-label', 'Balance');
         loadNetWorthTrackers();
       }
       document.getElementById(`${prefix}-new-account-name`).value = '';
+      resetCustomCurrencyFields(
+        `${prefix}-new-account-currency`,
+        `${prefix}-new-account-custom`,
+        `${prefix}-new-account-custom-code`,
+        `${prefix}-new-account-custom-rate`
+      );
       document.getElementById(`${prefix}-new-account`).classList.remove('active');
       showToast(`✅ Account "${account.name}" created`);
     } catch (e) { /* toast already shown */ }
@@ -3524,17 +4048,35 @@
     try {
       const summary = await apiFetch(`${API}/spending/summary?month=${encodeURIComponent(month)}`);
       if (document.getElementById('spending-month').value !== month) return;
+      const byAccount = summary.by_account || [];
       renderChart('account-bar-chart', {
         type: 'bar',
         data: {
-          labels: summary.by_account.map(a => a.account_name),
+          labels: byAccount.map(a => a.account_name),
           datasets: [{
-            label: 'Spending',
-            data: summary.by_account.map(a => Math.abs(a.total)),
+            label: 'Spending (USD)',
+            data: byAccount.map(a => Math.abs(a.total)),
             backgroundColor: PALETTE,
           }],
         },
-        options: { responsive: true, plugins: { legend: { display: false } } },
+        options: {
+          responsive: true,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: ctx => {
+                  const a = byAccount[ctx.dataIndex];
+                  const usdStr = cfMoney(Math.abs(a ? a.total : ctx.parsed.y));
+                  if (a && isForeignCurrency(a.currency) && a.native_total != null) {
+                    return `${usdStr} (${formatNativeMoney(Math.abs(a.native_total), a.currency)})`;
+                  }
+                  return usdStr;
+                },
+              },
+            },
+          },
+        },
       });
     } catch (e) { /* toast already shown */ }
   }
@@ -3721,18 +4263,25 @@
     }
     if (load !== cashflowDetailLoad) return;
     const sameCategory = stored => (stored || 'Uncategorized') === entry.category;
-    const rows = detail.transactions.map(t => `
+    const rows = detail.transactions.map(t => {
+      const acct = accounts.find(a => accountDisplayName(a) === t.account_name || a.name === t.account_name);
+      const cur = normalizeCurrencyCode(t.currency || (acct && acct.currency));
+      const amtText = cur !== 'USD'
+        ? `${escapeHtml(formatNativeMoney(t.amount, cur))} <span class="ccy-sub-inline">${escapeHtml(cur)}</span>`
+        : escapeHtml(cfMoney(t.amount));
+      return `
       <tr>
         <td>${escapeHtml(t.date)}</td>
         <td>${escapeHtml(t.description)}${sameCategory(t.category) ? ''
           : `<span class="cf-stored">${escapeHtml(t.category || 'Uncategorized')}</span>`}</td>
-        <td>${escapeHtml(t.account_name)}</td>
-        <td class="cf-num">${cfMoney(t.amount)}</td>
+        <td>${escapeHtml(t.account_name)}${currencyBadgeHtml(cur)}</td>
+        <td class="cf-num">${amtText}</td>
         <td class="cf-num">${cfMoney(t.counted)}</td>
-      </tr>`).join('');
+      </tr>`;
+    }).join('');
     box.innerHTML = `
       <table>
-        <thead><tr><th>Date</th><th>Description</th><th>Account</th><th class="cf-num">Amount</th><th class="cf-num">Counted</th></tr></thead>
+        <thead><tr><th>Date</th><th>Description</th><th>Account</th><th class="cf-num">Amount (native)</th><th class="cf-num">Counted (USD)</th></tr></thead>
         <tbody>${rows || '<tr><td colspan="5" class="cf-muted">No transactions.</td></tr>'}</tbody>
       </table>
       <div class="cf-detail-total">Total ${cfMoney(detail.total)}</div>`;
@@ -3821,7 +4370,8 @@
     let cents = 0;
     for (const t of rows) {
       const acct = accounts.find(a => a.id === t.account_id);
-      const val = acct && acct.type === 'credit' ? -t.amount : t.amount;
+      const usdAmount = t.amount_usd != null ? Number(t.amount_usd) : Number(t.amount);
+      const val = acct && acct.type === 'credit' ? -usdAmount : usdAmount;
       cents += Math.round(val * 100);
     }
     return cents / 100;
@@ -3955,16 +4505,30 @@
       descTd.textContent = t.description;
       tr.appendChild(descTd);
 
+      const acct = accounts.find(a => a.id === t.account_id);
+      const cur = normalizeCurrencyCode(t.currency || (acct && acct.currency));
       const acctTd = document.createElement('td');
       acctTd.className = 'tx-cell-acct';
       acctTd.setAttribute('data-label', 'Account');
       acctTd.textContent = String(acctName);
+      if (isForeignCurrency(cur)) {
+        const badge = document.createElement('span');
+        badge.className = 'ccy-badge';
+        badge.textContent = cur;
+        acctTd.appendChild(badge);
+      }
       tr.appendChild(acctTd);
 
       const amtTd = document.createElement('td');
       amtTd.className = `tx-cell-amt ${t.amount < 0 ? 'amount-neg' : 'amount-pos'}`;
       amtTd.setAttribute('data-label', 'Amount');
-      amtTd.textContent = cfMoney(t.amount);
+      amtTd.textContent = formatNativeMoney(t.amount, cur);
+      if (isForeignCurrency(cur) && t.amount_usd != null) {
+        const sub = document.createElement('span');
+        sub.className = 'ccy-sub';
+        sub.textContent = cfMoney(t.amount_usd);
+        amtTd.appendChild(sub);
+      }
       tr.appendChild(amtTd);
 
       const catTd = document.createElement('td');
@@ -5417,11 +5981,17 @@
   async function checkinUpdateBalance(accountId, month) {
     document.getElementById('nw-month').value = month;
     const acctSelect = document.getElementById('nw-account');
-    if (acctSelect) acctSelect.value = String(accountId);
+    if (acctSelect) {
+      acctSelect.value = String(accountId);
+      updateBalanceCurrencyLabel('nw-account', 'nw-balance-label', 'Balance');
+    }
     await showTab('networth');
     // Re-apply in case async loads updated controls while rendering.
     document.getElementById('nw-month').value = month;
-    if (acctSelect) acctSelect.value = String(accountId);
+    if (acctSelect) {
+      acctSelect.value = String(accountId);
+      updateBalanceCurrencyLabel('nw-account', 'nw-balance-label', 'Balance');
+    }
     await new Promise(resolve => requestAnimationFrame(() => resolve()));
     const form = document.getElementById('networth-form');
     const target = (form && form.closest('.card')) || form;
@@ -5963,6 +6533,7 @@
       document.getElementById('nw-month').value = currentMonthStr();
     }
     await Promise.allSettled([
+      loadFxRates(),
       loadInsurancePolicies(),
       loadNetWorthTrackers(),
       loadNetWorthData(),
@@ -6110,22 +6681,34 @@
       // Disability policies replace income monthly rather than paying a lump
       // sum: show their monthly_benefit in the coverage column (face_amount is
       // null for them) and N/A cash value (like term — no asset).
-      const coverageCell = p => {
+      const coverageCell = (p, acct) => {
+        const cur = normalizeCurrencyCode(acct.currency);
         if (p.policy_type === 'disability') {
+          if (isForeignCurrency(cur) && p.monthly_benefit_usd != null) {
+            return `${formatDualNativePrimary(p.monthly_benefit || 0, p.monthly_benefit_usd, cur, { decimals: 0 })}<span style="font-size:0.8em;">/mo benefit</span>`;
+          }
           return `${fmt0(p.monthly_benefit || 0)}<span style="font-size:0.8em;">/mo benefit</span>`;
         }
-        return p.face_amount == null
-          ? '—'
-          : `${fmt0(p.face_amount)} <span style="font-size:0.8em;">coverage</span>`;
+        if (p.face_amount == null) return '—';
+        if (isForeignCurrency(cur) && p.face_amount_usd != null) {
+          return `${formatDualNativePrimary(p.face_amount, p.face_amount_usd, cur, { decimals: 0 })} <span style="font-size:0.8em;">coverage</span>`;
+        }
+        return `${fmt0(p.face_amount)} <span style="font-size:0.8em;">coverage</span>`;
+      };
+      const cashCell = (p, acct) => {
+        if (p.policy_type !== 'whole_life') return '<span style="color:var(--muted);">N/A</span>';
+        const cur = normalizeCurrencyCode(acct.currency);
+        if (isForeignCurrency(cur) && acct.native_cash_value != null) {
+          return `<strong class="amount-pos">${formatDualUsdPrimary(acct.cash_value, acct.native_cash_value, cur, { decimals: 0 })}</strong>`;
+        }
+        return `<strong class="amount-pos">${fmt0(acct.cash_value)}</strong>`;
       };
       tbody.innerHTML = data.accounts.map(acct => acct.policies.map(p => `
         <tr>
-          <td>${escapeHtml(p.insured_name)} <span style="color:var(--muted); font-size:0.85em;">(${escapeHtml(acct.account_name)})</span></td>
+          <td>${escapeHtml(p.insured_name)} <span style="color:var(--muted); font-size:0.85em;">(${escapeHtml(acct.account_name)})</span>${currencyBadgeHtml(acct.currency)}</td>
           <td>${POLICY_TYPE_LABELS[p.policy_type] || p.policy_type}</td>
-          <td style="color:var(--muted);">${coverageCell(p)}</td>
-          <td>${p.policy_type === 'whole_life'
-            ? `<strong class="amount-pos">${fmt0(acct.cash_value)}</strong>`
-            : '<span style="color:var(--muted);">N/A</span>'}</td>
+          <td style="color:var(--muted);">${coverageCell(p, acct)}</td>
+          <td>${cashCell(p, acct)}</td>
           <td>${p.status ? escapeHtml(p.status.replace(/_/g, ' ')) : '—'}</td>
         </tr>`).join('')).join('');
 
@@ -6162,9 +6745,10 @@
       ? `<span class="nw-acct-meta">${metaParts.join(' · ')}</span>`
       : '';
 
+    const cur = normalizeCurrencyCode(acct.currency);
     const balanceHtml = acct.needs_snapshot
       ? '<span class="nw-badge nw-badge-missing">No balance on file</span>'
-      : nwMoney(acct.balance);
+      : formatDualUsdPrimary(acct.balance, acct.native_balance, cur);
 
     let updatedHtml = '—';
     if (!acct.needs_snapshot) {
@@ -6174,12 +6758,18 @@
       }
     }
 
-    const changeHtml = acct.needs_snapshot
-      ? '<span class="nw-muted">—</span>'
-      : `<span class="${nwChangeClass(acct.change_amount, isLiability)}">${escapeHtml(nwFormatChange(acct.change_amount, acct.change_pct))}</span>`;
+    let changeHtml;
+    if (acct.needs_snapshot) {
+      changeHtml = '<span class="nw-muted">—</span>';
+    } else {
+      const nativeChangeSub = (isForeignCurrency(cur) && acct.native_change_amount != null)
+        ? `<span class="ccy-sub">${escapeHtml(formatNativeMoney(acct.native_change_amount, cur, { showPlus: true }))}</span>`
+        : '';
+      changeHtml = `<span class="${nwChangeClass(acct.change_amount, isLiability)}">${escapeHtml(nwFormatChange(acct.change_amount, acct.change_pct))}</span>${nativeChangeSub}`;
+    }
 
     return `<tr>
-      <td data-label="Account"><span class="nw-acct-name">${escapeHtml(acct.account_name)}</span>${metaHtml}</td>
+      <td data-label="Account"><span class="nw-acct-name">${escapeHtml(acct.account_name)}</span>${currencyBadgeHtml(cur)}${metaHtml}</td>
       <td data-label="Balance" class="nw-num">${balanceHtml}</td>
       <td data-label="Updated" class="nw-num">${updatedHtml}</td>
       <td data-label="Range Change" class="nw-num">${changeHtml}</td>
@@ -6566,7 +7156,9 @@
     acctsEl.innerHTML = accts.map(a => {
       const checked = !a.excluded;
       const typeLabel = a.account_type === 'savings' ? 'Savings' : 'Checking';
-      const balLabel = a.needs_snapshot || a.balance == null ? 'No balance on file' : nwMoney(a.balance);
+      const balHtml = a.needs_snapshot || a.balance == null
+        ? 'No balance on file'
+        : formatDualUsdPrimary(a.balance, a.native_balance, a.currency);
       const ownerHtml = a.owner ? `<span class="nw-acct-meta">${escapeHtml(a.owner)}</span>` : '';
       return `
         <div class="nw-ef-account-row ${a.excluded ? 'nw-ef-account-excluded' : ''}">
@@ -6574,12 +7166,12 @@
             <input type="checkbox" id="ef-acct-toggle-${a.account_id}" ${checked ? 'checked' : ''}
                    onchange="toggleCashAccountInclusion(${a.account_id}, this.checked)">
             <span class="nw-ef-account-meta">
-              <span class="nw-acct-name">${escapeHtml(a.account_name)}</span>
+              <span class="nw-acct-name">${escapeHtml(a.account_name)}${currencyBadgeHtml(a.currency)}</span>
               <span class="nw-pill">${escapeHtml(typeLabel)}</span>
               ${ownerHtml}
             </span>
           </label>
-          <span class="nw-ef-account-bal">${escapeHtml(balLabel)}</span>
+          <span class="nw-ef-account-bal">${balHtml}</span>
         </div>
       `;
     }).join('');
@@ -6711,7 +7303,9 @@
       const isExpanded = hasOverride || openDebtOverrideIds.has(d.account_id);
       const typeLabel = d.account_type === 'credit' ? 'Credit' : 'Loan';
       const ownerHtml = d.owner ? `<span class="nw-acct-meta">${escapeHtml(d.owner)}</span>` : '';
-      const balText = d.needs_snapshot || d.current_balance == null ? 'No balance on file' : nwMoney(d.current_balance);
+      const balHtml = d.needs_snapshot || d.current_balance == null
+        ? 'No balance on file'
+        : formatDualUsdPrimary(d.current_balance, d.native_balance, d.currency);
       const updatedText = d.latest_month ? nwShortMonth(d.latest_month) : '—';
       const modePill = d.projection_mode === 'amortization'
         ? `<span class="nw-pill nw-pill-accent">Amortization</span>`
@@ -6724,12 +7318,12 @@
         <div class="nw-debt-item" id="debt-card-${d.account_id}">
           <div class="nw-debt-item-head">
             <div class="nw-debt-item-title">
-              <span class="nw-acct-name" style="font-weight:700;">${escapeHtml(d.account_name)}</span>
+              <span class="nw-acct-name" style="font-weight:700;">${escapeHtml(d.account_name)}${currencyBadgeHtml(d.currency)}</span>
               <span class="nw-pill">${escapeHtml(typeLabel)}</span>
               ${ownerHtml}
             </div>
             <div class="nw-debt-item-balwrap">
-              <div class="nw-debt-item-bal">${escapeHtml(balText)}</div>
+              <div class="nw-debt-item-bal">${balHtml}</div>
               <div class="nw-debt-item-updated">Updated ${escapeHtml(updatedText)}</div>
             </div>
           </div>
@@ -6917,23 +7511,30 @@
       return;
     }
     tbody.innerHTML = invAccounts.map(a =>
-      `<tr><td data-label="Account">${a.name}</td><td data-label="Type">${TYPE_LABELS[a.type] || a.type}</td><td data-label="Owner">${a.owner || '—'}</td>
+      `<tr><td data-label="Account">${escapeHtml(a.name)}${currencyBadgeHtml(a.currency)}</td><td data-label="Type">${TYPE_LABELS[a.type] || a.type}</td><td data-label="Owner">${escapeHtml(a.owner || '—')}</td>
        <td data-label="Latest Balance" id="inv-balance-${a.id}">…</td><td data-label="As of" id="inv-asof-${a.id}">—</td></tr>`
     ).join('');
 
     try {
       const data = await apiFetch(`${API}/networth`);
-      // Most recent snapshot per account (snapshots are ordered by month asc).
+      const byAccountId = {};
+      (data.accounts || []).forEach(a => { byAccountId[a.account_id] = a; });
       const latest = {};
       (data.snapshots || []).forEach(s => {
         if (!latest[s.account_id] || s.month > latest[s.account_id].month) latest[s.account_id] = s;
       });
       invAccounts.forEach(a => {
+        const acctEntry = byAccountId[a.id];
         const snap = latest[a.id];
         const balEl = document.getElementById(`inv-balance-${a.id}`);
         const asOfEl = document.getElementById(`inv-asof-${a.id}`);
-        if (snap) {
-          balEl.textContent = `$${snap.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        if (acctEntry && !acctEntry.needs_snapshot) {
+          const cur = normalizeCurrencyCode(acctEntry.currency || a.currency);
+          balEl.innerHTML = formatDualUsdPrimary(acctEntry.balance, acctEntry.native_balance, cur);
+          asOfEl.textContent = acctEntry.month || (snap ? snap.month : '—');
+        } else if (snap) {
+          const cur = normalizeCurrencyCode(a.currency);
+          balEl.innerHTML = formatDualUsdPrimary(snap.balance, snap.balance, cur);
           asOfEl.textContent = snap.month;
         } else {
           balEl.textContent = 'No snapshot';
@@ -6956,16 +7557,28 @@
       const fmt0 = v => `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
       const qty = v => v.toLocaleString(undefined, { maximumFractionDigits: 3 });
       const tbody = document.getElementById('equity-grants-tbody');
-      tbody.innerHTML = data.accounts.map(acct => acct.grants.map(g => `
+      tbody.innerHTML = data.accounts.map(acct => {
+        const cur = normalizeCurrencyCode(acct.currency);
+        const fx = Number(acct.fx_rate_to_usd || 1);
+        return acct.grants.map(g => {
+          const grantPriceCell = isForeignCurrency(cur)
+            ? formatDualNativePrimary(g.grant_price, g.grant_price * fx, cur)
+            : `$${g.grant_price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+          const valueCell = isForeignCurrency(cur) && g.current_value_usd != null
+            ? formatDualNativePrimary(g.current_value, g.current_value_usd, cur, { decimals: 0 })
+            : fmt0(g.current_value);
+          return `
         <tr>
-          <td>${g.award_year} Year End Award${data.accounts.length > 1 ? ` <span style="color:var(--muted); font-size:0.85em;">(${acct.account_name})</span>` : ''}</td>
-          <td>$${g.grant_price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+          <td>${g.award_year} Year End Award${data.accounts.length > 1 ? ` <span style="color:var(--muted); font-size:0.85em;">(${escapeHtml(acct.account_name)})</span>` : ''}${currencyBadgeHtml(cur)}</td>
+          <td>${grantPriceCell}</td>
           <td>${qty(g.vested_quantity)}</td>
           <td>${qty(g.unvested_quantity)}</td>
           <td>${qty(g.vested_quantity + g.unvested_quantity)}</td>
-          <td>${fmt0(g.current_value)}</td>
+          <td>${valueCell}</td>
           <td>${g.next_vest_date || '—'}</td>
-        </tr>`).join('')).join('');
+        </tr>`;
+        }).join('');
+      }).join('');
 
       const s = data.summary;
       document.getElementById('equity-summary').innerHTML = `
@@ -6987,40 +7600,64 @@
       const wrap = document.getElementById('holdings-table-wrap');
       const tbody = document.getElementById('holdings-tbody');
       const account = accounts.find(a => String(a.id) === String(accountId));
-      document.getElementById('holdings-table-title').textContent =
-        `Holdings${account ? ` — ${account.name}` : ''}`;
+      const acctCur = normalizeCurrencyCode(account && account.currency);
+      document.getElementById('holdings-table-title').innerHTML =
+        `Holdings${account ? ` — ${escapeHtml(account.name)}${currencyBadgeHtml(acctCur)}` : ''}`;
       wrap.style.display = 'block';
       if (holdings.length === 0) {
         tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No holdings for this account.</td></tr>';
         return;
       }
-      const num = (v, digits = 2) => v == null ? '—'
-        : v.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
-      tbody.innerHTML = holdings.map(h => `
+      tbody.innerHTML = holdings.map(h => {
+        const cur = normalizeCurrencyCode(h.currency || acctCur);
+        const priceCell = h.price == null
+          ? '—'
+          : formatDualNativePrimary(h.price, h.price_usd, cur);
+        const valCell = h.value == null
+          ? '—'
+          : formatDualNativePrimary(h.value, h.value_usd, cur);
+        return `
         <tr>
-          <td>${h.symbol}</td>
-          <td>${h.description || '—'}</td>
+          <td>${escapeHtml(h.symbol)}</td>
+          <td>${escapeHtml(h.description || '—')}</td>
           <td>${h.shares == null ? '—' : h.shares.toLocaleString(undefined, { maximumFractionDigits: 4 })}</td>
-          <td>${h.price == null ? '—' : '$' + num(h.price)}</td>
-          <td>${h.value == null ? '—' : '$' + num(h.value)}</td>
-          <td>${h.as_of_date}</td>
+          <td>${priceCell}</td>
+          <td>${valCell}</td>
+          <td>${escapeHtml(h.as_of_date)}</td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
     } catch (e) { /* toast already shown */ }
   }
 
   async function createRealEstateAccount() {
     const name = document.getElementById('re-new-account-name').value.trim();
     if (!name) { showToast('⚠️ Enter an account name'); return; }
+    let currency;
+    try {
+      currency = await resolveCurrencySelection(
+        're-new-account-currency',
+        're-new-account-custom-code',
+        're-new-account-custom-rate'
+      );
+    } catch (e) { return; }
     try {
       const account = await apiFetch(`${API}/accounts`, {
         method: 'POST',
-        body: JSON.stringify({ name, type: 'real_estate' }),
+        body: JSON.stringify({ name, type: 'real_estate', currency }),
       });
       accounts.push(account);
       renderAccountSelects();
+      loadFxRates({ silent: true });
       document.getElementById('re-account').value = account.id;
+      updateBalanceCurrencyLabel('re-account', 're-value-label', 'Zestimate value');
       document.getElementById('re-new-account-name').value = '';
+      resetCustomCurrencyFields(
+        're-new-account-currency',
+        're-new-account-custom',
+        're-new-account-custom-code',
+        're-new-account-custom-rate'
+      );
       document.getElementById('re-new-account').classList.remove('active');
       showToast(`✅ Account "${account.name}" created`);
       loadInvestmentsTab();
@@ -7110,10 +7747,17 @@
     const year = document.getElementById('rental-year').value || new Date().getFullYear();
     try {
       const data = await apiFetch(`${API}/rental/summary?account_id=${accountId}&year=${year}`);
-      document.getElementById('rental-income').textContent = fmtMoney(data.annualized_income);
-      document.getElementById('rental-expenses').textContent = fmtMoney(data.annualized_expenses);
-      document.getElementById('rental-profit').textContent = fmtMoney(data.annualized_net_profit);
-      document.getElementById('rental-value').textContent = data.property_value ? fmtMoney(data.property_value) : '—';
+      const cur = normalizeCurrencyCode(data.currency);
+      const fx = Number(data.fx_rate_to_usd || 1);
+      const dualRental = (nativeVal, usdVal) => isForeignCurrency(cur)
+        ? formatDualNativePrimary(nativeVal, usdVal != null ? usdVal : (nativeVal * fx), cur)
+        : escapeHtml(fmtMoney(nativeVal));
+      document.getElementById('rental-income').innerHTML = dualRental(data.annualized_income, data.annualized_income_usd);
+      document.getElementById('rental-expenses').innerHTML = dualRental(data.annualized_expenses, data.annualized_expenses_usd);
+      document.getElementById('rental-profit').innerHTML = dualRental(data.annualized_net_profit, data.annualized_net_profit_usd);
+      document.getElementById('rental-value').innerHTML = data.property_value
+        ? dualRental(data.property_value, data.property_value_usd)
+        : '—';
       document.getElementById('rental-gross-yield').textContent = data.gross_rental_yield_pct != null ? `${data.gross_rental_yield_pct}%` : '—';
       document.getElementById('rental-net-yield').textContent = data.net_rental_yield_pct != null ? `${data.net_rental_yield_pct}%` : '—';
 
@@ -7138,24 +7782,28 @@
         options: { responsive: true, plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: true }, y: { stacked: true } } },
       });
 
-      renderRentalTransactions(data.transactions);
+      renderRentalTransactions(data.transactions, cur, fx);
     } catch (e) { /* toast already shown */ }
   }
 
-  function renderRentalTransactions(transactions) {
+  function renderRentalTransactions(transactions, currency = 'USD', fxRateToUsd = 1) {
     const tbody = document.getElementById('rental-txn-tbody');
     if (!transactions || transactions.length === 0) {
       tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No rent/expense entries logged for this year yet.</td></tr>';
       return;
     }
+    const cur = normalizeCurrencyCode(currency);
     tbody.innerHTML = transactions.slice().reverse().map(t => {
       const amountClass = t.amount < 0 ? 'amount-neg' : 'amount-pos';
+      const amtHtml = isForeignCurrency(cur)
+        ? formatDualNativePrimary(t.amount, t.amount_usd != null ? t.amount_usd : (t.amount * fxRateToUsd), cur)
+        : escapeHtml(fmtMoney(t.amount));
       return `
         <tr>
-          <td>${t.date}</td>
-          <td>${t.description}</td>
-          <td>${t.category || '—'}</td>
-          <td class="${amountClass}">${fmtMoney(t.amount)}</td>
+          <td>${escapeHtml(t.date)}</td>
+          <td>${escapeHtml(t.description)}</td>
+          <td>${escapeHtml(t.category || '—')}</td>
+          <td class="${amountClass}">${amtHtml}</td>
           <td><button class="btn-link" onclick="deleteRentalTransaction(${t.id})">Delete</button></td>
         </tr>
       `;
@@ -7398,11 +8046,16 @@
     const ownerTag = a => a.needs_owner
       ? ` <span class="ret-badge">⚠️ owner "${a.owner || 'none'}" isn't a person in the plan — counted under ${plan.people[0].name}</span>`
       : (a.owner ? ` <span style="color:var(--muted); font-size:0.85em;">(${a.owner})</span>` : '');
-    const row = a =>
-      `<div style="display:flex; justify-content:space-between; gap:1rem; padding:0.35rem 0;">
-         <span>${a.name}${ownerTag(a)}</span>
-         <span>${a.balance == null ? noBalance : fmt0(a.balance)}</span>
+    const row = a => {
+      const cur = normalizeCurrencyCode(a.currency);
+      const balHtml = a.balance == null
+        ? noBalance
+        : formatDualUsdPrimary(a.balance, a.native_balance, cur, { decimals: 0 });
+      return `<div style="display:flex; justify-content:space-between; gap:1rem; padding:0.35rem 0;">
+         <span>${escapeHtml(a.name)}${currencyBadgeHtml(cur)}${ownerTag(a)}</span>
+         <span style="text-align:right;">${balHtml}</span>
        </div>${sourcesLine(a)}`;
+    };
 
     // Unclassified retirement accounts bucket as pretax (matches backend).
     // Breakdown accounts can hold BOTH pretax and roth money; they are listed
@@ -8424,14 +9077,23 @@
 
     const accountRows = accts.length
       ? accts.map(a => {
-          const balCell = a.needs_snapshot || a.net_worth_contribution == null
-            ? '<span style="color:var(--muted);">No snapshot</span>'
-            : `<span class="${a.net_worth_contribution < 0 ? 'amount-neg' : ''}">${reportMoneyCents(a.net_worth_contribution)}</span>`;
+          const cur = normalizeCurrencyCode(a.currency);
+          let balCell;
+          if (a.needs_snapshot || a.net_worth_contribution == null) {
+            balCell = '<span style="color:var(--muted);">No snapshot</span>';
+          } else {
+            let nativeVal = a.native_balance;
+            if (isForeignCurrency(cur) && nativeVal != null && a.net_worth_contribution < 0 && nativeVal > 0) {
+              nativeVal = -nativeVal;
+            }
+            const formatted = formatDualUsdPrimary(a.net_worth_contribution, nativeVal, cur);
+            balCell = `<span class="${a.net_worth_contribution < 0 ? 'amount-neg' : ''}">${formatted}</span>`;
+          }
           const asOfCell = a.as_of_month ? escapeHtml(homeMonth(a.as_of_month)) : '—';
           const taxCell = a.tax_treatment ? escapeHtml(TAX_TREATMENT_LABELS[a.tax_treatment] || a.tax_treatment) : '—';
           return `
             <tr>
-              <td>${escapeHtml(accountDisplayName(a))}</td>
+              <td>${escapeHtml(accountDisplayName(a))}${currencyBadgeHtml(cur)}</td>
               <td>${escapeHtml(TYPE_LABELS[a.type] || a.type)}</td>
               <td>${a.owner ? escapeHtml(a.owner) : '—'}</td>
               <td>${taxCell}</td>
@@ -8763,7 +9425,7 @@
       statusEl.className = 'status-msg success';
       statusEl.textContent = msg;
       if (payload.session_preserved) {
-        await Promise.all([loadAccounts(), loadCategories(), loadPlanReport()]);
+        await Promise.all([loadFxRates({ silent: true }), loadAccounts(), loadCategories(), loadPlanReport()]);
       } else {
         showToast('Database restored — please sign in with a restored account');
         showLoginScreen();
@@ -8894,7 +9556,7 @@
       });
     }
 
-    await Promise.all([loadAccounts(), loadCategories()]);
+    await Promise.all([loadFxRates({ silent: true }), loadAccounts(), loadCategories()]);
     showTab('home');
   }
 
