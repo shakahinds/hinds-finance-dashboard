@@ -3,10 +3,10 @@
 - **Issue:** #7
 - **PR:** #68
 - **Branch:** `feat/007-multi-currency-accounts`
-- **Commit verified:** `c5b436f`
+- **Commit verified:** `0ff5cea` (re-verified after merging `origin/main` in `c04f07a`, Monthly Check-In & Recurring Charges FX fix `a864839`, and Stage 5 re-review `0ff5cea`; originally verified at `c5b436f`)
 - **Verifier model:** `Google / google-vertex/gemini-4-neon, medium`
 - **Date:** 2026-12-28
-- **Environment:** Worktree `/Users/shakahinds/bot-repos/hinds-finance-dashboard-007-multi-currency-accounts`, FastAPI + uvicorn on `127.0.0.1:8107`, demo DB seeded via `scripts/seed_demo_db.py` (`shaka` / `demo`), headless Chromium via Playwright (`1280×900` / `1280×1200`), full pytest suite (`456 passed in 34.80s`), offline test (`tests/test_page_works_offline.py`: `2 passed`).
+- **Environment:** Worktree `/Users/shakahinds/bot-repos/hinds-finance-dashboard-007-multi-currency-accounts`, FastAPI + uvicorn on `127.0.0.1:8107`, demo DB seeded via `scripts/seed_demo_db.py` (`shaka` / `demo`), headless Chromium via Playwright (`1280×900` / `1280×1200`), full pytest suite (`530 passed in 39.68s`), offline test (`tests/test_page_works_offline.py`: `2 passed`).
 
 ## Summary
 
