@@ -193,8 +193,62 @@ class CategoryRuleIn(BaseModel):
     category_id: int
 
 
+class CategoryRulePatch(BaseModel):
+    keyword: Optional[str] = None
+    category_id: Optional[int] = None
+
+
 class CategoryRuleOut(CategoryRuleIn):
     id: int
+    category_name: Optional[str] = None
+
+
+class CategoryRuleUpdateCount(BaseModel):
+    category: str
+    count: int
+
+
+class CategoryRuleRunOut(BaseModel):
+    checked: int
+    updated: int
+    remaining_uncategorized: int
+    updates_by_category: list[CategoryRuleUpdateCount]
+
+
+class SimilarTransactionSample(BaseModel):
+    id: int
+    date: str
+    description: str
+    amount: float
+    account_name: str
+    category: str
+
+
+class SimilarTransactionsOut(BaseModel):
+    suggested_keyword: str
+    keyword: str
+    matching_count: int
+    safe_count: int
+    other_category_count: int
+    samples: list[SimilarTransactionSample]
+
+
+class ApplySimilarIn(BaseModel):
+    keyword: str
+    category: str
+    exclude_transaction_id: Optional[int] = None
+    previous_category: Optional[str] = None
+    overwrite_other_categories: bool = False
+    save_rule: bool = False
+
+
+class ApplySimilarOut(BaseModel):
+    keyword: str
+    category: str
+    updated: int
+    skipped_other_category: int
+    rule_status: Optional[str] = None
+    rule: Optional[CategoryRuleOut] = None
 
 
 class TransactionOut(BaseModel):
@@ -635,21 +689,93 @@ def row_to_dict(row: sqlite3.Row) -> dict:
 
 
 def auto_categorize(conn: sqlite3.Connection, description: str) -> Optional[str]:
-    """Return the category name matched by the first category_rule keyword found
-    (case-insensitive) in the transaction description, or None if no rule matches."""
+    """Return the category name matched by the most specific (longest)
+    category_rule keyword found (case-insensitive) in the transaction
+    description, breaking equal-length ties by lowest rule id."""
     desc_lower = description.lower()
     rules = conn.execute(
         """
         SELECT cr.keyword AS keyword, c.name AS category_name
         FROM category_rules cr
         JOIN categories c ON c.id = cr.category_id
-        ORDER BY cr.id
+        ORDER BY LENGTH(cr.keyword) DESC, cr.id ASC
         """
     ).fetchall()
     for rule in rules:
-        if rule["keyword"].lower() in desc_lower:
+        kw = rule["keyword"].strip().lower()
+        if not kw:
+            continue
+        if kw in desc_lower:
             return rule["category_name"]
     return None
+
+
+_BANK_PREFIX_RE = re.compile(
+    r"^(?:"
+    r"POS\s+DEBIT|"
+    r"POS\s+PURCHASE|"
+    r"DEBIT\s+CARD\s+PURCHASE|"
+    r"CHECKCARD|"
+    r"ACH\s+DEBIT|"
+    r"ACH\s+CREDIT|"
+    r"RECURRING\s+PAYMENT|"
+    r"ONLINE\s+PAYMENT|"
+    r"PURCHASE\s+AUTHORIZED\s+ON\s+\d{1,2}/\d{1,2}"
+    r")\s+",
+    re.IGNORECASE,
+)
+_PROCESSOR_PREFIX_RE = re.compile(
+    r"^(?:SQ|TST|SP|PP|PAYPAL|CKE|DD|IN)\s*\*\s*",
+    re.IGNORECASE,
+)
+_CARD_ENDING_RE = re.compile(
+    r"\b(?:CARD\s+)?ENDING(?:\s+IN)?\s+#?\d+\b",
+    re.IGNORECASE,
+)
+_CARD_NUMBER_RE = re.compile(
+    r"\b(?:CARD|CRD)\s*(?:#|X{2,}|\*{2,})?\s*\d{4}\b",
+    re.IGNORECASE,
+)
+_MASKED_DIGITS_RE = re.compile(r"(?<!\w)(?:X{2,}|\*{2,})\d{4}\b", re.IGNORECASE)
+_ISO_DATE_RE = re.compile(r"\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b")
+_FULL_US_DATE_RE = re.compile(r"\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b")
+_SHORT_DATE_RE = re.compile(r"\b(?:0?[1-9]|1[0-2])[-/](?:0?[1-9]|[12]\d|3[01])\b")
+_MERCHANT_REF_RE = re.compile(r"(?<=\w)\*[A-Za-z0-9-]+")
+_NAMED_STORE_RE = re.compile(
+    r"\b(?:STORE|STR|UNIT|LOC|BRANCH|STE|NO\.?)\s*#?\s*\d+\b",
+    re.IGNORECASE,
+)
+_HASH_STORE_RE = re.compile(r"(?<!\w)#\s*(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]+")
+_LETTER_STORE_RE = re.compile(r"\b[A-Za-z]-\d{3,}\b")
+_PAREN_NUM_RE = re.compile(r"\(\s*\d+\s*\)")
+_LONG_NUM_RE = re.compile(r"\b\d{3,}\b")
+
+
+def suggest_merchant_keyword(description: str) -> str:
+    """Strip common bank/card noise from a statement description to suggest a
+    reusable merchant keyword, falling back to the normalized description."""
+    fallback = re.sub(r"\s+", " ", description or "").strip()
+    if not fallback:
+        return ""
+    s = fallback
+    for _ in range(2):
+        s = _BANK_PREFIX_RE.sub("", s)
+        s = _PROCESSOR_PREFIX_RE.sub("", s)
+    s = _CARD_ENDING_RE.sub(" ", s)
+    s = _CARD_NUMBER_RE.sub(" ", s)
+    s = _MASKED_DIGITS_RE.sub(" ", s)
+    s = _ISO_DATE_RE.sub(" ", s)
+    s = _FULL_US_DATE_RE.sub(" ", s)
+    s = _SHORT_DATE_RE.sub(" ", s)
+    s = _MERCHANT_REF_RE.sub("", s)
+    s = _NAMED_STORE_RE.sub(" ", s)
+    s = _HASH_STORE_RE.sub(" ", s)
+    s = _LETTER_STORE_RE.sub(" ", s)
+    s = _PAREN_NUM_RE.sub(" ", s)
+    s = _LONG_NUM_RE.sub(" ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    s = s.strip("-*#/,.:").strip()
+    return s if s else fallback
 
 
 # ---------------------------------------------------------------------------
@@ -1818,25 +1944,184 @@ def delete_category(category_id: int, conn: sqlite3.Connection = Depends(get_db)
 # ---------------------------------------------------------------------------
 
 
+def _clean_rule_keyword(keyword: str) -> str:
+    cleaned = keyword.strip()
+    if not cleaned:
+        raise HTTPException(status_code=422, detail="keyword must not be blank")
+    if len(cleaned) > 200:
+        raise HTTPException(status_code=422, detail="keyword must be 200 characters or fewer")
+    return cleaned
+
+
+def _ensure_unique_rule_keyword(
+    conn: sqlite3.Connection, cleaned: str, exclude_id: Optional[int] = None
+) -> None:
+    if exclude_id is None:
+        dup = conn.execute(
+            "SELECT id FROM category_rules WHERE LOWER(TRIM(keyword)) = LOWER(?)",
+            (cleaned,),
+        ).fetchone()
+    else:
+        dup = conn.execute(
+            "SELECT id FROM category_rules WHERE LOWER(TRIM(keyword)) = LOWER(?) AND id != ?",
+            (cleaned, exclude_id),
+        ).fetchone()
+    if dup is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"A category rule for keyword '{cleaned}' already exists",
+        )
+
+
+def _fetch_category_rule_out(conn: sqlite3.Connection, rule_id: int) -> CategoryRuleOut:
+    row = conn.execute(
+        """
+        SELECT cr.id, cr.keyword, cr.category_id, c.name AS category_name
+        FROM category_rules cr
+        JOIN categories c ON c.id = cr.category_id
+        WHERE cr.id = ?
+        """,
+        (rule_id,),
+    ).fetchone()
+    return CategoryRuleOut(**row_to_dict(row))
+
+
 @app.get("/api/category-rules", response_model=list[CategoryRuleOut])
-def list_category_rules(conn: sqlite3.Connection = Depends(get_db)):
-    rows = conn.execute("SELECT * FROM category_rules ORDER BY keyword").fetchall()
-    return [CategoryRuleOut(**row_to_dict(r)) for r in rows]
+def list_category_rules(
+    q: Optional[str] = Query(None),
+    category_id: Optional[int] = Query(None),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    sql = """
+        SELECT cr.id, cr.keyword, cr.category_id, c.name AS category_name
+        FROM category_rules cr
+        JOIN categories c ON c.id = cr.category_id
+    """
+    params: list = []
+    if category_id is not None:
+        sql += " WHERE cr.category_id = ?"
+        params.append(category_id)
+    sql += " ORDER BY LOWER(cr.keyword) ASC, cr.id ASC"
+    rows = conn.execute(sql, params).fetchall()
+    q_clean = q.strip().lower() if q is not None else ""
+    result: list[CategoryRuleOut] = []
+    for r in rows:
+        if q_clean and q_clean not in (r["keyword"] or "").lower():
+            continue
+        result.append(CategoryRuleOut(**row_to_dict(r)))
+    return result
 
 
 @app.post("/api/category-rules", response_model=CategoryRuleOut)
 def create_category_rule(rule: CategoryRuleIn, conn: sqlite3.Connection = Depends(get_db)):
+    cleaned = _clean_rule_keyword(rule.keyword)
     category = conn.execute(
         "SELECT id FROM categories WHERE id = ?", (rule.category_id,)
     ).fetchone()
     if category is None:
         raise HTTPException(status_code=404, detail="category_id not found")
+    _ensure_unique_rule_keyword(conn, cleaned)
     cur = conn.execute(
         "INSERT INTO category_rules (keyword, category_id) VALUES (?, ?)",
-        (rule.keyword, rule.category_id),
+        (cleaned, rule.category_id),
     )
-    row = conn.execute("SELECT * FROM category_rules WHERE id = ?", (cur.lastrowid,)).fetchone()
-    return CategoryRuleOut(**row_to_dict(row))
+    return _fetch_category_rule_out(conn, cur.lastrowid)
+
+
+@app.post("/api/category-rules/run", response_model=CategoryRuleRunOut)
+def run_category_rules(conn: sqlite3.Connection = Depends(get_db)):
+    raw_rules = conn.execute(
+        """
+        SELECT cr.keyword AS keyword, c.name AS category_name
+        FROM category_rules cr
+        JOIN categories c ON c.id = cr.category_id
+        ORDER BY LENGTH(cr.keyword) DESC, cr.id ASC
+        """
+    ).fetchall()
+    active_rules: list[tuple[str, str]] = []
+    for r in raw_rules:
+        kw = (r["keyword"] or "").strip().lower()
+        cat_name = r["category_name"]
+        if not kw or cat_name == "Uncategorized":
+            continue
+        active_rules.append((kw, cat_name))
+
+    uncat_rows = conn.execute(
+        """
+        SELECT id, description
+        FROM transactions
+        WHERE category IS NULL OR category = '' OR category = 'Uncategorized'
+        """
+    ).fetchall()
+
+    updates: list[tuple[str, int]] = []
+    counts: dict[str, int] = {}
+    for tx in uncat_rows:
+        desc_lower = (tx["description"] or "").lower()
+        matched_cat: Optional[str] = None
+        for kw, cat_name in active_rules:
+            if kw in desc_lower:
+                matched_cat = cat_name
+                break
+        if matched_cat is not None:
+            updates.append((matched_cat, tx["id"]))
+            counts[matched_cat] = counts.get(matched_cat, 0) + 1
+
+    if updates:
+        conn.executemany("UPDATE transactions SET category = ? WHERE id = ?", updates)
+
+    updates_by_category = [
+        CategoryRuleUpdateCount(category=cat, count=cnt)
+        for cat, cnt in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    ]
+    checked = len(uncat_rows)
+    updated = len(updates)
+    return CategoryRuleRunOut(
+        checked=checked,
+        updated=updated,
+        remaining_uncategorized=checked - updated,
+        updates_by_category=updates_by_category,
+    )
+
+
+@app.patch("/api/category-rules/{rule_id}", response_model=CategoryRuleOut)
+def update_category_rule(
+    rule_id: int, patch: CategoryRulePatch, conn: sqlite3.Connection = Depends(get_db)
+):
+    existing = conn.execute("SELECT id FROM category_rules WHERE id = ?", (rule_id,)).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Category rule not found")
+    if patch.keyword is None and patch.category_id is None:
+        raise HTTPException(status_code=422, detail="Provide keyword and/or category_id to update")
+
+    updates: list[str] = []
+    params: list = []
+    if patch.keyword is not None:
+        cleaned = _clean_rule_keyword(patch.keyword)
+        _ensure_unique_rule_keyword(conn, cleaned, exclude_id=rule_id)
+        updates.append("keyword = ?")
+        params.append(cleaned)
+    if patch.category_id is not None:
+        category = conn.execute(
+            "SELECT id FROM categories WHERE id = ?", (patch.category_id,)
+        ).fetchone()
+        if category is None:
+            raise HTTPException(status_code=404, detail="category_id not found")
+        updates.append("category_id = ?")
+        params.append(patch.category_id)
+
+    params.append(rule_id)
+    conn.execute(f"UPDATE category_rules SET {', '.join(updates)} WHERE id = ?", params)
+    return _fetch_category_rule_out(conn, rule_id)
+
+
+@app.delete("/api/category-rules/{rule_id}")
+def delete_category_rule(rule_id: int, conn: sqlite3.Connection = Depends(get_db)):
+    existing = conn.execute("SELECT id FROM category_rules WHERE id = ?", (rule_id,)).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Category rule not found")
+    conn.execute("DELETE FROM category_rules WHERE id = ?", (rule_id,))
+    return {"status": "ok"}
 
 
 # ---------------------------------------------------------------------------
@@ -2956,6 +3241,186 @@ def export_transactions(
         content=buf.getvalue().encode("utf-8"),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _find_similar_transactions(
+    conn: sqlite3.Connection,
+    keyword: str,
+    target_category: Optional[str],
+    previous_category: Optional[str],
+    exclude_transaction_id: Optional[int],
+    overwrite_other_categories: bool,
+) -> tuple[list[sqlite3.Row], list[sqlite3.Row], list[sqlite3.Row]]:
+    """Return (eligible_rows, safe_rows, other_rows) matching keyword literally
+    and case-insensitively, ordered by date DESC, id DESC."""
+    kw_lower = keyword.strip().lower()
+    eff_target = target_category.strip() if target_category and target_category.strip() else None
+    eff_prev = (
+        previous_category.strip()
+        if previous_category and previous_category.strip()
+        else "Uncategorized"
+    )
+    rows = conn.execute(
+        """
+        SELECT t.id, t.date, t.description, t.amount, t.category, a.name AS account_name
+        FROM transactions t
+        JOIN accounts a ON a.id = t.account_id
+        ORDER BY t.date DESC, t.id DESC
+        """
+    ).fetchall()
+    safe_rows: list[sqlite3.Row] = []
+    other_rows: list[sqlite3.Row] = []
+    for r in rows:
+        if exclude_transaction_id is not None and r["id"] == exclude_transaction_id:
+            continue
+        if kw_lower not in (r["description"] or "").lower():
+            continue
+        eff_cat = (r["category"] or "").strip() or "Uncategorized"
+        if eff_target is not None and eff_cat == eff_target:
+            continue
+        if eff_cat == "Uncategorized" or eff_cat == eff_prev:
+            safe_rows.append(r)
+        else:
+            other_rows.append(r)
+    if overwrite_other_categories:
+        other_ids = {r["id"] for r in other_rows}
+        eligible_rows = [r for r in rows if r["id"] in other_ids or r in safe_rows]
+    else:
+        eligible_rows = safe_rows
+    return eligible_rows, safe_rows, other_rows
+
+
+@app.get("/api/transactions/similar", response_model=SimilarTransactionsOut)
+def preview_similar_transactions(
+    transaction_id: Optional[int] = Query(None),
+    keyword: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    previous_category: Optional[str] = Query(None),
+    overwrite_other_categories: bool = Query(False),
+    sample_limit: int = Query(5, ge=1, le=20),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    if keyword is None and transaction_id is None:
+        raise HTTPException(status_code=422, detail="Provide transaction_id or keyword")
+
+    source_desc: Optional[str] = None
+    if transaction_id is not None:
+        tx = conn.execute(
+            "SELECT id, description FROM transactions WHERE id = ?",
+            (transaction_id,),
+        ).fetchone()
+        if tx is None:
+            raise HTTPException(status_code=404, detail="Transaction not found")
+        source_desc = tx["description"] or ""
+
+    explicit_kw: Optional[str] = None
+    if keyword is not None:
+        explicit_kw = keyword.strip()
+        if not explicit_kw:
+            raise HTTPException(status_code=422, detail="keyword must not be blank")
+
+    suggested_kw = (
+        suggest_merchant_keyword(source_desc) if source_desc is not None else (explicit_kw or "")
+    )
+    active_kw = explicit_kw if explicit_kw is not None else suggested_kw
+
+    eligible_rows, safe_rows, other_rows = _find_similar_transactions(
+        conn,
+        active_kw,
+        category,
+        previous_category,
+        transaction_id,
+        overwrite_other_categories,
+    )
+    samples = [
+        SimilarTransactionSample(
+            id=r["id"],
+            date=r["date"],
+            description=r["description"],
+            amount=r["amount"],
+            account_name=r["account_name"],
+            category=(r["category"] or "").strip() or "Uncategorized",
+        )
+        for r in eligible_rows[:sample_limit]
+    ]
+    return SimilarTransactionsOut(
+        suggested_keyword=suggested_kw,
+        keyword=active_kw,
+        matching_count=len(eligible_rows),
+        safe_count=len(safe_rows),
+        other_category_count=len(other_rows),
+        samples=samples,
+    )
+
+
+@app.post("/api/transactions/apply-similar", response_model=ApplySimilarOut)
+def apply_similar_transactions(
+    body: ApplySimilarIn,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    cleaned_kw = _clean_rule_keyword(body.keyword)
+    cleaned_cat = body.category.strip()
+    if not cleaned_cat:
+        raise HTTPException(status_code=422, detail="category must not be blank")
+
+    cat_row = conn.execute(
+        "SELECT id, name FROM categories WHERE name = ?",
+        (cleaned_cat,),
+    ).fetchone()
+    if cat_row is None:
+        raise HTTPException(status_code=404, detail="Category not found")
+    canonical_cat = cat_row["name"]
+    cat_id = cat_row["id"]
+
+    eligible_rows, _, other_rows = _find_similar_transactions(
+        conn,
+        cleaned_kw,
+        canonical_cat,
+        body.previous_category,
+        body.exclude_transaction_id,
+        body.overwrite_other_categories,
+    )
+    if eligible_rows:
+        conn.executemany(
+            "UPDATE transactions SET category = ? WHERE id = ?",
+            [(canonical_cat, r["id"]) for r in eligible_rows],
+        )
+
+    skipped_other = 0 if body.overwrite_other_categories else len(other_rows)
+    rule_status: Optional[str] = None
+    rule_out: Optional[CategoryRuleOut] = None
+
+    if body.save_rule:
+        existing_rule = conn.execute(
+            "SELECT id, category_id FROM category_rules WHERE LOWER(TRIM(keyword)) = LOWER(?)",
+            (cleaned_kw,),
+        ).fetchone()
+        if existing_rule is None:
+            cur = conn.execute(
+                "INSERT INTO category_rules (keyword, category_id) VALUES (?, ?)",
+                (cleaned_kw, cat_id),
+            )
+            rule_status = "created"
+            rule_out = _fetch_category_rule_out(conn, cur.lastrowid)
+        elif existing_rule["category_id"] == cat_id:
+            rule_status = "unchanged"
+            rule_out = _fetch_category_rule_out(conn, existing_rule["id"])
+        else:
+            conn.execute(
+                "UPDATE category_rules SET category_id = ? WHERE id = ?",
+                (cat_id, existing_rule["id"]),
+            )
+            rule_status = "updated"
+            rule_out = _fetch_category_rule_out(conn, existing_rule["id"])
+
+    return ApplySimilarOut(
+        keyword=cleaned_kw,
+        category=canonical_cat,
+        updated=len(eligible_rows),
+        skipped_other_category=skipped_other,
+        rule_status=rule_status,
+        rule=rule_out,
     )
 
 
