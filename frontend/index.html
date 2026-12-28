@@ -4529,12 +4529,19 @@
               callbacks: {
                 label: ctx => {
                   const a = byAccount[ctx.dataIndex];
-                  const usdStr = cfMoney(Math.abs(a ? a.total : ctx.parsed.y));
+                  const usdStr = formatWholeMoney(Math.abs(a ? a.total : ctx.parsed.y), 'USD');
                   if (a && isForeignCurrency(a.currency) && a.native_total != null) {
-                    return `${usdStr} (${formatNativeMoney(Math.abs(a.native_total), a.currency)})`;
+                    return `${usdStr} (${formatNativeMoney(Math.abs(a.native_total), a.currency, { decimals: 0 })})`;
                   }
                   return usdStr;
                 },
+              },
+            },
+          },
+          scales: {
+            y: {
+              ticks: {
+                callback: v => formatWholeMoney(v, 'USD'),
               },
             },
           },
@@ -6271,12 +6278,11 @@
   };
 
   function homeMoney(v) {
-    const dollars = Math.round(v);
-    return `${dollars < 0 ? '-' : ''}$${Math.abs(dollars).toLocaleString('en-US')}`;
+    return formatWholeMoney(v, 'USD');
   }
 
   function homeChange(v) {
-    return `${Math.round(v) >= 0 ? '+' : ''}${homeMoney(v)}`;
+    return formatWholeMoney(v, 'USD', { showPlus: true });
   }
 
   function homeMonth(ym, withYear = true) {
@@ -7368,7 +7374,7 @@
             legend: { display: false },
             tooltip: {
               callbacks: {
-                label: ctx => `Net Worth: ${nwMoney(ctx.parsed.y)}`,
+                label: ctx => `Net Worth: ${formatWholeMoney(ctx.parsed.y, 'USD')}`,
               },
             },
           },
@@ -7425,11 +7431,11 @@
 
   function nwSignedGapText(gap) {
     if (gap == null || !Number.isFinite(Number(gap))) return '';
-    const num = Math.abs(Number(gap)) < 0.005 ? 0 : Number(gap);
+    const num = Math.abs(Number(gap)) < 0.5 ? 0 : Number(gap);
     if (num >= 0) {
-      return `<div class="nw-tracker-kpi-sub nw-good">+${nwMoney(num)} surplus</div>`;
+      return `<div class="nw-tracker-kpi-sub nw-good">${formatWholeMoney(num, 'USD', { showPlus: true })} surplus</div>`;
     }
-    return `<div class="nw-tracker-kpi-sub nw-bad">${nwMoney(num)} needed</div>`;
+    return `<div class="nw-tracker-kpi-sub nw-bad">${formatWholeMoney(num, 'USD')} needed</div>`;
   }
 
   function nwEfStatusBadge(status) {
@@ -7490,7 +7496,7 @@
     kpiGrid.innerHTML = `
       <div class="nw-tracker-kpi">
         <div class="nw-tracker-kpi-label">Emergency Cash</div>
-        <div class="nw-tracker-kpi-value">${nwMoney(ef.cash_balance)}</div>
+        <div class="nw-tracker-kpi-value">${formatWholeMoney(ef.cash_balance, 'USD')}</div>
         ${nwEfStatusBadge(ef.status)}
       </div>
       <div class="nw-tracker-kpi">
@@ -7500,17 +7506,17 @@
       </div>
       <div class="nw-tracker-kpi">
         <div class="nw-tracker-kpi-label">Baseline Monthly Spending</div>
-        <div class="nw-tracker-kpi-value">${hasBaseline ? `${nwMoney(ef.effective_monthly_spending)}/mo` : '—'}</div>
+        <div class="nw-tracker-kpi-value">${hasBaseline ? `${formatWholeMoney(ef.effective_monthly_spending, 'USD')}/mo` : '—'}</div>
         <div class="nw-tracker-kpi-sub">${escapeHtml(sourceLabel)}</div>
       </div>
       <div class="nw-tracker-kpi">
         <div class="nw-tracker-kpi-label">3-Month Target</div>
-        <div class="nw-tracker-kpi-value">${ef.target_3m != null ? nwMoney(ef.target_3m) : '—'}</div>
+        <div class="nw-tracker-kpi-value">${ef.target_3m != null ? formatWholeMoney(ef.target_3m, 'USD') : '—'}</div>
         ${nwSignedGapText(ef.gap_3m)}
       </div>
       <div class="nw-tracker-kpi">
         <div class="nw-tracker-kpi-label">6-Month Target</div>
-        <div class="nw-tracker-kpi-value">${ef.target_6m != null ? nwMoney(ef.target_6m) : '—'}</div>
+        <div class="nw-tracker-kpi-value">${ef.target_6m != null ? formatWholeMoney(ef.target_6m, 'USD') : '—'}</div>
         ${nwSignedGapText(ef.gap_6m)}
       </div>
     `;
@@ -7588,7 +7594,7 @@
               },
               tooltip: {
                 callbacks: {
-                  label: ctx => `${ctx.dataset.label}: ${nwMoney(ctx.parsed.y)}`,
+                  label: ctx => `${ctx.dataset.label}: ${formatWholeMoney(ctx.parsed.y, 'USD')}`,
                 },
               },
             },
@@ -7737,7 +7743,7 @@
     activeDebtChartIds = [];
 
     const totalEl = document.getElementById('debt-total-value');
-    if (totalEl) totalEl.textContent = nwMoney(dp.total_debt);
+    if (totalEl) totalEl.textContent = formatWholeMoney(dp.total_debt, 'USD');
 
     const ccToggle = document.getElementById('debt-include-credit');
     const ccLabel = document.getElementById('debt-include-credit-label');
@@ -7855,7 +7861,7 @@
               legend: { display: false },
               tooltip: {
                 callbacks: {
-                  label: ctx => `${nwMoney(ctx.parsed.y)}`,
+                  label: ctx => `${formatWholeMoney(ctx.parsed.y, 'USD')}`,
                 },
               },
             },
@@ -8212,8 +8218,8 @@
       const cur = normalizeCurrencyCode(data.currency);
       const fx = Number(data.fx_rate_to_usd || 1);
       const dualRental = (nativeVal, usdVal) => isForeignCurrency(cur)
-        ? formatDualNativePrimary(nativeVal, usdVal != null ? usdVal : (nativeVal * fx), cur)
-        : escapeHtml(fmtMoney(nativeVal));
+        ? formatDualNativePrimary(nativeVal, usdVal != null ? usdVal : (nativeVal * fx), cur, { decimals: 0 })
+        : escapeHtml(formatWholeMoney(nativeVal, 'USD'));
       document.getElementById('rental-income').innerHTML = dualRental(data.annualized_income, data.annualized_income_usd);
       document.getElementById('rental-expenses').innerHTML = dualRental(data.annualized_expenses, data.annualized_expenses_usd);
       document.getElementById('rental-profit').innerHTML = dualRental(data.annualized_net_profit, data.annualized_net_profit_usd);
@@ -8241,7 +8247,24 @@
             { label: 'Expenses', data: data.monthly_cashflow.map(m => -m.expenses), backgroundColor: '#ff453a' },
           ],
         },
-        options: { responsive: true, plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: true }, y: { stacked: true } } },
+        options: {
+          responsive: true,
+          plugins: {
+            legend: { position: 'bottom' },
+            tooltip: {
+              callbacks: {
+                label: ctx => `${ctx.dataset.label}: ${formatWholeMoney(ctx.parsed.y, cur)}`,
+              },
+            },
+          },
+          scales: {
+            x: { stacked: true },
+            y: {
+              stacked: true,
+              ticks: { callback: v => formatWholeMoney(v, cur) },
+            },
+          },
+        },
       });
 
       renderRentalTransactions(data.transactions, cur, fx);
@@ -9443,17 +9466,11 @@
   };
 
   function reportMoneyCents(v) {
-    if (v == null || Number.isNaN(Number(v))) return '—';
-    const n = Number(v);
-    const abs = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return `${n < 0 ? '-' : ''}$${abs}`;
+    return formatExactMoney(v, 'USD');
   }
 
   function reportMoneyWhole(v) {
-    if (v == null || Number.isNaN(Number(v))) return '—';
-    const n = Math.round(Number(v));
-    const abs = Math.abs(n).toLocaleString('en-US');
-    return `${n < 0 ? '-' : ''}$${abs}`;
+    return formatWholeMoney(v, 'USD');
   }
 
   function reportPct(v, digits = 1) {
@@ -9604,7 +9621,8 @@
       if (items.length === 0) return '';
       const subtotal = items.reduce((sum, a) => {
         if (a.needs_snapshot || a.balance == null) return sum;
-        return sum + Math.abs(Number(a.balance));
+        const val = Number(a.balance);
+        return sum + (group.isDebt ? Math.abs(val) : val);
       }, 0);
       const isCollapsed = sidebarCollapsedGroups.has(group.key);
       const rowsHtml = items.map(a => {
@@ -9802,7 +9820,7 @@
     const saveBtn = document.getElementById('bulk-balance-save-btn');
     const month = monthEl ? monthEl.value : currentMonthStr();
     if (!month) {
-      if (statusEl) { statusEl.className = 'status-msg err'; statusEl.textContent = 'Select a month first.'; }
+      if (statusEl) { statusEl.className = 'status-msg error'; statusEl.textContent = 'Select a month first.'; }
       return;
     }
 
@@ -9813,7 +9831,7 @@
       if (raw === '') continue;
       const val = Number(raw);
       if (!Number.isFinite(val)) {
-        if (statusEl) { statusEl.className = 'status-msg err'; statusEl.textContent = 'Enter valid finite numbers for every filled balance.'; }
+        if (statusEl) { statusEl.className = 'status-msg error'; statusEl.textContent = 'Enter valid finite numbers for every filled balance.'; }
         inp.focus();
         return;
       }
@@ -9821,7 +9839,7 @@
     }
 
     if (entries.length === 0) {
-      if (statusEl) { statusEl.className = 'status-msg err'; statusEl.textContent = 'Enter at least one balance before saving.'; }
+      if (statusEl) { statusEl.className = 'status-msg error'; statusEl.textContent = 'Enter at least one balance before saving.'; }
       return;
     }
 
@@ -9834,7 +9852,7 @@
       inputs.forEach(inp => { inp.value = ''; });
       const count = res.saved_count != null ? res.saved_count : entries.length;
       if (statusEl) {
-        statusEl.className = 'status-msg ok';
+        statusEl.className = 'status-msg success';
         statusEl.textContent = `✅ Saved ${count} balance${count === 1 ? '' : 's'} for ${month}.`;
       }
       showToast(`✅ Saved ${count} balance${count === 1 ? '' : 's'}`);
@@ -9845,7 +9863,7 @@
       ]);
     } catch (err) {
       if (statusEl) {
-        statusEl.className = 'status-msg err';
+        statusEl.className = 'status-msg error';
         statusEl.textContent = `Could not save balances: ${err.message || 'Unknown error'}`;
       }
     } finally {
@@ -9873,13 +9891,13 @@
 
     let currency = 'USD';
     try {
-      currency = await resolveSelectedCurrency(
+      currency = await resolveCurrencySelection(
         'add-account-currency',
         'add-account-custom-code',
         'add-account-custom-rate'
       );
     } catch (err) {
-      if (statusEl) { statusEl.className = 'status-msg err'; statusEl.textContent = err.message || 'Invalid currency'; }
+      if (statusEl) { statusEl.className = 'status-msg error'; statusEl.textContent = err.message || 'Invalid currency'; }
       return;
     }
 
@@ -9906,7 +9924,7 @@
         'add-account-custom-rate'
       );
       if (statusEl) {
-        statusEl.className = 'status-msg ok';
+        statusEl.className = 'status-msg success';
         statusEl.textContent = `✅ Added "${created.name}".`;
       }
       showToast(`✅ Created account "${created.name}"`);
@@ -9917,7 +9935,7 @@
       ]);
     } catch (err) {
       if (statusEl) {
-        statusEl.className = 'status-msg err';
+        statusEl.className = 'status-msg error';
         statusEl.textContent = `Could not add account: ${err.message || 'Unknown error'}`;
       }
     }
@@ -10183,15 +10201,15 @@
         <div class="stat-row">
           <div class="stat-box assets">
             <div class="label">Total Assets</div>
-            <div class="value">${reportMoneyCents(nw.assets)}</div>
+            <div class="value">${formatWholeMoney(nw.assets, 'USD')}</div>
           </div>
           <div class="stat-box liabilities">
             <div class="label">Total Liabilities</div>
-            <div class="value">${reportMoneyCents(nw.liabilities)}</div>
+            <div class="value">${formatWholeMoney(nw.liabilities, 'USD')}</div>
           </div>
           <div class="stat-box">
             <div class="label">Net Worth</div>
-            <div class="value">${reportMoneyCents(nw.net_worth)}</div>
+            <div class="value">${formatWholeMoney(nw.net_worth, 'USD')}</div>
           </div>
         </div>
         ${unvestedHtml}
