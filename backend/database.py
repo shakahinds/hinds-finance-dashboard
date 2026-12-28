@@ -364,6 +364,13 @@ CREATE TABLE IF NOT EXISTS checkin_dismissals (
     dismissed_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS plan_coach_rule_states (
+    rule_key TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK (status IN ('dismissed', 'snoozed')),
+    snoozed_until TEXT DEFAULT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions (account_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions (date);
 CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions (category);
