@@ -157,6 +157,51 @@ def seed(client) -> None:
         },
     )
 
+    today_str = str(date.today())
+    demo_holdings = [
+        # Alex 401(k) ($675,200)
+        {"account_id": alex_401k, "symbol": "VTI", "value": 405200.0, "as_of_date": today_str},
+        {"account_id": alex_401k, "symbol": "VXUS", "value": 135000.0, "as_of_date": today_str},
+        {"account_id": alex_401k, "symbol": "BND", "value": 135000.0, "as_of_date": today_str},
+        # Sam Roth IRA ($221,550)
+        {"account_id": sam_roth, "symbol": "VOO", "value": 141550.0, "as_of_date": today_str},
+        {"account_id": sam_roth, "symbol": "QQQ", "value": 50000.0, "as_of_date": today_str},
+        {"account_id": sam_roth, "symbol": "VNQ", "value": 30000.0, "as_of_date": today_str},
+        # Joint Brokerage ($400,900)
+        {"account_id": brokerage, "symbol": "SCHD", "value": 150900.0, "as_of_date": today_str},
+        {
+            "account_id": brokerage,
+            "symbol": "ACME",
+            "description": "Acme Corp Common Stock",
+            "value": 160000.0,
+            "asset_class": "single_stock",
+            "expense_ratio": 0.0,
+            "as_of_date": today_str,
+        },
+        {"account_id": brokerage, "symbol": "VMFXX", "value": 60000.0, "as_of_date": today_str},
+        {"account_id": brokerage, "symbol": "BND", "value": 30000.0, "as_of_date": today_str},
+    ]
+    for h in demo_holdings:
+        post("/api/holdings", h)
+
+    r_targets = client.put(
+        "/api/portfolio/targets",
+        json={
+            "targets": {
+                "us_stocks": 55,
+                "intl_stocks": 15,
+                "bonds": 15,
+                "cash": 5,
+                "real_estate": 5,
+                "single_stock": 5,
+            }
+        },
+    )
+    if r_targets.status_code not in (200, 201):
+        raise SystemExit(
+            f"PUT /api/portfolio/targets failed ({r_targets.status_code}): {r_targets.text}"
+        )
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
