@@ -5292,3 +5292,513 @@ def get_plan_report(conn: sqlite3.Connection = Depends(get_db)):
         "accounts": accounts_out,
         "retirement": retirement_out,
     }
+
+
+# ---------------------------------------------------------------------------
+# Emergency Fund & Debt Paydown Trackers (Spec 028)
+# ---------------------------------------------------------------------------
+
+_MAX_PAYOFF_MONTHS = 1200
+
+
+class TrackerSettingsPatch(BaseModel):
+    monthly_spending_override: Optional[float] = None
+    excluded_cash_account_ids: Optional[list[int]] = None
+    include_credit_cards: Optional[bool] = None
+
+
+class DebtOverridePut(BaseModel):
+    apr_pct: Optional[float] = None
+    monthly_payment: Optional[float] = None
+
+
+def _month_index(ym: str) -> int:
+    return int(ym[:4]) * 12 + (int(ym[5:7]) - 1)
+
+
+def _load_tracker_settings(conn: sqlite3.Connection) -> tuple[Optional[float], bool, set[int]]:
+    row = conn.execute(
+        "SELECT monthly_spending_override, include_credit_cards FROM tracker_settings WHERE id = 1"
+    ).fetchone()
+    manual_override = (
+        _cents(row["monthly_spending_override"])
+        if row is not None and row["monthly_spending_override"] is not None
+        else None
+    )
+    include_cc = bool(row["include_credit_cards"]) if row is not None else False
+    excl_rows = conn.execute(
+        """
+        SELECT e.account_id
+        FROM emergency_fund_exclusions e
+        JOIN accounts a ON a.id = e.account_id
+        WHERE a.type IN ('checking', 'savings')
+        ORDER BY e.account_id ASC
+        """
+    ).fetchall()
+    excluded_ids = {int(r["account_id"]) for r in excl_rows}
+    return manual_override, include_cc, excluded_ids
+
+
+def _compute_emergency_fund(
+    conn: sqlite3.Connection,
+    manual_monthly_spending: Optional[float],
+    excluded_ids: set[int],
+) -> dict:
+    acct_rows = conn.execute(
+        """
+        SELECT id, name, type, owner
+        FROM accounts
+        WHERE type IN ('checking', 'savings')
+        ORDER BY name ASC
+        """
+    ).fetchall()
+    snap_rows = conn.execute(
+        """
+        SELECT n.account_id, n.month, n.balance
+        FROM net_worth_snapshots n
+        JOIN accounts a ON a.id = n.account_id
+        WHERE a.type IN ('checking', 'savings')
+        ORDER BY n.month ASC, a.name ASC
+        """
+    ).fetchall()
+
+    latest_by_acct: dict[int, sqlite3.Row] = {}
+    for s in snap_rows:
+        latest_by_acct[int(s["account_id"])] = s
+
+    cash_accounts = []
+    cash_balance = 0.0
+    for a in acct_rows:
+        aid = int(a["id"])
+        snap = latest_by_acct.get(aid)
+        bal = _cents(float(snap["balance"])) if snap is not None else None
+        month = str(snap["month"]) if snap is not None else None
+        excluded = aid in excluded_ids
+        cash_accounts.append(
+            {
+                "account_id": aid,
+                "account_name": a["name"],
+                "account_type": a["type"],
+                "owner": a["owner"],
+                "balance": bal,
+                "month": month,
+                "needs_snapshot": snap is None,
+                "excluded": excluded,
+            }
+        )
+        if not excluded and bal is not None:
+            cash_balance += bal
+    cash_balance = _cents(cash_balance)
+
+    # Carry-forward cash history over included accounts only.
+    included_snaps = [s for s in snap_rows if int(s["account_id"]) not in excluded_ids]
+    history = []
+    if included_snaps:
+        running_latest: dict[int, float] = {}
+        i = 0
+        n = len(included_snaps)
+        while i < n:
+            m = str(included_snaps[i]["month"])
+            while i < n and str(included_snaps[i]["month"]) == m:
+                running_latest[int(included_snaps[i]["account_id"])] = float(
+                    included_snaps[i]["balance"]
+                )
+                i += 1
+            history.append(
+                {
+                    "month": m,
+                    "cash_balance": _cents(sum(running_latest.values())),
+                }
+            )
+
+    today = date.today()
+    current_month = f"{today.year:04d}-{today.month:02d}"
+    window_start = _shift_month(current_month, -6)
+    window_end = _shift_month(current_month, -1)
+    by_month, _ = spending_by_month(
+        conn, f"{window_start}-01", f"{current_month}-01", count_rental_costs=False
+    )
+    auto_months_used = len(by_month)
+    if auto_months_used > 0:
+        raw_avg = sum(sum(cats.values()) for cats in by_month.values()) / auto_months_used
+        auto_monthly_spending: Optional[float] = _cents(raw_avg) if raw_avg > 0 else None
+    else:
+        auto_monthly_spending = None
+
+    if manual_monthly_spending is not None:
+        spending_source = "manual"
+        effective_monthly_spending: Optional[float] = manual_monthly_spending
+    elif auto_monthly_spending is not None:
+        spending_source = "auto"
+        effective_monthly_spending = auto_monthly_spending
+    else:
+        spending_source = "none"
+        effective_monthly_spending = None
+
+    if effective_monthly_spending is not None:
+        target_3m: Optional[float] = _cents(effective_monthly_spending * 3)
+        target_6m: Optional[float] = _cents(effective_monthly_spending * 6)
+        months_of_runway: Optional[float] = (
+            round(max(0.0, cash_balance) / effective_monthly_spending, 1) + 0.0
+        )
+        gap_3m: Optional[float] = _cents(cash_balance - target_3m)
+        gap_6m: Optional[float] = _cents(cash_balance - target_6m)
+        if cash_balance >= target_6m:
+            status = "funded"
+        elif cash_balance >= target_3m:
+            status = "on_track"
+        else:
+            status = "under_target"
+    else:
+        target_3m = None
+        target_6m = None
+        months_of_runway = None
+        gap_3m = None
+        gap_6m = None
+        status = "no_baseline"
+
+    return {
+        "cash_balance": cash_balance,
+        "window_start": window_start,
+        "window_end": window_end,
+        "auto_months_used": auto_months_used,
+        "auto_monthly_spending": auto_monthly_spending,
+        "manual_monthly_spending": manual_monthly_spending,
+        "effective_monthly_spending": effective_monthly_spending,
+        "spending_source": spending_source,
+        "target_3m": target_3m,
+        "target_6m": target_6m,
+        "months_of_runway": months_of_runway,
+        "gap_3m": gap_3m,
+        "gap_6m": gap_6m,
+        "status": status,
+        "accounts": cash_accounts,
+        "history": history,
+    }
+
+
+def _compute_debt_paydown(conn: sqlite3.Connection, include_credit_cards: bool) -> dict:
+    cc_count_row = conn.execute(
+        "SELECT COUNT(*) AS c FROM accounts WHERE type = 'credit'"
+    ).fetchone()
+    credit_card_count = int(cc_count_row["c"]) if cc_count_row is not None else 0
+
+    if include_credit_cards:
+        acct_rows = conn.execute(
+            """
+            SELECT id, name, type, owner
+            FROM accounts
+            WHERE type IN ('loan', 'credit')
+            ORDER BY name ASC
+            """
+        ).fetchall()
+    else:
+        acct_rows = conn.execute(
+            """
+            SELECT id, name, type, owner
+            FROM accounts
+            WHERE type = 'loan'
+            ORDER BY name ASC
+            """
+        ).fetchall()
+
+    acct_ids = [int(a["id"]) for a in acct_rows]
+    snaps_by_acct: dict[int, list[dict]] = {aid: [] for aid in acct_ids}
+    cfg_by_acct: dict[int, tuple[Optional[float], Optional[float]]] = {}
+
+    if acct_ids:
+        placeholders = ",".join("?" for _ in acct_ids)
+        snap_rows = conn.execute(
+            f"""
+            SELECT account_id, month, balance
+            FROM net_worth_snapshots
+            WHERE account_id IN ({placeholders})
+            ORDER BY month ASC
+            """,
+            acct_ids,
+        ).fetchall()
+        for s in snap_rows:
+            snaps_by_acct[int(s["account_id"])].append(
+                {
+                    "month": str(s["month"]),
+                    "balance": _cents(abs(float(s["balance"]))),
+                }
+            )
+        cfg_rows = conn.execute(
+            f"""
+            SELECT account_id, apr_pct, monthly_payment
+            FROM debt_paydown_config
+            WHERE account_id IN ({placeholders})
+            """,
+            acct_ids,
+        ).fetchall()
+        for c in cfg_rows:
+            apr_val = float(c["apr_pct"]) if c["apr_pct"] is not None else None
+            pmt_val = float(c["monthly_payment"]) if c["monthly_payment"] is not None else None
+            cfg_by_acct[int(c["account_id"])] = (apr_val, pmt_val)
+
+    debts = []
+    for a in acct_rows:
+        aid = int(a["id"])
+        history = snaps_by_acct[aid]
+        needs_snapshot = len(history) == 0
+        current_balance = history[-1]["balance"] if history else None
+        latest_month = history[-1]["month"] if history else None
+
+        # Observed historical pace (always computed when >= 2 snapshots exist).
+        raw_reduction: Optional[float] = None
+        observed_monthly_reduction: Optional[float] = None
+        pace_months_span: Optional[int] = None
+        if len(history) >= 2 and latest_month is not None:
+            cutoff = _shift_month(latest_month, -6)
+            recent = [p for p in history if p["month"] >= cutoff]
+            if len(recent) < 2:
+                recent = history[-2:]
+            pace_months_span = _month_index(recent[-1]["month"]) - _month_index(recent[0]["month"])
+            raw_reduction = (recent[0]["balance"] - recent[-1]["balance"]) / pace_months_span
+            observed_monthly_reduction = _cents(raw_reduction)
+
+        cfg_apr, cfg_pmt = cfg_by_acct.get(aid, (None, None))
+        has_override = cfg_apr is not None and cfg_pmt is not None
+        projection_mode = "amortization" if has_override else "pace"
+        override = {"apr_pct": cfg_apr, "monthly_payment": cfg_pmt}
+
+        months_to_payoff: Optional[int] = None
+        estimated_payoff_month: Optional[str] = None
+        estimated_total_interest: Optional[float] = None
+        min_monthly_interest: Optional[float] = None
+
+        if needs_snapshot or current_balance is None or latest_month is None:
+            status = "insufficient_data"
+        elif current_balance == 0.0:
+            status = "paid_off"
+            months_to_payoff = 0
+            estimated_payoff_month = latest_month
+            if has_override:
+                estimated_total_interest = 0.0
+                min_monthly_interest = 0.0
+        elif has_override:
+            assert cfg_apr is not None and cfg_pmt is not None
+            r = (cfg_apr / 100.0) / 12.0
+            min_monthly_interest = _cents(current_balance * r)
+            if r > 0 and cfg_pmt <= current_balance * r:
+                status = "payment_too_low"
+            else:
+                bal = current_balance
+                tot_interest = 0.0
+                months = 0
+                while months < _MAX_PAYOFF_MONTHS and bal > 1e-9:
+                    interest = bal * r
+                    principal = cfg_pmt - interest
+                    tot_interest += interest
+                    months += 1
+                    if principal >= bal - 1e-9:
+                        bal = 0.0
+                        break
+                    bal -= principal
+                if bal > 1e-9:
+                    status = "over_100_years"
+                else:
+                    status = "paydown"
+                    months_to_payoff = months
+                    estimated_payoff_month = _shift_month(latest_month, months)
+                    estimated_total_interest = _cents(tot_interest)
+        else:
+            if len(history) < 2 or raw_reduction is None or observed_monthly_reduction is None:
+                status = "insufficient_data"
+            elif raw_reduction <= 0 or observed_monthly_reduction <= 0:
+                status = "flat_or_growing"
+            else:
+                months = max(1, int(math.ceil(current_balance / raw_reduction - 1e-9)))
+                if months > _MAX_PAYOFF_MONTHS:
+                    status = "over_100_years"
+                else:
+                    status = "paydown"
+                    months_to_payoff = months
+                    estimated_payoff_month = _shift_month(latest_month, months)
+
+        debts.append(
+            {
+                "account_id": aid,
+                "account_name": a["name"],
+                "account_type": a["type"],
+                "owner": a["owner"],
+                "needs_snapshot": needs_snapshot,
+                "current_balance": current_balance,
+                "latest_month": latest_month,
+                "history": history,
+                "observed_monthly_reduction": observed_monthly_reduction,
+                "pace_months_span": pace_months_span,
+                "override": override,
+                "projection_mode": projection_mode,
+                "status": status,
+                "months_to_payoff": months_to_payoff,
+                "estimated_payoff_month": estimated_payoff_month,
+                "estimated_total_interest": estimated_total_interest,
+                "min_monthly_interest": min_monthly_interest,
+            }
+        )
+
+    debts.sort(
+        key=lambda d: (
+            d["needs_snapshot"],
+            -(d["current_balance"] or 0.0),
+            d["account_name"].lower(),
+        )
+    )
+    total_debt = _cents(
+        sum(d["current_balance"] for d in debts if d["current_balance"] is not None)
+    )
+
+    return {
+        "include_credit_cards": include_credit_cards,
+        "total_debt": total_debt,
+        "credit_card_count": credit_card_count,
+        "debts": debts,
+    }
+
+
+@app.get("/api/networth/trackers")
+def get_networth_trackers(
+    include_credit_cards: Optional[bool] = Query(None),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    manual_override, persisted_include_cc, excluded_ids = _load_tracker_settings(conn)
+    effective_include_cc = (
+        include_credit_cards if include_credit_cards is not None else persisted_include_cc
+    )
+    return {
+        "emergency_fund": _compute_emergency_fund(conn, manual_override, excluded_ids),
+        "debt_paydown": _compute_debt_paydown(conn, effective_include_cc),
+    }
+
+
+@app.patch("/api/networth/trackers/settings")
+def patch_networth_tracker_settings(
+    payload: TrackerSettingsPatch,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    fields = payload.model_fields_set
+    manual_override, include_cc, _ = _load_tracker_settings(conn)
+    now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+
+    if "monthly_spending_override" in fields:
+        val = payload.monthly_spending_override
+        if val is not None:
+            if not math.isfinite(val) or val <= 0:
+                raise HTTPException(
+                    status_code=422,
+                    detail="monthly_spending_override must be a finite number greater than 0",
+                )
+            manual_override = _cents(val)
+        else:
+            manual_override = None
+
+    if "include_credit_cards" in fields:
+        if payload.include_credit_cards is None:
+            raise HTTPException(
+                status_code=422,
+                detail="include_credit_cards must be a boolean",
+            )
+        include_cc = payload.include_credit_cards
+
+    if "excluded_cash_account_ids" in fields:
+        if payload.excluded_cash_account_ids is None:
+            raise HTTPException(
+                status_code=422,
+                detail="excluded_cash_account_ids must be a list of account IDs",
+            )
+        deduped_ids = sorted(set(payload.excluded_cash_account_ids))
+        if deduped_ids:
+            placeholders = ",".join("?" for _ in deduped_ids)
+            found_rows = conn.execute(
+                f"SELECT id, type FROM accounts WHERE id IN ({placeholders})",
+                deduped_ids,
+            ).fetchall()
+            found_map = {int(r["id"]): r["type"] for r in found_rows}
+            for aid in deduped_ids:
+                if aid not in found_map:
+                    raise HTTPException(status_code=404, detail=f"Account {aid} not found")
+                if found_map[aid] not in ("checking", "savings"):
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Account {aid} must be checking or savings",
+                    )
+        conn.execute("DELETE FROM emergency_fund_exclusions")
+        conn.executemany(
+            "INSERT INTO emergency_fund_exclusions (account_id) VALUES (?)",
+            [(aid,) for aid in deduped_ids],
+        )
+
+    if "monthly_spending_override" in fields or "include_credit_cards" in fields:
+        conn.execute(
+            """
+            INSERT INTO tracker_settings (id, monthly_spending_override, include_credit_cards, updated_at)
+            VALUES (1, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                monthly_spending_override = excluded.monthly_spending_override,
+                include_credit_cards = excluded.include_credit_cards,
+                updated_at = excluded.updated_at
+            """,
+            (manual_override, 1 if include_cc else 0, now),
+        )
+
+    final_override, final_include_cc, final_excluded_ids = _load_tracker_settings(conn)
+    return {
+        "monthly_spending_override": final_override,
+        "excluded_cash_account_ids": sorted(final_excluded_ids),
+        "include_credit_cards": final_include_cc,
+    }
+
+
+@app.put("/api/networth/trackers/debts/{account_id}")
+def put_debt_paydown_override(
+    account_id: int,
+    payload: DebtOverridePut,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    acct = conn.execute("SELECT id, type FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if acct is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+    if acct["type"] not in ("loan", "credit"):
+        raise HTTPException(
+            status_code=422,
+            detail="Account must be a loan or credit account",
+        )
+
+    apr = payload.apr_pct
+    pmt = payload.monthly_payment
+    if apr is None and pmt is None:
+        conn.execute("DELETE FROM debt_paydown_config WHERE account_id = ?", (account_id,))
+        return {"account_id": account_id, "apr_pct": None, "monthly_payment": None}
+    if apr is None or pmt is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Both apr_pct and monthly_payment must be provided together (or both null to clear)",
+        )
+    if not math.isfinite(apr) or apr < 0 or apr > 100:
+        raise HTTPException(
+            status_code=422,
+            detail="apr_pct must be a finite number between 0 and 100",
+        )
+    if not math.isfinite(pmt) or pmt <= 0:
+        raise HTTPException(
+            status_code=422,
+            detail="monthly_payment must be a finite number greater than 0",
+        )
+
+    apr_clean = round(apr, 4) + 0.0
+    pmt_clean = _cents(pmt)
+    now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+    conn.execute(
+        """
+        INSERT INTO debt_paydown_config (account_id, apr_pct, monthly_payment, updated_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(account_id) DO UPDATE SET
+            apr_pct = excluded.apr_pct,
+            monthly_payment = excluded.monthly_payment,
+            updated_at = excluded.updated_at
+        """,
+        (account_id, apr_clean, pmt_clean, now),
+    )
+    return {"account_id": account_id, "apr_pct": apr_clean, "monthly_payment": pmt_clean}
