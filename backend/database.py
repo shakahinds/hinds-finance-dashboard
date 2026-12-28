@@ -222,6 +222,26 @@ CREATE TABLE IF NOT EXISTS sessions (
     FOREIGN KEY (username) REFERENCES users (username) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS tracker_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    monthly_spending_override REAL DEFAULT NULL,
+    include_credit_cards INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS emergency_fund_exclusions (
+    account_id INTEGER PRIMARY KEY,
+    FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS debt_paydown_config (
+    account_id INTEGER PRIMARY KEY,
+    apr_pct REAL DEFAULT NULL,
+    monthly_payment REAL DEFAULT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions (account_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions (date);
 CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions (category);
