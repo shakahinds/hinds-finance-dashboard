@@ -759,6 +759,107 @@
     tbody tr:hover { background: transparent !important; }
     .report-total-row td { border-top: 2px solid #999999 !important; background: #f9fafb !important; }
   }
+  .cat-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: rgba(0, 0, 0, 0.55);
+  }
+  .cat-modal-backdrop[hidden] { display: none; }
+  .cat-modal-dialog {
+    width: 100%;
+    max-width: 420px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.25rem;
+    color: var(--text);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  }
+  .cat-modal-dialog h3 { margin: 0 0 0.25rem; font-size: 1.15rem; }
+  .cat-modal-context {
+    margin: 0 0 0.85rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .cat-modal-field { margin-bottom: 0.85rem; }
+  .cat-modal-field label { display: block; margin-bottom: 0.3rem; }
+  .cat-modal-field input,
+  .cat-modal-field select { width: 100%; box-sizing: border-box; }
+  .cat-inline-error {
+    margin: 0.35rem 0 0;
+    font-size: 0.85rem;
+    color: var(--bad);
+  }
+  .cat-inline-error[hidden] { display: none; }
+  .cat-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 1rem;
+    flex-wrap: wrap;
+  }
+  .cat-modal-actions .btn { margin-top: 0; }
+  .cat-add-form {
+    display: flex;
+    gap: 0.6rem;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    margin: 0.75rem 0 0.35rem;
+  }
+  .cat-add-field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+  .cat-add-field-name { flex: 1 1 200px; }
+  .cat-add-field-type { flex: 0 0 130px; }
+  .cat-add-field input,
+  .cat-add-field select { width: 100%; box-sizing: border-box; }
+  .cat-add-form .btn { margin-top: 0; }
+  .cat-badge {
+    display: inline-block;
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .cat-badge-default {
+    background: rgba(142, 142, 147, 0.18);
+    color: var(--muted);
+    margin-left: 0.4rem;
+  }
+  .cat-badge-income {
+    background: rgba(48, 209, 88, 0.16);
+    color: var(--good);
+  }
+  .cat-badge-expense {
+    background: rgba(52, 152, 219, 0.18);
+    color: var(--accent);
+  }
+  .cat-name-cell {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  .budget-controls-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .budget-controls-row .btn { margin-top: 0; }
+  @media (max-width: 480px) {
+    .cat-add-field-name,
+    .cat-add-field-type { flex: 1 1 100%; }
+    .cat-add-form .btn { width: 100%; }
+    #manage-categories-card .acct-edit-input { min-width: 120px; }
+    .tx-actions { width: 100%; }
+  }
 </style>
 </head>
 <body>
@@ -781,6 +882,31 @@
 
 <!-- ═══════════════ TOAST ═══════════════ -->
 <div class="toast" id="toast"></div>
+
+<div class="cat-modal-backdrop" id="category-modal" role="dialog" aria-modal="true" aria-labelledby="cat-modal-title" hidden>
+  <div class="cat-modal-dialog">
+    <h3 id="cat-modal-title">New Category</h3>
+    <p class="cat-modal-context" id="cat-modal-context" hidden></p>
+    <form id="cat-modal-form" novalidate>
+      <div class="cat-modal-field">
+        <label for="cat-modal-name">Category name</label>
+        <input type="text" id="cat-modal-name" maxlength="80" placeholder="e.g. Rental Income" required>
+      </div>
+      <div class="cat-modal-field">
+        <label for="cat-modal-type">Type</label>
+        <select id="cat-modal-type">
+          <option value="expense">Expense</option>
+          <option value="income">Income</option>
+        </select>
+      </div>
+      <div class="cat-inline-error" id="cat-modal-error" role="alert" hidden></div>
+      <div class="cat-modal-actions">
+        <button type="button" class="btn secondary" id="cat-modal-cancel-btn">Cancel</button>
+        <button type="submit" class="btn" id="cat-modal-submit-btn">Create Category</button>
+      </div>
+    </form>
+  </div>
+</div>
 
 <!-- ═══════════════ IDLE WARNING ═══════════════ -->
 <div class="idle-warning" id="idle-warning">⏱️ Signing out soon due to inactivity</div>
@@ -995,6 +1121,7 @@
         <div class="tx-toolbar">
           <div class="tx-summary" id="tx-summary">—</div>
           <div class="tx-actions">
+            <button type="button" class="btn secondary" id="tx-new-category-btn">+ New Category</button>
             <button type="button" class="btn secondary" id="tx-clear-btn">Clear filters</button>
             <button type="button" class="btn secondary" id="tx-export-btn">Export CSV</button>
           </div>
@@ -1023,14 +1150,50 @@
           </div>
         </div>
       </div>
+      <div class="card" id="manage-categories-card">
+        <h2>🏷️ Manage Categories</h2>
+        <p class="file-hint" style="margin-top:0;">Create custom income or expense categories. Built-in defaults stay read-only.</p>
+        <form id="add-category-form" novalidate>
+          <div class="cat-add-form">
+            <div class="cat-add-field cat-add-field-name">
+              <label for="new-category-name">Category name</label>
+              <input type="text" id="new-category-name" maxlength="80" placeholder="e.g. Rental Income">
+            </div>
+            <div class="cat-add-field cat-add-field-type">
+              <label for="new-category-type">Type</label>
+              <select id="new-category-type">
+                <option value="expense">Expense</option>
+                <option value="income">Income</option>
+              </select>
+            </div>
+            <button type="submit" class="btn" id="add-category-btn">Add Category</button>
+          </div>
+          <div class="cat-inline-error" id="new-category-error" role="alert" hidden></div>
+        </form>
+        <div class="table-scroll" style="margin-top:0.85rem;">
+          <table id="manage-categories-table">
+            <thead>
+              <tr><th>Category</th><th>Type</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="manage-categories-tbody">
+              <tr><td colspan="3" class="empty-state">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- ═══════════ BUDGET TAB ═══════════ -->
     <section id="tab-budget" class="tab-page">
       <div class="card">
         <h2>📅 Budget vs Actual</h2>
-        <label for="budget-month">Month</label>
-        <input type="month" id="budget-month" style="max-width:200px;">
+        <div class="budget-controls-row">
+          <div>
+            <label for="budget-month">Month</label>
+            <input type="month" id="budget-month" style="max-width:200px;">
+          </div>
+          <button type="button" class="btn secondary" id="budget-new-category-btn">+ New Category</button>
+        </div>
         <div class="table-scroll" style="margin-top:1rem;">
           <table>
             <thead>
@@ -1814,6 +1977,7 @@
   // Show the login gate and hide the app (used on idle logout and any 401).
   function showLoginScreen() {
     stopIdleTracker();
+    closeCategoryModal();
     document.getElementById('app').style.display = 'none';
     document.getElementById('pin-overlay').classList.add('active');
     document.getElementById('login-password').value = '';
@@ -2081,11 +2245,247 @@
     if (categories.some(c => c.name === prev)) txCat.value = prev;
   }
 
+  let categoryModalState = { transactionId: null };
+
+  function setInlineError(el, message) {
+    if (!el) return;
+    if (message) {
+      el.textContent = message;
+      el.hidden = false;
+    } else {
+      el.textContent = '';
+      el.hidden = true;
+    }
+  }
+
+  function renderManageCategories() {
+    const tbody = document.getElementById('manage-categories-tbody');
+    if (!tbody) return;
+    if (!categories.length) {
+      tbody.innerHTML = '<tr><td colspan="3" class="empty-state">No categories found.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = categories.map(cat => {
+      if (cat.is_default) {
+        const typeBadge = cat.is_income
+          ? '<span class="cat-badge cat-badge-income">Income</span>'
+          : '<span class="cat-badge cat-badge-expense">Expense</span>';
+        return `
+          <tr>
+            <td><div class="cat-name-cell"><span>${escapeHtml(cat.name)}</span><span class="cat-badge cat-badge-default">Default</span></div></td>
+            <td>${typeBadge}</td>
+            <td style="color:var(--muted);">—</td>
+          </tr>
+        `;
+      }
+      return `
+        <tr>
+          <td><input type="text" class="acct-edit-input" id="cat-edit-name-${cat.id}" value="${escapeHtml(cat.name)}" maxlength="80" aria-label="Category name for ${escapeHtml(cat.name)}"></td>
+          <td>
+            <select id="cat-edit-type-${cat.id}" aria-label="Category type for ${escapeHtml(cat.name)}">
+              <option value="expense"${cat.is_income ? '' : ' selected'}>Expense</option>
+              <option value="income"${cat.is_income ? ' selected' : ''}>Income</option>
+            </select>
+          </td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn-link" onclick="saveCategoryEdits(${cat.id})">Save</button>
+            <button type="button" class="btn-link" style="color:var(--bad);" onclick="deleteCategory(${cat.id})">Delete</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
   async function loadCategories() {
     try {
       categories = await apiFetch(`${API}/categories`);
       renderCategoryFilterSelect();
+      renderManageCategories();
     } catch (e) { /* toast already shown */ }
+  }
+
+  async function syncAfterCategoryChange({ renamedFrom = null, renamedTo = null, deletedName = null } = {}) {
+    const txCat = document.getElementById('tx-category');
+    const prevFilter = txCat ? txCat.value : '';
+    await loadCategories();
+    if (txCat) {
+      if (renamedFrom && prevFilter === renamedFrom) txCat.value = renamedTo || '';
+      else if (deletedName && prevFilter === deletedName) txCat.value = '';
+    }
+
+    const spendingActive = document.getElementById('tab-spending')?.classList.contains('active');
+    const spendingMonth = document.getElementById('spending-month')?.value;
+    if (spendingActive || spendingMonth) {
+      loadCashflowCard();
+      if (spendingMonth) loadSpendingSummary(spendingMonth);
+      loadTransactions();
+    }
+    if (document.getElementById('tab-budget')?.classList.contains('active')) {
+      loadBudgetTab();
+    }
+    if (document.getElementById('tab-home')?.classList.contains('active')) {
+      loadHomeTab();
+    }
+  }
+
+  async function createCategoryRequest(name, isIncome) {
+    const resp = await fetch(`${API}/categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ name, is_income: isIncome }),
+    });
+    if (resp.status === 401) {
+      showLoginScreen();
+      showToast('Session expired — please sign in again');
+      const err = new Error('Session expired');
+      err.isAuth = true;
+      throw err;
+    }
+    if (!resp.ok) {
+      const errBody = await resp.json().catch(() => ({ detail: 'Request failed' }));
+      throw new Error(errBody.detail || `HTTP ${resp.status}`);
+    }
+    return resp.json();
+  }
+
+  function openCategoryModal({ transactionId = null, transactionDescription = '', defaultType = 'expense' } = {}) {
+    const modal = document.getElementById('category-modal');
+    const contextEl = document.getElementById('cat-modal-context');
+    const nameEl = document.getElementById('cat-modal-name');
+    const typeEl = document.getElementById('cat-modal-type');
+    const errorEl = document.getElementById('cat-modal-error');
+    const submitBtn = document.getElementById('cat-modal-submit-btn');
+
+    categoryModalState = { transactionId };
+    nameEl.value = '';
+    typeEl.value = defaultType === 'income' ? 'income' : 'expense';
+    setInlineError(errorEl, '');
+    submitBtn.disabled = false;
+
+    if (transactionId != null) {
+      contextEl.textContent = transactionDescription ? `Apply to: ${transactionDescription}` : 'Apply to selected transaction';
+      contextEl.hidden = false;
+      submitBtn.textContent = 'Create & Apply';
+    } else {
+      contextEl.textContent = '';
+      contextEl.hidden = true;
+      submitBtn.textContent = 'Create Category';
+    }
+
+    modal.hidden = false;
+    setTimeout(() => nameEl.focus(), 0);
+  }
+
+  function closeCategoryModal() {
+    const modal = document.getElementById('category-modal');
+    if (modal) modal.hidden = true;
+    categoryModalState = { transactionId: null };
+  }
+
+  async function submitCategoryModal(e) {
+    e.preventDefault();
+    const nameEl = document.getElementById('cat-modal-name');
+    const typeEl = document.getElementById('cat-modal-type');
+    const errorEl = document.getElementById('cat-modal-error');
+    const submitBtn = document.getElementById('cat-modal-submit-btn');
+
+    const cleaned = nameEl.value.trim();
+    if (!cleaned) {
+      setInlineError(errorEl, 'Category name cannot be empty');
+      nameEl.focus();
+      return;
+    }
+
+    setInlineError(errorEl, '');
+    submitBtn.disabled = true;
+    const isIncome = typeEl.value === 'income';
+    const txId = categoryModalState.transactionId;
+    try {
+      const created = await createCategoryRequest(cleaned, isIncome);
+      closeCategoryModal();
+      let applied = false;
+      if (txId != null) {
+        try {
+          await apiFetch(`${API}/transactions/${txId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ category: created.name }),
+          });
+          applied = true;
+        } catch (patchErr) { /* toast already shown; still refresh categories */ }
+      }
+      await syncAfterCategoryChange();
+      if (applied) showToast(`✅ Created "${created.name}" and applied it`);
+      else showToast(`✅ Category "${created.name}" created`);
+    } catch (err) {
+      if (err.isAuth) closeCategoryModal();
+      else setInlineError(errorEl, err.message || 'Could not create category');
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  async function submitInlineCategory(e) {
+    e.preventDefault();
+    const nameEl = document.getElementById('new-category-name');
+    const typeEl = document.getElementById('new-category-type');
+    const errorEl = document.getElementById('new-category-error');
+    const submitBtn = document.getElementById('add-category-btn');
+
+    const cleaned = nameEl.value.trim();
+    if (!cleaned) {
+      setInlineError(errorEl, 'Category name cannot be empty');
+      nameEl.focus();
+      return;
+    }
+
+    setInlineError(errorEl, '');
+    submitBtn.disabled = true;
+    const isIncome = typeEl.value === 'income';
+    try {
+      const created = await createCategoryRequest(cleaned, isIncome);
+      nameEl.value = '';
+      typeEl.value = 'expense';
+      await syncAfterCategoryChange();
+      showToast(`✅ Category "${created.name}" created`);
+    } catch (err) {
+      if (!err.isAuth) setInlineError(errorEl, err.message || 'Could not create category');
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  async function saveCategoryEdits(categoryId) {
+    const existing = categories.find(c => c.id === categoryId);
+    const oldName = existing ? existing.name : null;
+    const nameEl = document.getElementById(`cat-edit-name-${categoryId}`);
+    const typeEl = document.getElementById(`cat-edit-type-${categoryId}`);
+    const name = nameEl.value.trim();
+    if (!name) {
+      showToast('⚠️ Category name cannot be empty');
+      nameEl.focus();
+      return;
+    }
+    const isIncome = typeEl.value === 'income';
+    try {
+      const updated = await apiFetch(`${API}/categories/${categoryId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name, is_income: isIncome }),
+      });
+      await syncAfterCategoryChange({ renamedFrom: oldName, renamedTo: updated.name });
+      showToast(`✅ Category "${updated.name}" updated`);
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function deleteCategory(categoryId) {
+    const cat = categories.find(c => c.id === categoryId);
+    const label = cat ? cat.name : String(categoryId);
+    if (!confirm(`Delete category "${label}"? This cannot be undone.`)) return;
+    try {
+      await apiFetch(`${API}/categories/${categoryId}`, { method: 'DELETE' });
+      await syncAfterCategoryChange({ deletedName: cat ? cat.name : null });
+      showToast(`🗑️ Category "${label}" deleted`);
+    } catch (e) { /* toast already shown (includes backend "Cannot delete: ..." detail) */ }
   }
 
   async function createAccountInline(prefix) {
@@ -2476,8 +2876,21 @@
       opt.selected = name === selected;
       select.appendChild(opt);
     }
+    const newOpt = document.createElement('option');
+    newOpt.value = '__new_category__';
+    newOpt.dataset.action = 'new-category';
+    newOpt.textContent = '+ New category…';
+    select.appendChild(newOpt);
     select.value = selected;
-    select.addEventListener('change', () => patchTransactionCategory(txn.id, select.value));
+    select.addEventListener('change', () => {
+      const chosen = select.options[select.selectedIndex];
+      if (chosen && chosen.dataset.action === 'new-category') {
+        select.value = selected;
+        openCategoryModal({ transactionId: txn.id, transactionDescription: txn.description || '' });
+        return;
+      }
+      patchTransactionCategory(txn.id, select.value);
+    });
     return select;
   }
 
@@ -3320,7 +3733,7 @@
         const over = budgetAmount > 0 && actual > budgetAmount;
         return `
           <tr class="${over ? 'budget-row over' : ''}">
-            <td>${cat.name}</td>
+            <td>${escapeHtml(cat.name)}</td>
             <td>
               <input type="number" class="budget-amount-input" step="0.01"
                      value="${budgetAmount || ''}" placeholder="0.00"
@@ -6322,6 +6735,19 @@
           document.getElementById('tx-end-date').value = '';
         }
         triggerTransactionsReloadNow();
+      });
+      document.getElementById('tx-new-category-btn').addEventListener('click', () => openCategoryModal());
+      document.getElementById('budget-new-category-btn').addEventListener('click', () => openCategoryModal({ defaultType: 'expense' }));
+      document.getElementById('add-category-form').addEventListener('submit', submitInlineCategory);
+      document.getElementById('cat-modal-form').addEventListener('submit', submitCategoryModal);
+      document.getElementById('cat-modal-cancel-btn').addEventListener('click', closeCategoryModal);
+      document.getElementById('category-modal').addEventListener('click', e => {
+        if (e.target.id === 'category-modal') closeCategoryModal();
+      });
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !document.getElementById('category-modal').hidden) {
+          closeCategoryModal();
+        }
       });
       document.getElementById('tx-clear-btn').addEventListener('click', clearTransactionFilters);
       document.getElementById('tx-export-btn').addEventListener('click', exportTransactionsCsv);
