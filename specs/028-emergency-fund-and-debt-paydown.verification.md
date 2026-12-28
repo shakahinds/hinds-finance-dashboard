@@ -3,15 +3,15 @@
 - **Issue:** #28
 - **PR:** #64
 - **Branch:** `feat/028-emergency-fund-and-debt-paydown`
-- **Commit verified:** `53518f7`
+- **Commit verified:** `b71d795` (re-verified after Criterion 11 fix `c18c6cf` and Stage 5 re-review `b71d795`)
 - **Verifier model:** `Google / google-vertex/gemini-4-neon, medium`
 - **Date:** 2026-12-28
-- **Environment:** Worktree `/Users/shakahinds/bot-repos/wt-028-emergency-fund-and-debt-paydown`, FastAPI + uvicorn on `127.0.0.1:8128`, demo DB seeded via `scripts/seed_demo_db.py` (`shaka` / `demo`), headless Chromium via Playwright (`1280×800` desktop and `390px` mobile), full pytest suite (`437 passed in 31.64s`).
+- **Environment:** Worktree `/Users/shakahinds/bot-repos/wt-028-emergency-fund-and-debt-paydown`, FastAPI + uvicorn on `127.0.0.1:8128`, demo DB seeded via `scripts/seed_demo_db.py` (`shaka` / `demo`), headless Chromium via Playwright (`1280×800` desktop and `390px` mobile), full pytest suite (`437 passed in 31.81s`).
 
 ## Summary
 
-- **Passed:** 16 / 17
-- **Failed:** 1 / 17 (Criterion 11 — 3-Month Target surplus and 6-Month Target gap sublabels render in muted gray `#8e8e93` instead of green and red/amber due to CSS cascade order in `frontend/index.html`)
+- **Passed:** 17 / 17
+- **Failed:** 0 / 17
 
 ## Acceptance Criteria Verdicts
 
@@ -49,9 +49,7 @@
 
 ### Page
 
-11. **FAIL** — Emergency Fund 3-Month Target surplus (`+$7,535.37 surplus`) and 6-Month Target gap (`-$2,929.26 needed`) render in muted gray (`rgb(142, 142, 147)` / `#8e8e93`) instead of green (`#30d158`) and red/amber (`#ff453a`).
-    - **What passed:** No new top-level navigation tab was added (8 tabs unchanged); `#nw-trackers-section` appears directly below `#nw-accounts-card` and above `#insurance-card`; all numeric KPIs (`$18,000.00`, `5.2 months`, `$3,488.21/mo`, `$10,464.63`, `+$7,535.37 surplus`, `$20,929.26`, `-$2,929.26 needed`), the cash-balance history chart with dashed 3-month and 6-month target lines, and the checked `Demo Checking` (`$18,000.00`) toggle all render properly.
-    - **Failure cause:** In `frontend/index.html`, `.nw-good { color: var(--good); }` and `.nw-bad { color: var(--bad); }` are declared at lines 347–348, while `.nw-tracker-kpi-sub { ... color: var(--muted); }` is declared later at lines 431–433 with equal CSS specificity (`0,1,0`). Consequently `.nw-tracker-kpi-sub` overrides `.nw-good` and `.nw-bad`, painting both sublabels `rgb(142, 142, 147)`.
+11. **PASS** — No new top-level navigation tab is added (8 tabs unchanged), and `#nw-trackers-section` appears directly below `#nw-accounts-card` and above `#insurance-card`. The Emergency Fund card displays `$18,000.00` Emergency Cash (`On Track (3–6 mo)`), `5.2 months` Runway, `$3,488.21/mo` Baseline Monthly Spending (`Trailing 6-mo avg`), 3-Month Target `$10,464.63` with `+$7,535.37 surplus` rendered in green (`rgb(48, 209, 88)` / `#30d158`), 6-Month Target `$20,929.26` with `-$2,929.26 needed` rendered in red (`rgb(255, 69, 58)` / `#ff453a`), a cash-balance history chart with dashed horizontal 3-month and 6-month target lines, and `Demo Checking` (`$18,000.00`) checked/included.
     - **Screenshot:** `specs/028-emergency-fund-and-debt-paydown.verification/11-networth-emergency-fund.png`
 
 12. **PASS** — Saving manual monthly spending override `$2,500` immediately updates Baseline to `$2,500.00/mo` (`Manual override`), Runway to `7.2 months`, 3-Month Target to `$7,500.00` (`+$10,500.00 surplus`), 6-Month Target to `$15,000.00` (`+$3,000.00 surplus`), redraws target lines below `$18,000`, and persists across page reload; clearing reverts to `$3,488.21` (`5.2 months`). Unchecking `Demo Checking` updates Emergency Cash to `$0.00` (`0.0 months`), persists across page reload, and re-checking restores `$18,000.00` (`5.2 months`).
