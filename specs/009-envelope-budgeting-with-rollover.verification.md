@@ -3,10 +3,10 @@
 - **Issue:** #9
 - **PR:** #71 (`https://github.com/shakahinds/hinds-finance-dashboard/pull/71`)
 - **Branch:** `feat/009-envelope-budgeting-with-rollover`
-- **Commit verified:** `6c3753f`
+- **Commit verified:** `ae45f02` (post-merge re-verification after merging `origin/main` `#21` in `312bfa5`; initial verification at `6c3753f`)
 - **Verifier model:** Gemini 4 Neon (Medium) (`google-vertex/gemini-4-neon`)
 - **Date:** 2026-12-28
-- **Environment:** Demo server on `http://127.0.0.1:8109` with freshly seeded demo data (`scripts/seed_demo_db.py`, login `shaka` / `demo`); isolated temporary SQLite databases via `TestClient` for custom household/migration fixtures; Chromium headless (`1280×800`, `393×852`, `375×812`); full test suite `.venv/bin/python -m pytest -q` (`541 passed in 45.03s`).
+- **Environment:** Demo server on `http://127.0.0.1:8109` with freshly seeded demo data (`scripts/seed_demo_db.py`, login `shaka` / `demo`); isolated temporary SQLite databases via `TestClient` for custom household/migration fixtures; Chromium headless (`1280×800`, `1280×900` with `#21` desktop sidebar, `393×852`, `375×812`); full test suite (`562 passed` post-merge; `541 passed` pre-merge).
 
 ## Summary
 
@@ -80,5 +80,5 @@
 
 13. **PASS** — Responsive mobile stacked cards (`393×852` and `375×812`) and desktop table layout (`1280×800`).
     - At `393×852` and `375×812`: `#budget-table thead` had `display: none`, every category rendered as a stacked card with labels `Category`, `Budget`, `Rollover`, `Available`, `Actual`, `Remaining`, `Progress`, `#budget-totals-row` rendered as a stacked `block` summary card, over-budget `Groceries` in `2026-11` kept red border/text/progress styling, all visible inputs/buttons/toggles had height `>= 44px` (`44px`), inputs had `font-size >= 16px` (`16px`), and `scrollWidth == clientWidth` (`393 == 393`, `375 == 375`, zero horizontal overflow).
-    - At `1280×800`: multi-column table with visible `thead`, aligned `tfoot` Totals row, and zero horizontal overflow (`1280 == 1280`).
-    - Screenshots: [05-c13-mobile-393x852.png](009-envelope-budgeting-with-rollover.verification/05-c13-mobile-393x852.png), [06-c13-mobile-375x812.png](009-envelope-budgeting-with-rollover.verification/06-c13-mobile-375x812.png), [08-mobile-393x852-over-budget.png](009-envelope-budgeting-with-rollover.verification/08-mobile-393x852-over-budget.png)
+    - At `1280×800` (and `1280×900` post-merge alongside `#21`'s desktop accounts sidebar and `formatExactMoney` formatting): multi-column table with visible `thead`, aligned `tfoot` Totals row, and zero horizontal overflow (`1280 == 1280`), with zero console errors.
+    - Screenshots: [05-c13-mobile-393x852.png](009-envelope-budgeting-with-rollover.verification/05-c13-mobile-393x852.png), [06-c13-mobile-375x812.png](009-envelope-budgeting-with-rollover.verification/06-c13-mobile-375x812.png), [08-mobile-393x852-over-budget.png](009-envelope-budgeting-with-rollover.verification/08-mobile-393x852-over-budget.png), [09-post-merge-desktop-sidebar.png](009-envelope-budgeting-with-rollover.verification/09-post-merge-desktop-sidebar.png), [10-post-merge-mobile-393x852.png](009-envelope-budgeting-with-rollover.verification/10-post-merge-mobile-393x852.png)
