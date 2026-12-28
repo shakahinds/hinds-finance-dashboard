@@ -8,6 +8,7 @@ import os
 import random
 import re
 import sqlite3
+import statistics
 import tempfile
 import threading
 import uuid
@@ -5803,3 +5804,369 @@ def put_debt_paydown_override(
         (account_id, apr_clean, pmt_clean, now),
     )
     return {"account_id": account_id, "apr_pct": apr_clean, "monthly_payment": pmt_clean}
+
+
+# ---------------------------------------------------------------------------
+# Recurring charges & subscriptions (Spec 027)
+# ---------------------------------------------------------------------------
+
+_RECURRING_STRIP_CHARS = " -*/,:;#._"
+_RECURRING_NOISE_PATTERNS = (
+    # ISO dates
+    re.compile(r"(?:[\s,\-/]+|^)\d{4}[-/]\d{1,2}[-/]\d{1,2}\b"),
+    # US dates with year
+    re.compile(r"(?:[\s,\-/]+|^)\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b"),
+    # Trailing short MM/DD date
+    re.compile(r"(?:\s+on)?[\s,\-]+\d{1,2}/\d{1,2}$"),
+    # Trailing month-name date
+    re.compile(
+        r"(?:[\s,\-]+)(?:jan|january|feb|february|mar|march|apr|april|may|jun|june|"
+        r"jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december)"
+        r"\.?\s+(?:\d{1,2}(?:,?\s+\d{2,4})?|\d{4})$"
+    ),
+    # Card / account suffixes
+    re.compile(r"\b(?:card|acct|account)\s*(?:no\.?|num\.?|#)?\s*(?:x+|\*+)?\d{4}\b"),
+    re.compile(r"\bending\s+(?:in\s+)?\d{4}\b"),
+    re.compile(r"(?:\*{2,}|x{2,})\d{3,4}\b"),
+    re.compile(r"\bx\d{4}\b"),
+    # Asterisk reference codes containing at least one digit
+    re.compile(r"\s*\*[a-z0-9-]*\d[a-z0-9-]*\b"),
+    # Labeled store/reference/invoice/order/id numbers
+    re.compile(
+        r"\b(?:store|str|loc|location|branch|ref|reference|conf|confirmation|"
+        r"inv|invoice|order|ord|txn|trans|id|no|num)\.?\s*#?\s*[a-z0-9-]*\d[a-z0-9-]*\b"
+    ),
+    # Hash-prefixed numbers
+    re.compile(r"#\s*[a-z0-9-]*\d[a-z0-9-]*\b"),
+    # Trailing standalone 4+ digit reference tokens
+    re.compile(r"(?:[\s\-/]+)\d{4,}$"),
+)
+
+
+def normalize_merchant_key(description: str) -> str:
+    """Normalize a transaction description into a stable lowercase merchant key."""
+    raw = " ".join((description or "").lower().split())
+    if not raw:
+        return ""
+    cleaned = raw
+    for _ in range(5):
+        prev = cleaned
+        for pattern in _RECURRING_NOISE_PATTERNS:
+            cleaned = pattern.sub(" ", cleaned)
+        cleaned = " ".join(cleaned.split()).strip(_RECURRING_STRIP_CHARS)
+        if cleaned == prev:
+            break
+    return cleaned if cleaned else raw
+
+
+def format_merchant_name(key: str) -> str:
+    """Capitalize the first character of each space-separated token in a merchant key."""
+    return " ".join(w[0].upper() + w[1:] for w in key.split(" ") if w)
+
+
+class RecurringPriceChangeOut(BaseModel):
+    prior_amount: float
+    current_amount: float
+    delta_amount: float
+    delta_pct: float
+    annual_impact: float
+
+
+class RecurringSeriesOut(BaseModel):
+    merchant_key: str
+    merchant_name: str
+    cadence: Literal["monthly", "yearly"]
+    amount_type: Literal["fixed", "variable"]
+    latest_amount: float
+    monthly_equivalent: float
+    annualized_cost: float
+    first_charge_date: str
+    last_charge_date: str
+    occurrence_count: int
+    category: str
+    account_name: str
+    is_new: bool
+    price_change: Optional[RecurringPriceChangeOut] = None
+
+
+class RecurringDismissedItemOut(BaseModel):
+    merchant_key: str
+    merchant_name: str
+    dismissed_at: str
+    cadence: Optional[str] = None
+    latest_amount: Optional[float] = None
+    annualized_cost: Optional[float] = None
+    last_charge_date: Optional[str] = None
+
+
+class RecurringSpendingOut(BaseModel):
+    as_of_date: Optional[str]
+    total_monthly_equivalent: float
+    total_yearly_cost: float
+    active_count: int
+    fixed_count: int
+    variable_count: int
+    new_count: int
+    price_change_count: int
+    dismissed_count: int
+    series: list[RecurringSeriesOut]
+    dismissed: list[RecurringDismissedItemOut]
+
+
+class RecurringDismissIn(BaseModel):
+    merchant_key: str
+    merchant_name: Optional[str] = None
+
+
+class RecurringDismissedOut(BaseModel):
+    merchant_key: str
+    merchant_name: str
+    dismissed_at: str
+
+
+class _RecurringCharge(NamedTuple):
+    tx_date: date
+    tx_id: int
+    amount: float
+    category: str
+    account_name: str
+
+
+def _trailing_cadence_run(
+    rows: list[_RecurringCharge], min_gap: int, max_gap: int
+) -> list[_RecurringCharge]:
+    """Return the maximal contiguous trailing run whose adjacent gaps lie in [min_gap, max_gap]."""
+    run = [rows[-1]]
+    for idx in range(len(rows) - 2, -1, -1):
+        gap = (run[-1].tx_date - rows[idx].tx_date).days
+        if min_gap <= gap <= max_gap:
+            run.append(rows[idx])
+        else:
+            break
+    run.reverse()
+    return run
+
+
+def _detect_recurring_series(conn: sqlite3.Connection) -> tuple[Optional[date], list[dict]]:
+    income_categories = _income_categories(conn)
+    db_rows = conn.execute(
+        f"""
+        SELECT t.id, t.date, t.description, t.amount, t.category,
+               a.type AS account_type, a.name AS account_name
+        FROM transactions t JOIN accounts a ON a.id = t.account_id
+        WHERE a.type IN {_BANK_TYPES_SQL}
+        ORDER BY t.id
+        """
+    ).fetchall()
+
+    grouped: dict[str, list[_RecurringCharge]] = {}
+    as_of_date: Optional[date] = None
+
+    for r in db_rows:
+        counted = classify_transaction(
+            r["account_type"],
+            r["amount"],
+            r["category"],
+            r["description"],
+            income_categories,
+            count_rental_costs=True,
+        )
+        if counted is None or counted.kind != SPENDING or counted.amount <= 0:
+            continue
+        raw_date = (r["date"] or "")[:10]
+        try:
+            tx_date = date.fromisoformat(raw_date)
+        except ValueError:
+            continue
+        key = normalize_merchant_key(r["description"] or "")
+        if not key:
+            continue
+        if as_of_date is None or tx_date > as_of_date:
+            as_of_date = tx_date
+        category = counted.category or UNCATEGORIZED
+        grouped.setdefault(key, []).append(
+            _RecurringCharge(tx_date, r["id"], counted.amount, category, r["account_name"])
+        )
+
+    if as_of_date is None:
+        return None, []
+
+    detected: list[dict] = []
+    for key, rows in grouped.items():
+        if len(rows) < 2:
+            continue
+        rows.sort(key=lambda c: (c.tx_date, c.tx_id))
+
+        cadence: Optional[Literal["monthly", "yearly"]] = None
+        run: list[_RecurringCharge] = []
+
+        m_run = _trailing_cadence_run(rows, 25, 35)
+        if (as_of_date - m_run[-1].tx_date).days <= 45 and (
+            len(m_run) >= 3 or (len(m_run) == 2 and (as_of_date - m_run[1].tx_date).days <= 60)
+        ):
+            cadence = "monthly"
+            run = m_run
+        else:
+            y_run = _trailing_cadence_run(rows, 350, 380)
+            if len(y_run) >= 2 and (as_of_date - y_run[-1].tx_date).days <= 400:
+                cadence = "yearly"
+                run = y_run
+
+        if cadence is None:
+            continue
+
+        latest_amount = round(run[-1].amount, 2)
+        prior_amounts = [c.amount for c in run[:-1]]
+        prior_amount = round(statistics.median(prior_amounts[-3:]), 2)
+        latest_cents = round(latest_amount * 100)
+        prior_cents = round(prior_amount * 100)
+        delta_cents = latest_cents - prior_cents
+
+        price_change: Optional[dict] = None
+        if prior_cents > 0 and delta_cents >= 100 and delta_cents * 100 >= prior_cents * 5:
+            delta_amount = round(delta_cents / 100.0, 2)
+            delta_pct = round((delta_cents / prior_cents) * 100.0, 1)
+            annual_impact = round(delta_amount * 12, 2) if cadence == "monthly" else delta_amount
+            price_change = {
+                "prior_amount": prior_amount,
+                "current_amount": latest_amount,
+                "delta_amount": delta_amount,
+                "delta_pct": delta_pct,
+                "annual_impact": annual_impact,
+            }
+
+        spread_vals = (
+            prior_amounts
+            if (price_change is not None and len(run) >= 3)
+            else [c.amount for c in run]
+        )
+        spread_cents = round(max(spread_vals) * 100) - round(min(spread_vals) * 100)
+        median_half_cents = round(statistics.median(spread_vals) * 200)
+        amount_type: Literal["fixed", "variable"] = (
+            "fixed" if spread_cents * 20 <= median_half_cents else "variable"
+        )
+
+        if cadence == "monthly":
+            monthly_equivalent = latest_amount
+            annualized_cost = round(latest_amount * 12, 2)
+        else:
+            monthly_equivalent = round(latest_amount / 12.0, 2)
+            annualized_cost = latest_amount
+
+        detected.append(
+            {
+                "merchant_key": key,
+                "merchant_name": format_merchant_name(key),
+                "cadence": cadence,
+                "amount_type": amount_type,
+                "latest_amount": latest_amount,
+                "monthly_equivalent": monthly_equivalent,
+                "annualized_cost": annualized_cost,
+                "first_charge_date": run[0].tx_date.isoformat(),
+                "last_charge_date": run[-1].tx_date.isoformat(),
+                "occurrence_count": len(run),
+                "category": run[-1].category,
+                "account_name": run[-1].account_name,
+                "is_new": (as_of_date - run[1].tx_date).days <= 60,
+                "price_change": price_change,
+            }
+        )
+
+    return as_of_date, detected
+
+
+@app.get("/api/spending/recurring", response_model=RecurringSpendingOut)
+def get_spending_recurring(conn: sqlite3.Connection = Depends(get_db)):
+    """Detect active monthly/yearly recurring charges and return summary KPIs and dismissed list."""
+    as_of_date, detected = _detect_recurring_series(conn)
+    detected_by_key = {s["merchant_key"]: s for s in detected}
+
+    dismissed_rows = conn.execute(
+        """
+        SELECT merchant_key, merchant_name, dismissed_at
+        FROM recurring_dismissed_merchants
+        ORDER BY dismissed_at DESC, merchant_key ASC
+        """
+    ).fetchall()
+    dismissed_keys = {r["merchant_key"] for r in dismissed_rows}
+
+    series = sorted(
+        (s for s in detected if s["merchant_key"] not in dismissed_keys),
+        key=lambda s: (-s["annualized_cost"], s["merchant_key"]),
+    )
+
+    dismissed = []
+    for r in dismissed_rows:
+        match = detected_by_key.get(r["merchant_key"])
+        dismissed.append(
+            {
+                "merchant_key": r["merchant_key"],
+                "merchant_name": r["merchant_name"],
+                "dismissed_at": r["dismissed_at"],
+                "cadence": match["cadence"] if match else None,
+                "latest_amount": match["latest_amount"] if match else None,
+                "annualized_cost": match["annualized_cost"] if match else None,
+                "last_charge_date": match["last_charge_date"] if match else None,
+            }
+        )
+
+    total_yearly_cost = round(sum(s["annualized_cost"] for s in series), 2)
+    total_monthly_equivalent = round(total_yearly_cost / 12.0, 2)
+
+    return {
+        "as_of_date": as_of_date.isoformat() if as_of_date else None,
+        "total_monthly_equivalent": total_monthly_equivalent,
+        "total_yearly_cost": total_yearly_cost,
+        "active_count": len(series),
+        "fixed_count": sum(1 for s in series if s["amount_type"] == "fixed"),
+        "variable_count": sum(1 for s in series if s["amount_type"] == "variable"),
+        "new_count": sum(1 for s in series if s["is_new"]),
+        "price_change_count": sum(1 for s in series if s["price_change"] is not None),
+        "dismissed_count": len(dismissed),
+        "series": series,
+        "dismissed": dismissed,
+    }
+
+
+@app.post("/api/spending/recurring/dismiss", response_model=RecurringDismissedOut)
+def dismiss_recurring_merchant(
+    body: RecurringDismissIn, conn: sqlite3.Connection = Depends(get_db)
+):
+    """Persistently dismiss a merchant key from active recurring charges."""
+    normalized_key = normalize_merchant_key(body.merchant_key)
+    if not normalized_key:
+        raise HTTPException(status_code=422, detail="merchant_key must not be empty")
+    merchant_name = (body.merchant_name or "").strip() or format_merchant_name(normalized_key)
+    dismissed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn.execute(
+        """
+        INSERT INTO recurring_dismissed_merchants (merchant_key, merchant_name, dismissed_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(merchant_key) DO UPDATE SET
+            merchant_name = excluded.merchant_name,
+            dismissed_at = excluded.dismissed_at
+        """,
+        (normalized_key, merchant_name, dismissed_at),
+    )
+    return {
+        "merchant_key": normalized_key,
+        "merchant_name": merchant_name,
+        "dismissed_at": dismissed_at,
+    }
+
+
+@app.delete("/api/spending/recurring/dismiss")
+def restore_recurring_merchant(
+    merchant_key: str = Query(...), conn: sqlite3.Connection = Depends(get_db)
+):
+    """Restore a previously dismissed merchant key to active recurring charges."""
+    normalized_key = normalize_merchant_key(merchant_key)
+    if not normalized_key:
+        raise HTTPException(status_code=422, detail="merchant_key must not be empty")
+    cursor = conn.execute(
+        "DELETE FROM recurring_dismissed_merchants WHERE merchant_key = ?",
+        (normalized_key,),
+    )
+    if cursor.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Dismissed merchant not found")
+    return {"status": "ok", "merchant_key": normalized_key}

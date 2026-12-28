@@ -332,6 +332,40 @@
     .cf-cat-row.cf-no-share { grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) auto; }
   }
 
+  /* ── Recurring & Subscriptions ── */
+  .rec-header { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem; }
+  .rec-header h2 { margin-bottom: 0; }
+  .rec-figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; }
+  .rec-figure { background: var(--bg); border-radius: 12px; padding: 0.8rem; min-width: 0; }
+  .rec-figure .label { font-size: 0.78rem; color: var(--muted); }
+  .rec-figure .value { font-size: 1.3rem; font-weight: 700; margin-top: 0.2rem; overflow-wrap: anywhere; }
+  .rec-figure .sub { font-size: 0.76rem; color: var(--muted); margin-top: 0.15rem; }
+  .rec-as-of { font-size: 0.82rem; color: var(--muted); margin: 0.75rem 0 1rem; }
+  .rec-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .rec-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+  .rec-table th, .rec-table td { padding: 0.65rem 0.6rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+  .rec-table th { font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); white-space: nowrap; }
+  .rec-table th.rec-num, .rec-table td.rec-num { text-align: right; white-space: nowrap; }
+  .rec-table td.rec-date { white-space: nowrap; color: var(--muted); font-size: 0.85rem; }
+  .rec-table td.rec-yearly { font-weight: 700; }
+  .rec-sub { display: block; font-size: 0.76rem; color: var(--muted); margin-top: 0.15rem; font-weight: 400; }
+  .rec-badges { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+  .rec-badge { display: inline-block; font-size: 0.72rem; font-weight: 600; padding: 0.15rem 0.5rem; border-radius: 999px; white-space: nowrap; }
+  .rec-badge-fixed { background: rgba(52, 152, 219, 0.18); color: #64b5f6; }
+  .rec-badge-variable { background: rgba(142, 142, 147, 0.22); color: #d1d1d6; }
+  .rec-badge-new { background: rgba(48, 209, 88, 0.18); color: var(--good); }
+  .rec-badge-price-change { background: rgba(255, 159, 10, 0.2); color: var(--warn); }
+  .rec-dismissed-panel { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
+  .rec-dismissed-panel h3 { font-size: 0.92rem; color: var(--muted); margin-bottom: 0.5rem; }
+  .rec-dismissed-row { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.55rem 0; border-bottom: 1px solid var(--border); }
+  .rec-dismissed-row:last-child { border-bottom: none; }
+  .rec-dismissed-info { min-width: 0; }
+  .rec-dismissed-meta { display: block; font-size: 0.78rem; color: var(--muted); margin-top: 0.1rem; }
+  @media (max-width: 640px) {
+    .rec-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .rec-figure .value { font-size: 1.1rem; }
+  }
+
   /* ── Net Worth ── */
   .nw-toolbar {
     display: flex; align-items: flex-end; gap: 1rem; flex-wrap: wrap;
@@ -934,6 +968,53 @@
             <div id="cf-income-list"></div>
           </div>
         </div>
+      </div>
+
+      <div class="card" id="recurring-card">
+        <div class="rec-header">
+          <h2>🔁 Recurring &amp; Subscriptions</h2>
+          <button type="button" class="btn secondary" id="rec-dismissed-toggle" aria-expanded="false" hidden></button>
+        </div>
+        <div id="rec-message" class="cf-message">Loading…</div>
+        <div id="rec-content" hidden>
+          <div class="rec-figures" id="rec-summary">
+            <div class="rec-figure">
+              <div class="label">Monthly equivalent</div>
+              <div class="value" id="rec-total-monthly">—</div>
+            </div>
+            <div class="rec-figure">
+              <div class="label">Yearly cost</div>
+              <div class="value" id="rec-total-yearly">—</div>
+            </div>
+            <div class="rec-figure">
+              <div class="label">Active series</div>
+              <div class="value" id="rec-active-count">—</div>
+              <div class="sub" id="rec-active-sub"></div>
+            </div>
+            <div class="rec-figure">
+              <div class="label">Alerts</div>
+              <div class="value" id="rec-alerts-count">—</div>
+            </div>
+          </div>
+          <div id="rec-as-of" class="rec-as-of"></div>
+          <div class="rec-table-wrap">
+            <table id="recurring-table" class="rec-table">
+              <thead>
+                <tr>
+                  <th>Merchant</th>
+                  <th>Cadence</th>
+                  <th>Type &amp; Flags</th>
+                  <th class="rec-num">Latest</th>
+                  <th class="rec-num">Yearly Cost</th>
+                  <th>Last Charge</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="rec-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+        <div id="rec-dismissed-panel" class="rec-dismissed-panel" hidden></div>
       </div>
 
       <div class="card">
@@ -2140,10 +2221,10 @@
     const picker = document.getElementById('spending-month');
     if (picker.value) {
       const month = picker.value;
-      await Promise.all([loadCashflowCard(), loadSpendingSummary(month), loadTransactions()]);
+      await Promise.all([loadCashflowCard(), loadRecurringCard(), loadSpendingSummary(month), loadTransactions()]);
       return;
     }
-    const month = await loadCashflowCard();
+    const [month] = await Promise.all([loadCashflowCard(), loadRecurringCard()]);
     if (month) {
       await Promise.all([loadSpendingSummary(month), loadTransactions()]);
     } else if (!picker.value) {
@@ -2156,6 +2237,166 @@
         '<button type="button" class="btn secondary" onclick="loadSpendingTab()">Retry</button></td></tr>';
     }
   }
+
+  let recurringLoad = 0;
+
+  async function loadRecurringCard() {
+    const seq = ++recurringLoad;
+    const msgEl = document.getElementById('rec-message');
+    const contentEl = document.getElementById('rec-content');
+    const toggleBtn = document.getElementById('rec-dismissed-toggle');
+    const panelEl = document.getElementById('rec-dismissed-panel');
+    if (contentEl.hidden) {
+      msgEl.textContent = 'Loading…';
+      msgEl.hidden = false;
+    }
+    try {
+      const data = await apiFetch(`${API}/spending/recurring`);
+      if (seq !== recurringLoad) return;
+      renderRecurringCard(data);
+    } catch (e) {
+      if (seq !== recurringLoad) return;
+      contentEl.hidden = true;
+      toggleBtn.hidden = true;
+      toggleBtn.setAttribute('aria-expanded', 'false');
+      panelEl.hidden = true;
+      panelEl.innerHTML = '';
+      msgEl.innerHTML = 'Could not load recurring charges.' +
+        '<button type="button" class="btn secondary" onclick="loadRecurringCard()">Retry</button>';
+      msgEl.hidden = false;
+    }
+  }
+
+  function renderRecurringCard(data) {
+    const msgEl = document.getElementById('rec-message');
+    const contentEl = document.getElementById('rec-content');
+    const toggleBtn = document.getElementById('rec-dismissed-toggle');
+    const panelEl = document.getElementById('rec-dismissed-panel');
+    const tbody = document.getElementById('rec-table-body');
+    const dismissed = Array.isArray(data.dismissed) ? data.dismissed : [];
+    const series = Array.isArray(data.series) ? data.series : [];
+
+    if (data.dismissed_count > 0) {
+      toggleBtn.textContent = `Dismissed (${data.dismissed_count})`;
+      toggleBtn.hidden = false;
+      panelEl.innerHTML = '<h3>Dismissed merchants</h3>' + dismissed.map(item => {
+        const meta = item.cadence
+          ? `${escapeHtml(item.cadence[0].toUpperCase() + item.cadence.slice(1))} · ${cfMoney(item.latest_amount)} (${cfMoney(item.annualized_cost)}/yr)`
+          : 'No recent charges';
+        return `<div class="rec-dismissed-row">
+          <div class="rec-dismissed-info">
+            <strong>${escapeHtml(item.merchant_name)}</strong>
+            <span class="rec-dismissed-meta">${meta}</span>
+          </div>
+          <button type="button" class="btn secondary rec-restore-btn"
+                  data-merchant-key="${escapeHtml(item.merchant_key)}"
+                  data-merchant-name="${escapeHtml(item.merchant_name)}">Restore</button>
+        </div>`;
+      }).join('');
+    } else {
+      toggleBtn.hidden = true;
+      toggleBtn.setAttribute('aria-expanded', 'false');
+      panelEl.hidden = true;
+      panelEl.innerHTML = '';
+    }
+
+    if (data.active_count === 0) {
+      contentEl.hidden = true;
+      tbody.innerHTML = '';
+      msgEl.textContent = data.dismissed_count > 0
+        ? 'All detected recurring charges are dismissed.'
+        : 'No recurring charges detected yet. Import at least two months of transactions to spot subscriptions and recurring bills.';
+      msgEl.hidden = false;
+      return;
+    }
+
+    document.getElementById('rec-total-monthly').textContent = cfMoney(data.total_monthly_equivalent);
+    document.getElementById('rec-total-yearly').textContent = cfMoney(data.total_yearly_cost);
+    document.getElementById('rec-active-count').textContent = String(data.active_count);
+    document.getElementById('rec-active-sub').textContent =
+      `${data.fixed_count} fixed · ${data.variable_count} variable`;
+
+    const alertParts = [];
+    if (data.new_count > 0) alertParts.push(`${data.new_count} new`);
+    if (data.price_change_count > 0) {
+      alertParts.push(`${data.price_change_count} price change${data.price_change_count === 1 ? '' : 's'}`);
+    }
+    document.getElementById('rec-alerts-count').textContent =
+      alertParts.length > 0 ? alertParts.join(' · ') : 'None';
+
+    document.getElementById('rec-as-of').textContent =
+      `Detected through ${data.as_of_date} across checking and credit card spending (transfers and income excluded).`;
+
+    tbody.innerHTML = series.map(s => {
+      const cadenceLabel = s.cadence === 'yearly' ? 'Yearly' : 'Monthly';
+      const typeBadge = s.amount_type === 'fixed'
+        ? '<span class="rec-badge rec-badge-fixed">Fixed</span>'
+        : '<span class="rec-badge rec-badge-variable">Variable</span>';
+      const newBadge = s.is_new
+        ? '<span class="rec-badge rec-badge-new">New</span>'
+        : '';
+      const pcBadge = s.price_change
+        ? '<span class="rec-badge rec-badge-price-change">Price Change</span>'
+        : '';
+      const pcSub = s.price_change
+        ? `<span class="rec-sub">Up from ${cfMoney(s.price_change.prior_amount)} (+${cfMoney(s.price_change.delta_amount)} / +${s.price_change.delta_pct.toFixed(1)}%, +${cfMoney(s.price_change.annual_impact)}/yr)</span>`
+        : '';
+      return `<tr>
+        <td><strong>${escapeHtml(s.merchant_name)}</strong><span class="rec-sub">${escapeHtml(s.category)} · ${escapeHtml(s.account_name)}</span></td>
+        <td>${cadenceLabel}<span class="rec-sub">${s.occurrence_count} charges</span></td>
+        <td><div class="rec-badges">${typeBadge}${newBadge}${pcBadge}</div>${pcSub}</td>
+        <td class="rec-num">${cfMoney(s.latest_amount)}</td>
+        <td class="rec-num rec-yearly">${cfMoney(s.annualized_cost)}</td>
+        <td class="rec-date">${escapeHtml(s.last_charge_date)}</td>
+        <td><button type="button" class="btn secondary rec-dismiss-btn"
+                    data-merchant-key="${escapeHtml(s.merchant_key)}"
+                    data-merchant-name="${escapeHtml(s.merchant_name)}"
+                    title="Dismiss / Not recurring">Dismiss</button></td>
+      </tr>`;
+    }).join('');
+
+    msgEl.hidden = true;
+    contentEl.hidden = false;
+  }
+
+  async function dismissRecurringMerchant(merchantKey, merchantName) {
+    try {
+      await apiFetch(`${API}/spending/recurring/dismiss`, {
+        method: 'POST',
+        body: JSON.stringify({ merchant_key: merchantKey, merchant_name: merchantName }),
+      });
+      await loadRecurringCard();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function restoreRecurringMerchant(merchantKey) {
+    try {
+      await apiFetch(`${API}/spending/recurring/dismiss?merchant_key=${encodeURIComponent(merchantKey)}`, {
+        method: 'DELETE',
+      });
+      await loadRecurringCard();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  document.getElementById('rec-dismissed-toggle').addEventListener('click', () => {
+    const toggleBtn = document.getElementById('rec-dismissed-toggle');
+    const panelEl = document.getElementById('rec-dismissed-panel');
+    const willOpen = panelEl.hidden;
+    panelEl.hidden = !willOpen;
+    toggleBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  });
+
+  document.getElementById('recurring-table').addEventListener('click', (e) => {
+    const btn = e.target.closest('.rec-dismiss-btn');
+    if (!btn) return;
+    dismissRecurringMerchant(btn.dataset.merchantKey, btn.dataset.merchantName);
+  });
+
+  document.getElementById('rec-dismissed-panel').addEventListener('click', (e) => {
+    const btn = e.target.closest('.rec-restore-btn');
+    if (!btn) return;
+    restoreRecurringMerchant(btn.dataset.merchantKey);
+  });
 
   async function loadSpendingSummary(month) {
     try {
@@ -2697,8 +2938,9 @@
         body: JSON.stringify({ category }),
       });
       showToast('✅ Category updated');
-      // Refresh both the Cash Flow card and the filtered Transactions ledger.
+      // Refresh Cash Flow, Recurring & Subscriptions, and the filtered Transactions ledger.
       loadCashflowCard();
+      loadRecurringCard();
       loadTransactions();
     } catch (e) { /* toast already shown */ }
   }
