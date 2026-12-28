@@ -800,7 +800,7 @@
       width: 100%; max-width: 100% !important;
     }
     .btn, .mobile-nav-btn, .mobile-sheet-item, .mobile-sheet-close,
-    .nw-group-header, .ret-seg-btn, .cf-cat-row,
+    .nw-group-header, .nw-tracker-btn, .ret-seg-btn, .cf-cat-row,
     .tx-actions .btn, .tx-pagination-btns .btn {
       min-height: 44px;
     }
@@ -811,7 +811,7 @@
     .chart-scroll-inner.chart-scroll-wide-lg { min-width: 620px; }
 
     /* Lift inner vertical scroll cap on stacked card tables */
-    .mobile-cards-scroll, .nw-table-wrap {
+    .mobile-cards-scroll, .nw-table-wrap:has(.mobile-cards-table) {
       max-height: none; overflow-x: visible; overflow-y: visible;
     }
 
@@ -926,6 +926,9 @@
       width: 100%; max-width: 180px; min-height: 44px; font-size: 16px;
     }
     #budget-table .progress-track { height: 12px; width: 100%; margin-top: 0; }
+  }
+  @media (max-width: 420px) {
+    .nw-tracker-kpi-grid { grid-template-columns: 1fr; }
   }
 
   /* ── Print stylesheet ── */
@@ -1415,7 +1418,7 @@
           <strong>Coverage amount</strong> is the death benefit — it is <strong>not</strong> money you have and is never counted in net worth.
           Only the <strong>cash value</strong> of whole life policies is a net-worth asset (tracked as a normal account balance).
         </p>
-        <div class="nw-table-wrap">
+        <div class="mobile-scroll-wrap">
           <table>
             <thead>
               <tr><th>Insured</th><th>Policy Type</th><th>Coverage (death benefit — not an asset)</th><th>Cash Value (asset)</th><th>Status</th></tr>
