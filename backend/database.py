@@ -250,6 +250,23 @@ CREATE TABLE IF NOT EXISTS fx_rates (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS recurring_dismissed_merchants (
+    merchant_key TEXT PRIMARY KEY,
+    merchant_name TEXT NOT NULL,
+    dismissed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS checkin_skips (
+    account_id INTEGER PRIMARY KEY,
+    skipped_at TEXT NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS checkin_dismissals (
+    month TEXT PRIMARY KEY,
+    dismissed_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions (account_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions (date);
 CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions (category);
