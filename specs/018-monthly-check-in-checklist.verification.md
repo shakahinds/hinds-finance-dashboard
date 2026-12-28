@@ -3,16 +3,16 @@
 - **Issue:** #18
 - **PR:** #69
 - **Branch:** `feat/018-monthly-check-in-checklist`
-- **Commit verified:** `cf246b8`
+- **Commit verified:** `c6a0d5d` (after implementer fix `4f23ef0`)
 - **Verifier model:** `Google / google-vertex/gemini-4-neon, medium`
 - **Date:** 2026-12-28
 - **Environment:** Isolated worktree (`/Users/shakahinds/bot-repos/hinds-finance-dashboard-018-monthly-check-in-checklist`), demo database seeded by `scripts/seed_demo_db.py` (`shaka` / `demo`), live server on `http://127.0.0.1:8118`, headless Chromium (`1280 × 800` desktop and `390 × 844` mobile)
-- **Full pytest suite:** `457 passed in 36.45s`
+- **Full pytest suite:** `457 passed in 33.83s`
 
 ## Summary
 
-- **PASS:** 15 / 17 (Criteria 1–15)
-- **FAIL:** 2 / 17 (Criteria 16–17 — async tab rendering pushes `#networth-form` and `#transactions-card` off-screen after synchronous `scrollIntoView()`, and `#csv-import-form` top header/labels clip behind the sticky nav bar)
+- **PASS:** 17 / 17 (Criteria 1–17)
+- **FAIL:** 0 / 17
 
 ## Acceptance criteria verdicts
 
@@ -35,11 +35,7 @@
     - Screenshots: [`14a-all-caught-up-pill.png`](018-monthly-check-in-checklist.verification/14a-all-caught-up-pill.png), [`14b-all-caught-up-details-skipped.png`](018-monthly-check-in-checklist.verification/14b-all-caught-up-details-skipped.png)
 15. **PASS** — On **This Month**, clicking **Dismiss for this month** collapses the card into the compact muted dismissed bar (`Monthly check-in dismissed for December 2026`, `10 remaining`, **Show check-in** button) and persists across reload; clicking **Show check-in** restores the expanded card and persists across reload.
     - Screenshots: [`15a-dismissed-bar.png`](018-monthly-check-in-checklist.verification/15a-dismissed-bar.png), [`15b-restored-expanded.png`](018-monthly-check-in-checklist.verification/15b-restored-expanded.png)
-16. **FAIL** — 1-click **Update Balance** does not scroll `#networth-form` into view, and **Import CSV** clips the top of the Import Transactions card behind the sticky navigation bar.
-    - **Observed (`Update Balance`):** Clicking **Update Balance** on `Alex RSU Plan` switches to **Net Worth**, pre-selects `Alex RSU Plan (investment)` in `#nw-account`, sets `#nw-month` to `2026-12`, and focuses `#nw-balance`, **but `#networth-form` ends up off-screen below the 800px viewport** (`getBoundingClientRect().top = 794.4`, `bottom = 1015.9`; only the top edge of the `Update Account Balance` heading is visible at the bottom of the screen). Cause: `checkinUpdateBalance()` calls `form.scrollIntoView({ behavior: 'smooth', block: 'start' })` synchronously right after `showTab('networth')`, before the async `loadNetWorthTab()` finishes rendering the Net Worth charts and trackers above `#networth-form`.
-    - **Observed (`Import CSV`):** Clicking **Import CSV** on `Demo Checking` switches to **Spending** and focuses `#csv-file`, but `form.scrollIntoView({ behavior: 'smooth', block: 'start' })` scrolls `#csv-import-form` to `y = 0.2px` directly under the sticky navigation bar, clipping the card heading and file-input labels behind the sticky header (missing `scroll-margin-top` or scrolling the parent card with header offset).
+16. **PASS** — Clicking **Import CSV** on `Demo Checking` navigates to **Spending** and scrolls the Import Transactions card cleanly into view below the sticky navigation bar (`nav bottom: 52.2px`, card `top: 88.2px`, `#csv-file` focused, heading and all inputs unclipped). Returning to **Home** and clicking **Update Balance** on `Alex RSU Plan` navigates to **Net Worth** with `#nw-account` pre-selected to `Alex RSU Plan (investment)`, `#nw-month` pre-filled to `2026-12` (`December 2026`), `#nw-balance` focused, and the Update Account Balance card cleanly scrolled into view below the sticky nav bar (`card top: 88.4px`, `#networth-form` `156.4px..377.9px`).
     - Screenshots: [`16a-import-csv-navigation.png`](018-monthly-check-in-checklist.verification/16a-import-csv-navigation.png), [`16b-update-balance-navigation.png`](018-monthly-check-in-checklist.verification/16b-update-balance-navigation.png)
-17. **FAIL** — 1-click **Review month** and **Review all** jump links do not scroll `#transactions-card` into view on the Spending tab (uncategorized strip, filter values, and mobile `390 × 844` layout pass).
-    - **Observed:** On Home, the uncategorized strip renders both `1 uncategorized in Dec 2026` (**Review month**) and `2 uncategorized overall` (**Review all**) cleanly (`17a`). Clicking **Review month** sets `#spending-month = 2026-12`, `#tx-category = Uncategorized`, `#tx-all-dates = false`, and clicking **Review all** sets `#tx-category = Uncategorized`, `#tx-all-dates = true` with both transactions loaded in the DOM. However, in both cases `checkinJumpUncategorized()` calls `card.scrollIntoView({ behavior: 'smooth', block: 'start' })` synchronously before `loadSpendingTab()` renders the Cash Flow card, 12-month chart, and monthly breakdown table above `#transactions-card`, leaving `#transactions-card` completely off-screen at `getBoundingClientRect().top = 1967.8` in the 800px viewport (`17b`, `17c`).
-    - **Mobile (`390 × 844`):** Monthly Check-In renders cleanly with `document.documentElement.scrollWidth == 390 <= window.innerWidth == 390` (`17d`).
+17. **PASS** — With one uncategorized transaction in `2026-12` (`Verify Uncat Dec`) and one in `2026-10` (`Verify Uncat Oct`), Home displays both `1 uncategorized in Dec 2026` (**Review month**) and `2 uncategorized overall` (**Review all**). Clicking **Review month** opens **Spending** with `#spending-month = 2026-12`, `#tx-category = Uncategorized`, `#tx-all-dates = false`, and `#transactions-card` completely visible in the viewport (`313.8px..752.5px`) showing only `Verify Uncat Dec`. Clicking **Review all** opens **Spending** with `#tx-category = Uncategorized`, `#tx-all-dates = true`, and `#transactions-card` completely visible (`253.8px..751.9px`) showing both `Verify Uncat Dec` and `Verify Uncat Oct`. At `390 × 844` mobile viewport, Monthly Check-In renders cleanly with zero horizontal page overflow (`document.documentElement.scrollWidth == 390 <= window.innerWidth == 390`).
     - Screenshots: [`17a-uncategorized-strip.png`](018-monthly-check-in-checklist.verification/17a-uncategorized-strip.png), [`17b-uncategorized-target-month.png`](018-monthly-check-in-checklist.verification/17b-uncategorized-target-month.png), [`17c-uncategorized-overall.png`](018-monthly-check-in-checklist.verification/17c-uncategorized-overall.png), [`17d-mobile-390x844.png`](018-monthly-check-in-checklist.verification/17d-mobile-390x844.png)
