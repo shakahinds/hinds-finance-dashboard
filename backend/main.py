@@ -2,6 +2,7 @@
 
 import calendar
 import csv
+import http.client
 import io
 import json
 import math
@@ -1719,7 +1720,13 @@ def delete_fx_rate(currency: str, conn: sqlite3.Connection = Depends(get_db)):
 def fetch_fx_rates(conn: sqlite3.Connection = Depends(get_db)):
     try:
         remote = _fetch_remote_fx_rates()
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        OSError,
+        ValueError,
+    ) as exc:
         raise HTTPException(
             status_code=503,
             detail=f"Could not fetch latest FX rates while offline or provider unreachable: {exc}",
@@ -5805,9 +5812,10 @@ def _compute_emergency_fund(
     manual_monthly_spending: Optional[float],
     excluded_ids: set[int],
 ) -> dict:
+    rates = _fx_rate_map(conn)
     acct_rows = conn.execute(
         """
-        SELECT id, name, type, owner
+        SELECT id, name, type, owner, currency
         FROM accounts
         WHERE type IN ('checking', 'savings')
         ORDER BY name ASC
@@ -5815,7 +5823,7 @@ def _compute_emergency_fund(
     ).fetchall()
     snap_rows = conn.execute(
         """
-        SELECT n.account_id, n.month, n.balance
+        SELECT n.account_id, n.month, n.balance, a.currency AS currency
         FROM net_worth_snapshots n
         JOIN accounts a ON a.id = n.account_id
         WHERE a.type IN ('checking', 'savings')
@@ -5831,8 +5839,11 @@ def _compute_emergency_fund(
     cash_balance = 0.0
     for a in acct_rows:
         aid = int(a["id"])
+        cur = a["currency"] or "USD"
+        rate = rates.get(cur, 1.0)
         snap = latest_by_acct.get(aid)
-        bal = _cents(float(snap["balance"])) if snap is not None else None
+        native_bal = _cents(float(snap["balance"])) if snap is not None else None
+        bal = _convert_usd(float(snap["balance"]), cur, rates) if snap is not None else None
         month = str(snap["month"]) if snap is not None else None
         excluded = aid in excluded_ids
         cash_accounts.append(
@@ -5841,6 +5852,9 @@ def _compute_emergency_fund(
                 "account_name": a["name"],
                 "account_type": a["type"],
                 "owner": a["owner"],
+                "currency": cur,
+                "fx_rate_to_usd": rate,
+                "native_balance": native_bal,
                 "balance": bal,
                 "month": month,
                 "needs_snapshot": snap is None,
@@ -5851,7 +5865,7 @@ def _compute_emergency_fund(
             cash_balance += bal
     cash_balance = _cents(cash_balance)
 
-    # Carry-forward cash history over included accounts only.
+    # Carry-forward cash history over included accounts only (in USD).
     included_snaps = [s for s in snap_rows if int(s["account_id"]) not in excluded_ids]
     history = []
     if included_snaps:
@@ -5861,8 +5875,9 @@ def _compute_emergency_fund(
         while i < n:
             m = str(included_snaps[i]["month"])
             while i < n and str(included_snaps[i]["month"]) == m:
-                running_latest[int(included_snaps[i]["account_id"])] = float(
-                    included_snaps[i]["balance"]
+                snap_cur = included_snaps[i]["currency"] or "USD"
+                running_latest[int(included_snaps[i]["account_id"])] = _convert_usd(
+                    float(included_snaps[i]["balance"]), snap_cur, rates
                 )
                 i += 1
             history.append(
@@ -5945,10 +5960,11 @@ def _compute_debt_paydown(conn: sqlite3.Connection, include_credit_cards: bool) 
     ).fetchone()
     credit_card_count = int(cc_count_row["c"]) if cc_count_row is not None else 0
 
+    rates = _fx_rate_map(conn)
     if include_credit_cards:
         acct_rows = conn.execute(
             """
-            SELECT id, name, type, owner
+            SELECT id, name, type, owner, currency
             FROM accounts
             WHERE type IN ('loan', 'credit')
             ORDER BY name ASC
@@ -5957,7 +5973,7 @@ def _compute_debt_paydown(conn: sqlite3.Connection, include_credit_cards: bool) 
     else:
         acct_rows = conn.execute(
             """
-            SELECT id, name, type, owner
+            SELECT id, name, type, owner, currency
             FROM accounts
             WHERE type = 'loan'
             ORDER BY name ASC
@@ -5965,7 +5981,9 @@ def _compute_debt_paydown(conn: sqlite3.Connection, include_credit_cards: bool) 
         ).fetchall()
 
     acct_ids = [int(a["id"]) for a in acct_rows]
+    currency_by_acct = {int(a["id"]): (a["currency"] or "USD") for a in acct_rows}
     snaps_by_acct: dict[int, list[dict]] = {aid: [] for aid in acct_ids}
+    native_latest_by_acct: dict[int, float] = {}
     cfg_by_acct: dict[int, tuple[Optional[float], Optional[float]]] = {}
 
     if acct_ids:
@@ -5980,10 +5998,14 @@ def _compute_debt_paydown(conn: sqlite3.Connection, include_credit_cards: bool) 
             acct_ids,
         ).fetchall()
         for s in snap_rows:
-            snaps_by_acct[int(s["account_id"])].append(
+            aid = int(s["account_id"])
+            cur = currency_by_acct[aid]
+            native_abs = _cents(abs(float(s["balance"])))
+            native_latest_by_acct[aid] = native_abs
+            snaps_by_acct[aid].append(
                 {
                     "month": str(s["month"]),
-                    "balance": _cents(abs(float(s["balance"]))),
+                    "balance": _convert_usd(abs(float(s["balance"])), cur, rates),
                 }
             )
         cfg_rows = conn.execute(
@@ -6085,6 +6107,9 @@ def _compute_debt_paydown(conn: sqlite3.Connection, include_credit_cards: bool) 
                 "account_name": a["name"],
                 "account_type": a["type"],
                 "owner": a["owner"],
+                "currency": currency_by_acct[aid],
+                "fx_rate_to_usd": rates.get(currency_by_acct[aid], 1.0),
+                "native_balance": native_latest_by_acct.get(aid),
                 "needs_snapshot": needs_snapshot,
                 "current_balance": current_balance,
                 "latest_month": latest_month,

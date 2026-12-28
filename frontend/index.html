@@ -2175,6 +2175,7 @@
       setFxStatus(`✅ Saved ${code} rate (${formatFxRateValue(rate)} USD).`, 'success');
       await loadFxRates({ silent: true });
       await loadNetWorthData();
+      await loadNetWorthTrackers();
     } catch (e) {
       setFxStatus(`⚠️ Failed to save ${code}: ${e.message || 'error'}`, 'error');
     }
@@ -2204,6 +2205,7 @@
       setFxStatus(`✅ Added rate for ${code}.`, 'success');
       await loadFxRates({ silent: true });
       await loadNetWorthData();
+      await loadNetWorthTrackers();
     } catch (e) {
       setFxStatus(`⚠️ Failed to add ${code}: ${e.message || 'error'}`, 'error');
     }
@@ -2217,6 +2219,7 @@
       setFxStatus(`✅ Deleted ${code}.`, 'success');
       await loadFxRates({ silent: true });
       await loadNetWorthData();
+      await loadNetWorthTrackers();
     } catch (e) {
       setFxStatus(`⚠️ Could not delete ${code}: ${e.message || 'error'}`, 'error');
     }
@@ -2249,6 +2252,7 @@
       setFxStatus(`✅ Updated ${updatedCount} exchange rate${updatedCount === 1 ? '' : 's'}${skipped}.`, 'success');
       await loadFxRates({ silent: true });
       await loadNetWorthData();
+      await loadNetWorthTrackers();
     } catch (e) {
       setFxStatus('⚠️ Could not reach server to fetch rates. Existing rates were kept.', 'error');
     } finally {
@@ -4655,7 +4659,9 @@
     acctsEl.innerHTML = accts.map(a => {
       const checked = !a.excluded;
       const typeLabel = a.account_type === 'savings' ? 'Savings' : 'Checking';
-      const balLabel = a.needs_snapshot || a.balance == null ? 'No balance on file' : nwMoney(a.balance);
+      const balHtml = a.needs_snapshot || a.balance == null
+        ? 'No balance on file'
+        : formatDualUsdPrimary(a.balance, a.native_balance, a.currency);
       const ownerHtml = a.owner ? `<span class="nw-acct-meta">${escapeHtml(a.owner)}</span>` : '';
       return `
         <div class="nw-ef-account-row ${a.excluded ? 'nw-ef-account-excluded' : ''}">
@@ -4663,12 +4669,12 @@
             <input type="checkbox" id="ef-acct-toggle-${a.account_id}" ${checked ? 'checked' : ''}
                    onchange="toggleCashAccountInclusion(${a.account_id}, this.checked)">
             <span class="nw-ef-account-meta">
-              <span class="nw-acct-name">${escapeHtml(a.account_name)}</span>
+              <span class="nw-acct-name">${escapeHtml(a.account_name)}${currencyBadgeHtml(a.currency)}</span>
               <span class="nw-pill">${escapeHtml(typeLabel)}</span>
               ${ownerHtml}
             </span>
           </label>
-          <span class="nw-ef-account-bal">${escapeHtml(balLabel)}</span>
+          <span class="nw-ef-account-bal">${balHtml}</span>
         </div>
       `;
     }).join('');
@@ -4800,7 +4806,9 @@
       const isExpanded = hasOverride || openDebtOverrideIds.has(d.account_id);
       const typeLabel = d.account_type === 'credit' ? 'Credit' : 'Loan';
       const ownerHtml = d.owner ? `<span class="nw-acct-meta">${escapeHtml(d.owner)}</span>` : '';
-      const balText = d.needs_snapshot || d.current_balance == null ? 'No balance on file' : nwMoney(d.current_balance);
+      const balHtml = d.needs_snapshot || d.current_balance == null
+        ? 'No balance on file'
+        : formatDualUsdPrimary(d.current_balance, d.native_balance, d.currency);
       const updatedText = d.latest_month ? nwShortMonth(d.latest_month) : '—';
       const modePill = d.projection_mode === 'amortization'
         ? `<span class="nw-pill nw-pill-accent">Amortization</span>`
@@ -4813,12 +4821,12 @@
         <div class="nw-debt-item" id="debt-card-${d.account_id}">
           <div class="nw-debt-item-head">
             <div class="nw-debt-item-title">
-              <span class="nw-acct-name" style="font-weight:700;">${escapeHtml(d.account_name)}</span>
+              <span class="nw-acct-name" style="font-weight:700;">${escapeHtml(d.account_name)}${currencyBadgeHtml(d.currency)}</span>
               <span class="nw-pill">${escapeHtml(typeLabel)}</span>
               ${ownerHtml}
             </div>
             <div class="nw-debt-item-balwrap">
-              <div class="nw-debt-item-bal">${escapeHtml(balText)}</div>
+              <div class="nw-debt-item-bal">${balHtml}</div>
               <div class="nw-debt-item-updated">Updated ${escapeHtml(updatedText)}</div>
             </div>
           </div>

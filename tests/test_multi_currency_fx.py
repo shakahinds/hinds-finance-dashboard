@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 from datetime import datetime, timezone
@@ -175,3 +176,108 @@ def test_foreign_retirement_sources_and_rsu_vests_rollup_in_usd(client, db_conn)
     stress = client.get("/api/retirement/stress-tests").json()
     assert stress["drawdown_configured"] is True
     assert stress["base"]["trajectory"][0]["balance"] == 74100.0
+
+
+def test_fetch_fx_rates_handles_http_client_exception(client, monkeypatch):
+    def _raise_http_exc(*args, **kwargs):
+        raise http.client.RemoteDisconnected("remote end closed connection")
+
+    monkeypatch.setattr(main_mod, "_fetch_remote_fx_rates", _raise_http_exc)
+    resp = client.post("/api/fx-rates/fetch")
+    assert resp.status_code == 503, resp.text
+    assert "detail" in resp.json()
+
+
+def test_networth_trackers_convert_foreign_cash_and_debt_to_usd(client):
+    """Emergency Fund and Debt Paydown trackers convert foreign cash/debt balances to USD."""
+    assert client.put("/api/fx-rates/HKD", json={"rate_to_usd": 0.128}).status_code == 200
+    assert client.put("/api/fx-rates/JPY", json={"rate_to_usd": 0.0065}).status_code == 200
+
+    us_checking = client.post(
+        "/api/accounts", json={"name": "US Checking", "type": "checking", "currency": "USD"}
+    ).json()
+    hk_savings = client.post(
+        "/api/accounts", json={"name": "HK Savings", "type": "savings", "currency": "HKD"}
+    ).json()
+    us_loan = client.post(
+        "/api/accounts", json={"name": "US Loan", "type": "loan", "currency": "USD"}
+    ).json()
+    jp_loan = client.post(
+        "/api/accounts", json={"name": "JP Loan", "type": "loan", "currency": "JPY"}
+    ).json()
+    hk_card = client.post(
+        "/api/accounts", json={"name": "HK Credit Card", "type": "credit", "currency": "HKD"}
+    ).json()
+
+    for aid, month, bal in [
+        (us_checking["id"], "2026-01", 10000.0),
+        (us_checking["id"], "2026-02", 12000.0),
+        (hk_savings["id"], "2026-01", 50000.0),
+        (hk_savings["id"], "2026-02", 60000.0),
+        (us_loan["id"], "2026-01", 3000.0),
+        (us_loan["id"], "2026-02", 2500.0),
+        (jp_loan["id"], "2026-01", 1000000.0),
+        (jp_loan["id"], "2026-02", 800000.0),
+        (hk_card["id"], "2026-01", -10000.0),
+        (hk_card["id"], "2026-02", -5000.0),
+    ]:
+        r = client.post("/api/networth", json={"account_id": aid, "month": month, "balance": bal})
+        assert r.status_code == 200, r.text
+
+    # Turn on credit cards and set a $1,000/mo USD payment override on JP Loan.
+    assert (
+        client.patch(
+            "/api/networth/trackers/settings", json={"include_credit_cards": True}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.put(
+            f"/api/networth/trackers/debts/{jp_loan['id']}",
+            json={"apr_pct": 0.0, "monthly_payment": 1000.0},
+        ).status_code
+        == 200
+    )
+
+    resp = client.get("/api/networth/trackers")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+
+    ef = data["emergency_fund"]
+    assert ef["cash_balance"] == 19680.0
+    assert ef["history"] == [
+        {"month": "2026-01", "cash_balance": 16400.0},
+        {"month": "2026-02", "cash_balance": 19680.0},
+    ]
+    ef_by_name = {a["account_name"]: a for a in ef["accounts"]}
+    assert ef_by_name["HK Savings"]["currency"] == "HKD"
+    assert ef_by_name["HK Savings"]["fx_rate_to_usd"] == 0.128
+    assert ef_by_name["HK Savings"]["native_balance"] == 60000.0
+    assert ef_by_name["HK Savings"]["balance"] == 7680.0
+
+    dp = data["debt_paydown"]
+    assert dp["total_debt"] == 8340.0
+    debts_by_name = {d["account_name"]: d for d in dp["debts"]}
+    jp = debts_by_name["JP Loan"]
+    assert jp["currency"] == "JPY"
+    assert jp["fx_rate_to_usd"] == 0.0065
+    assert jp["native_balance"] == 800000.0
+    assert jp["current_balance"] == 5200.0
+    assert jp["observed_monthly_reduction"] == 1300.0
+    assert jp["history"] == [
+        {"month": "2026-01", "balance": 6500.0},
+        {"month": "2026-02", "balance": 5200.0},
+    ]
+    assert jp["months_to_payoff"] == 6
+
+    hk = debts_by_name["HK Credit Card"]
+    assert hk["currency"] == "HKD"
+    assert hk["fx_rate_to_usd"] == 0.128
+    assert hk["native_balance"] == 5000.0
+    assert hk["current_balance"] == 640.0
+
+    # Updating HKD rate recalculates tracker totals immediately.
+    assert client.put("/api/fx-rates/HKD", json={"rate_to_usd": 0.13}).status_code == 200
+    updated = client.get("/api/networth/trackers").json()
+    assert updated["emergency_fund"]["cash_balance"] == 19800.0
+    assert updated["debt_paydown"]["total_debt"] == 8350.0
