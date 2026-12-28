@@ -3,10 +3,10 @@
 - **Issue:** #26
 - **PR:** #70
 - **Branch:** `feat/026-category-rules-editor`
-- **Commit verified:** `6092421` (`Stage 5 review passed (Gemini 4 Hydrogen High)`)
+- **Commit verified:** `49578a6` (`Stage 5 re-review passed after 54b171d (Gemini 4 Hydrogen High)`; post-merge of `origin/main` in `54b171d`)
 - **Verifier model:** `Google / google-vertex/gemini-4-neon, medium`
 - **Date:** 2026-12-28
-- **Environment:** Isolated worktree `/Users/shakahinds/bot-repos/hinds-finance-dashboard-026-category-rules-editor`, FastAPI + uvicorn on `http://127.0.0.1:8126` seeded with `scripts/seed_demo_db.py` (`shaka` / `demo`), Playwright Chromium headless (`1280x900` desktop and `390x844` mobile), full pytest suite (`447 passed in 33.06s`, including all 9 tests in `tests/acceptance/test_026_category_rules_editor.py`).
+- **Environment:** Isolated worktree `/Users/shakahinds/bot-repos/hinds-finance-dashboard-026-category-rules-editor`, FastAPI + uvicorn on `http://127.0.0.1:8126` seeded with `scripts/seed_demo_db.py` (`shaka` / `demo`), Playwright Chromium headless (`1280x900` desktop and `390x844` mobile), full pytest suite (`501 passed in 35.81s`, including all 9 tests in `tests/acceptance/test_026_category_rules_editor.py`).
 
 ## Summary
 
@@ -52,7 +52,7 @@
 
 9. **PASS** — Spending tab toolbar button, no new top-level nav tab, and Category Rules modal empty state and close interactions verified.
    - Top-level navigation tabs remained `['Home', 'Spending', 'Budget', 'Net Worth', 'Investments', 'Rental', 'Retirement', 'Backup & Report']`.
-   - `Category Rules` button appeared beside `Clear filters` and `Export CSV` in the Transactions card toolbar, opened the modal with the longest-keyword-first matching note and empty state (`No category rules yet...`), and closed cleanly via `✕`, backdrop click, and `Escape`.
+   - `Category Rules` button appeared beside `+ New Category`, `Clear filters`, and `Export CSV` in the Transactions card toolbar (verified cleanly coexisting after merging `origin/main`), opened the modal with the longest-keyword-first matching note and empty state (`No category rules yet...`), and closed cleanly via `✕`, backdrop click, and `Escape`.
    - Screenshots: [09-spending-toolbar.png](026-category-rules-editor.verification/09-spending-toolbar.png), [09-rules-modal-empty.png](026-category-rules-editor.verification/09-rules-modal-empty.png).
 
 10. **PASS** — Adding rules, alphabetical ordering, duplicate conflict error, and search/category filtering in Category Rules modal verified.
