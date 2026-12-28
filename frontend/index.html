@@ -1080,6 +1080,77 @@
     .report-card-header { flex-direction: column; align-items: flex-start; }
   }
 
+  /* ── Budget tab envelope styles ── */
+  .budget-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .budget-inherit-banner {
+    margin-top: 0.85rem;
+    padding: 0.65rem 0.9rem;
+    border: 1px solid rgba(79, 140, 255, 0.35);
+    border-radius: 10px;
+    background: rgba(79, 140, 255, 0.08);
+    color: var(--text);
+    font-size: 0.86rem;
+    line-height: 1.4;
+  }
+  .budget-inherited-badge,
+  .budget-reset-badge {
+    display: inline-block;
+    margin-left: 0.4rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 0.72rem;
+    font-weight: 500;
+    vertical-align: middle;
+  }
+  .budget-amount-input.inherited {
+    border-style: dashed;
+    color: var(--muted);
+  }
+  .budget-rollover-inner {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+  }
+  .budget-rollover-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    cursor: pointer;
+    margin: 0;
+  }
+  .budget-rollover-checkbox {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    cursor: pointer;
+    accent-color: var(--accent);
+  }
+  .budget-val-pos { color: var(--good); }
+  .budget-val-neg { color: var(--bad); }
+  .budget-val-muted { color: var(--muted); }
+  .budget-reset-btn {
+    margin-top: 0;
+    padding: 0.1rem 0.35rem;
+    font-size: 0.78rem;
+  }
+  #budget-table tfoot tr.budget-totals-row td {
+    font-weight: 700;
+    border-top: 2px solid var(--border);
+    border-bottom: none;
+    background: rgba(255, 255, 255, 0.02);
+  }
+  #budget-table tfoot tr.budget-totals-row.over td:first-child {
+    color: var(--bad);
+  }
+
   /* ── Mobile layout (< 640px) ── */
   @media (max-width: 639px) {
     .dash-header { padding: 0.65rem 1rem; gap: 0.5rem; flex-wrap: nowrap; }
@@ -1275,19 +1346,58 @@
     }
 
     /* Budget cards */
-    #budget-table tbody tr.budget-row.over { border-color: rgba(255, 69, 58, 0.55); }
-    #budget-table tbody tr td:first-child {
+    #budget-table tbody tr.budget-row.over,
+    #budget-table tfoot tr.budget-totals-row.over { border-color: rgba(255, 69, 58, 0.55); }
+    #budget-table tbody tr td:first-child,
+    #budget-table tfoot tr td:first-child {
       display: block; font-weight: 600; font-size: 1rem;
       padding-top: 0; border-bottom: none;
     }
-    #budget-table tbody tr td:first-child::before { content: none; display: none; }
-    #budget-table tbody tr td.budget-progress-cell {
+    #budget-table tbody tr td:first-child::before,
+    #budget-table tfoot tr td:first-child::before { content: none; display: none; }
+    #budget-table tbody tr td.budget-progress-cell,
+    #budget-table tfoot tr td.budget-progress-cell {
       flex-direction: column; align-items: stretch; gap: 0.3rem;
+    }
+    #budget-table tfoot { display: block; width: 100%; margin-top: 0.75rem; }
+    #budget-table tfoot tr {
+      display: block;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0.75rem 0.9rem;
+    }
+    #budget-table tfoot tr td,
+    #budget-table tfoot tr.budget-totals-row td {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 0.75rem; padding: 0.38rem 0;
+      border-top: none;
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+      background: transparent;
+      text-align: right; min-width: 0;
+    }
+    #budget-table tfoot tr td:last-child { border-bottom: none; padding-bottom: 0; }
+    #budget-table tfoot tr td[data-label]::before {
+      content: attr(data-label);
+      color: var(--muted); font-size: 0.8rem; font-weight: 500;
+      text-align: left; flex-shrink: 0;
     }
     #budget-table .budget-amount-input {
       width: 100%; max-width: 180px; min-height: 44px; font-size: 16px;
     }
     #budget-table .progress-track { height: 12px; width: 100%; margin-top: 0; }
+    #budget-table .budget-rollover-inner {
+      justify-content: flex-end; flex-wrap: wrap;
+    }
+    #budget-table .budget-rollover-toggle,
+    #budget-table .budget-reset-btn {
+      min-height: 44px; display: inline-flex; align-items: center;
+    }
+    #budget-table .budget-reset-btn {
+      padding: 0 0.5rem;
+    }
+    .budget-actions { width: 100%; }
+    .budget-actions .btn { flex: 1 1 auto; min-height: 44px; }
   }
   @media (max-width: 420px) {
     .nw-tracker-kpi-grid { grid-template-columns: 1fr; }
@@ -2165,16 +2275,21 @@
             <label for="budget-month">Month</label>
             <input type="month" id="budget-month" style="max-width:200px;">
           </div>
-          <button type="button" class="btn secondary" id="budget-new-category-btn">+ New Category</button>
+          <div class="budget-actions">
+            <button type="button" class="btn secondary" id="budget-copy-prev-btn" onclick="copyPreviousMonthBudgets()" disabled>Copy from previous month</button>
+            <button type="button" class="btn secondary" id="budget-new-category-btn">+ New Category</button>
+          </div>
         </div>
+        <div id="budget-inherit-banner" class="budget-inherit-banner" hidden></div>
         <div class="table-scroll mobile-cards-scroll" style="margin-top:1rem;">
           <table id="budget-table" class="mobile-cards-table">
             <thead>
-              <tr><th>Category</th><th>Budget</th><th>Actual</th><th style="width:30%;">Progress</th></tr>
+              <tr><th>Category</th><th>Budgeted</th><th>Rollover</th><th>Available</th><th>Actual</th><th>Remaining</th><th style="width:20%;">Progress</th></tr>
             </thead>
             <tbody id="budget-tbody">
-              <tr><td colspan="4" class="empty-state">Loading…</td></tr>
+              <tr><td colspan="7" class="empty-state">Loading…</td></tr>
             </tbody>
+            <tfoot id="budget-tfoot"></tfoot>
           </table>
         </div>
       </div>
@@ -6813,67 +6928,187 @@
   // ═══════════════════════════════════════════
   //  BUDGET TAB
   // ═══════════════════════════════════════════
+  let budgetLastSummary = null;
+
   async function loadBudgetTab() {
     const month = document.getElementById('budget-month').value || currentMonthStr();
     document.getElementById('budget-month').value = month;
 
     const tbody = document.getElementById('budget-tbody');
-    tbody.innerHTML = '<tr><td colspan="4" class="empty-state">Loading…</td></tr>';
+    const tfoot = document.getElementById('budget-tfoot');
+    const banner = document.getElementById('budget-inherit-banner');
+    const copyBtn = document.getElementById('budget-copy-prev-btn');
+    tbody.innerHTML = '<tr><td colspan="7" class="empty-state">Loading…</td></tr>';
+    tfoot.innerHTML = '';
 
     try {
-      const [budgets, summary] = await Promise.all([
-        apiFetch(`${API}/budgets?month=${month}`),
-        apiFetch(`${API}/spending/summary?month=${month}`),
-      ]);
+      const data = await apiFetch(`${API}/budgets/summary?month=${month}`);
+      budgetLastSummary = data;
 
-      const actualByCategory = {};
-      // `spent` counts card charges and bank outflows as spending and refunds against it.
-      summary.by_category.forEach(c => { actualByCategory[c.category] = c.spent; });
+      if (copyBtn) {
+        copyBtn.disabled = !data.can_copy_from_previous;
+      }
+      if (banner) {
+        if (!data.has_saved_budgets && data.inherited_from_month) {
+          banner.textContent = `Showing auto-inherited budget targets from ${data.inherited_from_month}. Edit any amount or click "Copy from previous month" to save them for ${month}.`;
+          banner.hidden = false;
+        } else if (data.has_saved_budgets && data.inherited_from_month) {
+          banner.textContent = `Unedited categories inherit targets from ${data.inherited_from_month}.`;
+          banner.hidden = false;
+        } else {
+          banner.textContent = '';
+          banner.hidden = true;
+        }
+      }
 
-      const spendingCategories = categories.filter(c => !c.is_income);
-      if (spendingCategories.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="4" class="empty-state">No categories found.</td></tr>';
+      const rows = data.categories || [];
+      if (rows.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No categories found.</td></tr>';
         return;
       }
 
-      tbody.innerHTML = spendingCategories.map(cat => {
-        const budget = budgets.find(b => b.category_id === cat.id);
-        const budgetAmount = budget ? budget.amount : 0;
-        const actual = actualByCategory[cat.name] || 0;
-        const pct = budgetAmount > 0 ? Math.max(0, Math.min((actual / budgetAmount) * 100, 100)) : 0;
-        const over = budgetAmount > 0 && actual > budgetAmount;
+      tbody.innerHTML = rows.map(row => {
+        const inheritedBadge = row.is_inherited
+          ? '<span class="budget-inherited-badge">Inherited</span>'
+          : '';
+        const rolloverClass = !row.rollover_enabled || row.rollover === 0
+          ? 'budget-val-muted'
+          : (row.rollover > 0 ? 'budget-val-pos' : 'budget-val-neg');
+        const rolloverLabel = row.rollover_enabled
+          ? formatExactMoney(row.rollover, 'USD', { showPlus: true })
+          : 'Off';
+        const resetControl = row.rollover_enabled && row.rollover !== 0
+          ? `<button type="button" class="btn-link budget-reset-btn" onclick="resetBudgetRollover(${row.category_id}, '${month}')">Reset</button>`
+          : (row.rollover_enabled && row.rollover === 0 && row.rollover_reset
+            ? '<span class="budget-reset-badge">Reset</span>'
+            : '');
+        const availClass = row.available < 0 ? 'budget-val-neg' : '';
+        const hasEnvelope = row.budgeted > 0 || row.rollover !== 0;
+        const remClass = row.over
+          ? 'budget-val-neg'
+          : (row.remaining > 0 && hasEnvelope ? 'budget-val-pos' : '');
         return `
-          <tr class="${over ? 'budget-row over' : ''}">
-            <td data-label="Category">${escapeHtml(cat.name)}</td>
+          <tr class="${row.over ? 'budget-row over' : 'budget-row'}">
+            <td data-label="Category">${escapeHtml(row.category_name)}${inheritedBadge}</td>
             <td data-label="Budget">
-              <input type="number" class="budget-amount-input" step="0.01"
-                     value="${budgetAmount || ''}" placeholder="0.00"
-                     onchange="saveBudget(${cat.id}, '${month}', this.value)">
+              <input type="number" class="budget-amount-input${row.is_inherited ? ' inherited' : ''}" step="0.01" min="0"
+                     value="${row.budgeted ? row.budgeted.toFixed(2) : ''}" placeholder="0.00"
+                     onchange="saveBudget(${row.category_id}, '${month}', this.value)">
             </td>
-            <td data-label="Actual">${formatExactMoney(actual, 'USD')}</td>
+            <td data-label="Rollover" class="budget-rollover-cell">
+              <div class="budget-rollover-inner">
+                <label class="budget-rollover-toggle">
+                  <input type="checkbox" class="budget-rollover-checkbox"
+                         ${row.rollover_enabled ? 'checked' : ''}
+                         aria-label="Enable rollover for ${escapeHtml(row.category_name)}"
+                         onchange="toggleBudgetRollover(${row.category_id}, this.checked)">
+                </label>
+                <span class="${rolloverClass}">${rolloverLabel}</span>
+                ${resetControl}
+              </div>
+            </td>
+            <td data-label="Available" class="${availClass}">${formatExactMoney(row.available, 'USD')}</td>
+            <td data-label="Actual">${formatExactMoney(row.actual, 'USD')}</td>
+            <td data-label="Remaining" class="${remClass}">${formatExactMoney(row.remaining, 'USD')}</td>
             <td data-label="Progress" class="budget-progress-cell">
               <div class="progress-track">
-                <div class="progress-fill ${over ? 'over' : ''}" style="width:${pct}%;"></div>
+                <div class="progress-fill ${row.over ? 'over' : ''}" style="width:${row.progress_pct}%;"></div>
               </div>
             </td>
           </tr>
         `;
       }).join('');
+
+      const totals = data.totals;
+      const totRollClass = totals.rollover > 0
+        ? 'budget-val-pos'
+        : (totals.rollover < 0 ? 'budget-val-neg' : 'budget-val-muted');
+      const totAvailClass = totals.available < 0 ? 'budget-val-neg' : '';
+      const totHasEnvelope = totals.budgeted > 0 || totals.rollover !== 0;
+      const totRemClass = totals.over
+        ? 'budget-val-neg'
+        : (totals.remaining > 0 && totHasEnvelope ? 'budget-val-pos' : '');
+      tfoot.innerHTML = `
+        <tr id="budget-totals-row" class="budget-totals-row${totals.over ? ' over' : ''}">
+          <td data-label="Category">Total</td>
+          <td data-label="Budgeted">${formatExactMoney(totals.budgeted, 'USD')}</td>
+          <td data-label="Rollover" class="${totRollClass}">${formatExactMoney(totals.rollover, 'USD', { showPlus: true })}</td>
+          <td data-label="Available" class="${totAvailClass}">${formatExactMoney(totals.available, 'USD')}</td>
+          <td data-label="Actual">${formatExactMoney(totals.actual, 'USD')}</td>
+          <td data-label="Remaining" class="${totRemClass}">${formatExactMoney(totals.remaining, 'USD')}</td>
+          <td data-label="Progress" class="budget-progress-cell">
+            <div class="progress-track">
+              <div class="progress-fill ${totals.over ? 'over' : ''}" style="width:${totals.progress_pct}%;"></div>
+            </div>
+          </td>
+        </tr>
+      `;
     } catch (e) {
-      tbody.innerHTML = '<tr><td colspan="4" class="empty-state">Failed to load budgets.</td></tr>';
+      budgetLastSummary = null;
+      if (copyBtn) copyBtn.disabled = true;
+      if (banner) { banner.textContent = ''; banner.hidden = true; }
+      tfoot.innerHTML = '';
+      tbody.innerHTML = '<tr><td colspan="7" class="empty-state">Failed to load budgets.</td></tr>';
     }
   }
 
   async function saveBudget(categoryId, month, amount) {
-    const value = parseFloat(amount);
-    if (isNaN(value) || value < 0) { showToast('⚠️ Enter a valid budget amount'); return; }
+    const trimmed = String(amount ?? '').trim();
+    const value = trimmed === '' ? 0 : parseFloat(trimmed);
+    if (isNaN(value) || value < 0) {
+      showToast('⚠️ Enter a valid budget amount');
+      await loadBudgetTab();
+      return;
+    }
     try {
       await apiFetch(`${API}/budgets`, {
         method: 'POST',
         body: JSON.stringify({ category_id: categoryId, month, amount: value }),
       });
       showToast('✅ Budget saved');
-      loadBudgetTab();
+      await loadBudgetTab();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function toggleBudgetRollover(categoryId, enabled) {
+    try {
+      await apiFetch(`${API}/budgets/rollover/${categoryId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ rollover_enabled: !!enabled }),
+      });
+      showToast(enabled ? '✅ Rollover enabled' : '✅ Rollover disabled');
+      await loadBudgetTab();
+    } catch (e) {
+      await loadBudgetTab();
+    }
+  }
+
+  async function resetBudgetRollover(categoryId, month) {
+    if (!confirm(`Reset carried rollover to $0.00 for ${month}?`)) return;
+    try {
+      await apiFetch(`${API}/budgets/rollover/reset`, {
+        method: 'POST',
+        body: JSON.stringify({ category_id: categoryId, month }),
+      });
+      showToast(`✅ Rollover reset for ${month}`);
+      await loadBudgetTab();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function copyPreviousMonthBudgets() {
+    const month = document.getElementById('budget-month').value || currentMonthStr();
+    if (budgetLastSummary && budgetLastSummary.has_saved_budgets) {
+      if (!confirm(`Overwrite saved budget targets in ${month} with targets from ${budgetLastSummary.copy_source_month || budgetLastSummary.previous_month}?`)) {
+        return;
+      }
+    }
+    try {
+      const res = await apiFetch(`${API}/budgets/copy-previous`, {
+        method: 'POST',
+        body: JSON.stringify({ month, overwrite: true }),
+      });
+      showToast(`✅ Copied ${res.copied_count} budget targets from ${res.source_month}`);
+      await loadBudgetTab();
     } catch (e) { /* toast already shown */ }
   }
 
