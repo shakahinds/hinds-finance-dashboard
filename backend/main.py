@@ -25,6 +25,7 @@ from typing import Literal, NamedTuple, Optional
 import openpyxl
 import pdfplumber
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -104,6 +105,21 @@ app.mount("/vendor", StaticFiles(directory=FRONTEND_DIR / "vendor"), name="vendo
 # Paths reachable without a valid session: the page shell itself, the login
 # endpoint, and FastAPI's own docs/openapi (handy for local debugging).
 _AUTH_EXEMPT_PATHS = {"/", "/api/auth/login", "/docs", "/openapi.json", "/redoc"}
+
+
+def _sanitize_json_value(value):
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _sanitize_json_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_json_value(v) for v in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(status_code=422, content={"detail": _sanitize_json_value(exc.errors())})
 
 
 @app.middleware("http")
@@ -347,6 +363,22 @@ class NetWorthSnapshotOut(NetWorthSnapshotIn):
     account_type: Optional[str] = None
     currency: str = "USD"
     balance_usd: Optional[float] = None
+
+
+class BulkNetWorthEntryIn(BaseModel):
+    account_id: int
+    balance: float = Field(..., allow_inf_nan=False)
+
+
+class BulkNetWorthIn(BaseModel):
+    month: str = Field(..., pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$", description="YYYY-MM")
+    entries: list[BulkNetWorthEntryIn] = Field(..., min_length=1)
+
+
+class BulkNetWorthOut(BaseModel):
+    month: str
+    saved_count: int
+    snapshots: list[NetWorthSnapshotOut]
 
 
 class FxRateIn(BaseModel):
@@ -4404,7 +4436,8 @@ def list_networth(
     # Per-account view covering EVERY account — including ones with zero
     # snapshots in the queried range.
     account_rows = conn.execute(
-        "SELECT id, name, type, owner, tax_treatment, currency FROM accounts ORDER BY name"
+        "SELECT id, name, type, owner, beneficiary, tax_treatment, currency"
+        " FROM accounts ORDER BY name"
     ).fetchall()
     accounts_view = []
     for a in account_rows:
@@ -4454,6 +4487,7 @@ def list_networth(
                 "account_name": a["name"],
                 "account_type": a["type"],
                 "owner": a["owner"],
+                "beneficiary": a["beneficiary"],
                 "tax_treatment": a["tax_treatment"],
                 "currency": cur,
                 "fx_rate_to_usd": rate,
@@ -4916,6 +4950,73 @@ def create_or_update_networth(
     d["currency"] = cur
     d["balance_usd"] = _convert_usd(d["balance"], cur, rates)
     return NetWorthSnapshotOut(**d)
+
+
+@app.post("/api/networth/bulk", response_model=BulkNetWorthOut)
+def bulk_upsert_networth(payload: BulkNetWorthIn, conn: sqlite3.Connection = Depends(get_db)):
+    seen_ids: set[int] = set()
+    duplicates: list[int] = []
+    for entry in payload.entries:
+        if entry.account_id in seen_ids and entry.account_id not in duplicates:
+            duplicates.append(entry.account_id)
+        seen_ids.add(entry.account_id)
+    if duplicates:
+        dup_str = ", ".join(str(i) for i in duplicates)
+        raise HTTPException(
+            status_code=422,
+            detail=f"Duplicate account_id in entries: {dup_str}",
+        )
+
+    ordered_ids = [entry.account_id for entry in payload.entries]
+    placeholders = ",".join("?" for _ in ordered_ids)
+    existing_rows = conn.execute(
+        f"SELECT id FROM accounts WHERE id IN ({placeholders})",
+        ordered_ids,
+    ).fetchall()
+    existing_ids = {int(r["id"]) for r in existing_rows}
+    missing = [aid for aid in ordered_ids if aid not in existing_ids]
+    if missing:
+        miss_str = ", ".join(str(i) for i in missing)
+        raise HTTPException(
+            status_code=404,
+            detail=f"account_id not found: {miss_str}",
+        )
+
+    with conn:
+        for entry in payload.entries:
+            conn.execute(
+                """
+                INSERT INTO net_worth_snapshots (month, account_id, balance)
+                VALUES (?, ?, ?)
+                ON CONFLICT (month, account_id) DO UPDATE SET balance = excluded.balance
+                """,
+                (payload.month, entry.account_id, entry.balance),
+            )
+
+    rates = _fx_rate_map(conn)
+    saved_rows = conn.execute(
+        f"""
+        SELECT n.*, a.name AS account_name, a.type AS account_type, a.currency AS currency
+        FROM net_worth_snapshots n
+        JOIN accounts a ON a.id = n.account_id
+        WHERE n.month = ? AND n.account_id IN ({placeholders})
+        """,
+        [payload.month, *ordered_ids],
+    ).fetchall()
+    by_account_id: dict[int, NetWorthSnapshotOut] = {}
+    for row in saved_rows:
+        d = row_to_dict(row)
+        cur = d.get("currency") or "USD"
+        d["currency"] = cur
+        d["balance_usd"] = _convert_usd(d["balance"], cur, rates)
+        by_account_id[int(d["account_id"])] = NetWorthSnapshotOut(**d)
+
+    snapshots = [by_account_id[aid] for aid in ordered_ids]
+    return BulkNetWorthOut(
+        month=payload.month,
+        saved_count=len(snapshots),
+        snapshots=snapshots,
+    )
 
 
 # ---------------------------------------------------------------------------
