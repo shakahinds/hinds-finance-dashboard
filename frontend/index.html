@@ -1115,6 +1115,52 @@
     .ret-scen-grid { grid-template-columns: 1fr; }
   }
 
+  /* ── Retirement: Safe Spending & Earliest Retirement Solver ── */
+  .ret-solver-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.9rem 1.25rem; margin-bottom: 1rem; }
+  .ret-solver-header h2 { margin: 0 0 0.25rem; }
+  .ret-solver-subtitle { margin: 0; font-size: 0.88rem; color: var(--muted); max-width: 560px; }
+  .ret-solver-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem; }
+  .ret-solver-control { display: flex; flex-direction: column; gap: 0.25rem; }
+  .ret-solver-control label { font-size: 0.78rem; color: var(--muted); font-weight: 600; margin: 0; }
+  .ret-solver-control select,
+  .ret-solver-control input { width: auto; min-width: 130px; min-height: 40px; padding: 0.45rem 0.65rem; font-variant-numeric: tabular-nums; }
+  .ret-solver-loading { font-size: 0.88rem; color: var(--muted); padding: 0.75rem 0; }
+  .ret-solver-empty { font-size: 0.92rem; color: var(--muted); padding: 0.75rem 0; margin: 0; }
+  .ret-solver-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; margin-bottom: 0.9rem; }
+  .ret-solver-kpi { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 0.9rem 1rem; display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; }
+  .ret-solver-kpi.is-primary { border-color: var(--accent, #2563eb); box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.14); }
+  .ret-solver-kpi-label { font-size: 0.78rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+  .ret-solver-kpi-value { font-size: 1.55rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--text); }
+  .ret-solver-kpi-meta { font-size: 0.82rem; color: var(--muted); line-height: 1.4; font-variant-numeric: tabular-nums; }
+  .ret-solver-kpi-delta { font-size: 0.82rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ret-solver-kpi-delta.is-good { color: var(--good); }
+  .ret-solver-kpi-delta.is-warn { color: var(--bad); }
+  .ret-solver-kpi-delta.is-neutral { color: var(--muted); }
+  .ret-solver-legacy-badge { display: inline-block; font-size: 0.72rem; font-weight: 600; padding: 0.1rem 0.45rem; border-radius: 999px; background: rgba(37, 99, 235, 0.1); color: var(--accent, #2563eb); margin-left: 0.35rem; vertical-align: middle; font-variant-numeric: tabular-nums; }
+  .ret-solver-apply-btn { margin-top: auto; align-self: flex-start; padding: 0.4rem 0.75rem; font-size: 0.82rem; font-weight: 600; }
+  .ret-solver-earliest-empty { grid-column: 1 / -1; background: var(--bg); border: 1px dashed var(--border); border-radius: 10px; padding: 0.9rem 1rem; font-size: 0.88rem; color: var(--muted); margin: 0; }
+  .ret-solver-assumptions-note { font-size: 0.82rem; color: var(--muted); line-height: 1.45; margin: 0 0 1rem; padding: 0.65rem 0.85rem; background: var(--bg); border-left: 3px solid var(--border); border-radius: 0 6px 6px 0; }
+  .ret-solver-sensitivity-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+  .ret-solver-subhead { margin: 0 0 0.5rem; font-size: 0.92rem; font-weight: 600; }
+  .ret-solver-table-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
+  .ret-solver-table { width: 100%; min-width: 460px; border-collapse: collapse; font-size: 0.84rem; font-variant-numeric: tabular-nums; }
+  .ret-solver-table th, .ret-solver-table td { padding: 0.55rem 0.55rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+  .ret-solver-table th.ret-solver-num, .ret-solver-table td.ret-solver-num { text-align: right; white-space: nowrap; }
+  .ret-solver-table tr.is-selected { background: rgba(37, 99, 235, 0.08); font-weight: 600; }
+  .ret-solver-table-apply { padding: 0.25rem 0.55rem; font-size: 0.78rem; }
+  .ret-apply-highlight { border-color: #2563eb !important; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.28) !important; background: rgba(37, 99, 235, 0.05) !important; transition: box-shadow 0.2s, border-color 0.2s; }
+  @media (max-width: 960px) {
+    .ret-solver-sensitivity-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 639px) {
+    .ret-solver-controls { width: 100%; flex-direction: column; align-items: stretch; }
+    .ret-solver-control select,
+    .ret-solver-control input,
+    #ret-solver-recalc-btn { width: 100%; min-height: 44px; font-size: 1rem; }
+    .ret-solver-kpis { grid-template-columns: 1fr; }
+    .ret-solver-apply-btn { width: 100%; min-height: 44px; }
+  }
+
   /* ── Retirement: Stress Tests card ── */
   .ret-stress-table-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
   .ret-stress-table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 0.88rem; }
@@ -3142,6 +3188,67 @@
           </table>
         </div>
         <p class="file-hint">Same plan, two spending assumptions. Switch the one used everywhere else with "How spending changes through retirement" below. Amounts in today's dollars.</p>
+      </div>
+
+      <div class="card" id="ret-solver-card" style="margin-top:1.5rem;">
+        <div class="ret-solver-header">
+          <div>
+            <h2>🎯 Safe Spending &amp; Earliest Retirement</h2>
+            <p class="ret-solver-subtitle">Works your saved plan backwards in today's dollars to find the maximum safe monthly spending and earliest retirement ages that hit your target chance of success.</p>
+          </div>
+          <div class="ret-solver-controls" id="ret-solver-controls">
+            <div class="ret-solver-control">
+              <label for="ret-solver-target">Target chance of success</label>
+              <select id="ret-solver-target">
+                <option value="70">70%</option>
+                <option value="75">75%</option>
+                <option value="80">80%</option>
+                <option value="85" selected>85%</option>
+                <option value="90">90%</option>
+                <option value="95">95%</option>
+              </select>
+            </div>
+            <div class="ret-solver-control">
+              <label for="ret-solver-legacy">Min. legacy floor (today's $)</label>
+              <input type="number" id="ret-solver-legacy" min="0" step="10000" value="0" placeholder="0">
+            </div>
+            <button type="button" class="btn btn-secondary" id="ret-solver-recalc-btn">Update</button>
+          </div>
+        </div>
+        <div id="ret-solver-loading" class="ret-solver-loading" hidden>Solving safe spending and earliest retirement…</div>
+        <p id="ret-solver-empty" class="ret-solver-empty" hidden>Save a retirement plan above to solve safe spending and earliest retirement dates.</p>
+        <div id="ret-solver-content" hidden>
+          <div id="ret-solver-kpis" class="ret-solver-kpis"></div>
+          <p id="ret-solver-assumptions-note" class="ret-solver-assumptions-note"></p>
+          <div class="ret-solver-sensitivity-grid">
+            <div>
+              <h3 class="ret-solver-subhead">Spending vs. Chance of Success</h3>
+              <div class="chart-scroll-wrap">
+                <div class="chart-scroll-inner chart-scroll-wide">
+                  <canvas id="retirement-solver-chart" height="240"></canvas>
+                </div>
+              </div>
+            </div>
+            <div>
+              <h3 class="ret-solver-subhead">Sensitivity Table (today's $)</h3>
+              <div class="ret-solver-table-wrap">
+                <table class="ret-solver-table" id="ret-solver-table">
+                  <thead>
+                    <tr>
+                      <th>Target Odds</th>
+                      <th class="ret-solver-num">Max Safe / mo</th>
+                      <th class="ret-solver-num">Annual (today's $)</th>
+                      <th class="ret-solver-num">Actual Odds</th>
+                      <th class="ret-solver-num">Delta vs. Plan</th>
+                      <th class="ret-solver-num">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ret-solver-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="card" style="margin-top:1.5rem;">
@@ -10627,12 +10734,16 @@
         document.getElementById('ret-conv-stop').value = data.roth_conversion_stop_age ?? '';
         renderRetirementRentalPanel(retRentalSummary || data.rental_income_summary, data);
         renderRetirementProjection(data);
+        loadRetirementSolver();
         loadRetirementStressTests();
         loadRetirementScenarios();
       } else {
         renderRetirementRentalPanel(retRentalSummary, null);
         retirementData = null;
         renderRetirementIncomeTaxChart(null);
+        solverFetchSeq++;
+        solverData = null;
+        renderRetirementSolverEmpty();
         stressFetchSeq++;
         stressTestsData = null;
         renderRetirementStressTests(null);
@@ -12380,6 +12491,426 @@
     });
   }
 
+  let solverFetchSeq = 0;
+  let solverData = null;
+  let solverChart = null;
+  let solverListenersBound = false;
+
+  function _clearSolverHighlights() {
+    document.querySelectorAll('#retirement-form .ret-apply-highlight').forEach(el => {
+      el.classList.remove('ret-apply-highlight');
+    });
+  }
+
+  function _findPersonRetirementAgeInput(name, fallbackIdx) {
+    const cards = Array.from(document.querySelectorAll('#ret-people .ret-person'));
+    let matchIdx = cards.findIndex(c => (c.dataset.name || '').toLowerCase() === String(name || '').toLowerCase());
+    if (matchIdx < 0) matchIdx = fallbackIdx;
+    return document.getElementById(`ret-p${matchIdx}-retirement_age`);
+  }
+
+  function applySolverInputs(updates, description) {
+    _clearSolverHighlights();
+    let firstEl = null;
+    for (const { el, value } of updates) {
+      if (!el) continue;
+      el.value = String(value);
+      el.classList.add('ret-apply-highlight');
+      if (!firstEl) firstEl = el;
+    }
+    if (firstEl) {
+      firstEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (typeof firstEl.focus === 'function') firstEl.focus({ preventScroll: true });
+    }
+    const msg = `Applied ${description} — click Save & Project to persist.`;
+    const statusEl = document.getElementById('ret-status');
+    if (statusEl) {
+      statusEl.textContent = msg;
+      statusEl.className = 'status-msg';
+    }
+    if (typeof showToast === 'function') showToast(msg);
+  }
+
+  function _destroySolverChart() {
+    if (solverChart) {
+      solverChart.destroy();
+      solverChart = null;
+    }
+    if (charts && charts['retirement-solver-chart']) {
+      charts['retirement-solver-chart'].destroy();
+      delete charts['retirement-solver-chart'];
+    }
+  }
+
+  function renderRetirementSolverEmpty() {
+    const controls = document.getElementById('ret-solver-controls');
+    const loading = document.getElementById('ret-solver-loading');
+    const empty = document.getElementById('ret-solver-empty');
+    const content = document.getElementById('ret-solver-content');
+    if (controls) controls.hidden = true;
+    if (loading) loading.hidden = true;
+    if (content) content.hidden = true;
+    if (empty) {
+      empty.textContent = 'Save a retirement plan above to solve safe spending and earliest retirement dates.';
+      empty.hidden = false;
+    }
+    _destroySolverChart();
+  }
+
+  function _bindSolverListeners() {
+    if (solverListenersBound) return;
+    solverListenersBound = true;
+    const targetEl = document.getElementById('ret-solver-target');
+    const legacyEl = document.getElementById('ret-solver-legacy');
+    const recalcBtn = document.getElementById('ret-solver-recalc-btn');
+    if (targetEl) targetEl.addEventListener('change', () => loadRetirementSolver());
+    if (recalcBtn) recalcBtn.addEventListener('click', () => loadRetirementSolver());
+    if (legacyEl) {
+      legacyEl.addEventListener('change', () => loadRetirementSolver());
+      legacyEl.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          loadRetirementSolver();
+        }
+      });
+    }
+  }
+
+  function _getSolverLegacyValue() {
+    const legacyEl = document.getElementById('ret-solver-legacy');
+    if (!legacyEl) return 0;
+    const parsed = parseFloat(legacyEl.value);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      legacyEl.value = '0';
+      return 0;
+    }
+    return parsed;
+  }
+
+  async function loadRetirementSolver() {
+    _bindSolverListeners();
+    const seq = ++solverFetchSeq;
+    const targetEl = document.getElementById('ret-solver-target');
+    const target = targetEl ? parseInt(targetEl.value, 10) || 85 : 85;
+    const legacy = _getSolverLegacyValue();
+    const controls = document.getElementById('ret-solver-controls');
+    const loading = document.getElementById('ret-solver-loading');
+    const empty = document.getElementById('ret-solver-empty');
+    if (controls) controls.hidden = false;
+    if (empty) empty.hidden = true;
+    if (loading) loading.hidden = false;
+
+    try {
+      const qs = new URLSearchParams({
+        target_success_pct: String(target),
+        min_legacy_real: String(legacy),
+      });
+      const data = await apiFetch(`/api/retirement/solver?${qs.toString()}`);
+      if (seq !== solverFetchSeq) return;
+      if (loading) loading.hidden = true;
+      solverData = data || null;
+      if (!data) {
+        renderRetirementSolverEmpty();
+        return;
+      }
+      renderRetirementSolver(data);
+    } catch (e) {
+      if (seq !== solverFetchSeq) return;
+      if (loading) loading.hidden = true;
+    }
+  }
+
+  function _formatDeltaYears(delta, refLabel) {
+    if (delta == null) return '—';
+    if (delta === 0) return 'On plan';
+    const sign = delta > 0 ? '+' : '';
+    const unit = Math.abs(delta) === 1 ? 'yr' : 'yrs';
+    return `${sign}${delta} ${unit} vs. ${refLabel}`;
+  }
+
+  function renderRetirementSolverChart(data) {
+    _destroySolverChart();
+    const canvas = document.getElementById('retirement-solver-chart');
+    if (!canvas || typeof Chart === 'undefined') return;
+    const points = (data.sensitivity_curve || [])
+      .filter(row => row.status === 'ok' && row.monthly_amount != null)
+      .slice()
+      .sort((a, b) => a.monthly_amount - b.monthly_amount)
+      .map(row => ({
+        x: row.monthly_amount,
+        y: row.achieved_success_pct,
+        target: row.target_success_pct,
+        selected: Boolean(row.is_selected_target),
+      }));
+
+    const datasets = [
+      {
+        label: 'Sensitivity curve (75%–95%)',
+        data: points,
+        borderColor: '#2563eb',
+        backgroundColor: 'rgba(37, 99, 235, 0.14)',
+        borderWidth: 2.5,
+        pointRadius: points.map(p => (p.selected ? 7 : 4.5)),
+        pointBorderWidth: points.map(p => (p.selected ? 3 : 1.5)),
+        pointBorderColor: points.map(p => (p.selected ? '#1d4ed8' : '#2563eb')),
+        pointBackgroundColor: points.map(p => (p.selected ? '#ffffff' : '#2563eb')),
+        tension: 0.15,
+        fill: false,
+      },
+    ];
+
+    if (
+      data.drawdown_configured &&
+      data.current_plan &&
+      data.current_plan.retirement_spending_monthly != null &&
+      data.current_plan.success_pct != null
+    ) {
+      datasets.push({
+        label: 'Current Plan',
+        data: [{
+          x: data.current_plan.retirement_spending_monthly,
+          y: data.current_plan.success_pct,
+        }],
+        borderColor: '#d97706',
+        backgroundColor: '#f59e0b',
+        pointStyle: 'rectRot',
+        pointRadius: 8,
+        pointHoverRadius: 10,
+        showLine: false,
+      });
+    }
+
+    solverChart = new Chart(canvas.getContext('2d'), {
+      type: 'line',
+      data: { datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        parsing: false,
+        plugins: {
+          legend: { position: 'bottom' },
+          tooltip: {
+            callbacks: {
+              label: ctx => {
+                const mo = `${formatWholeMoney(ctx.parsed.x, 'USD')}/mo`;
+                const pct = `${Number(ctx.parsed.y).toFixed(1)}%`;
+                return `${ctx.dataset.label}: ${mo} (${pct})`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            type: 'linear',
+            title: { display: true, text: "Monthly Spending (today's $)" },
+            ticks: {
+              callback: v => formatCompactMoney(v, 'USD'),
+            },
+          },
+          y: {
+            min: 0,
+            max: 100,
+            title: { display: true, text: 'Chance of Success (%)' },
+            ticks: {
+              callback: v => `${v}%`,
+            },
+          },
+        },
+      },
+    });
+    charts['retirement-solver-chart'] = solverChart;
+  }
+
+  function renderRetirementSolver(data) {
+    const controls = document.getElementById('ret-solver-controls');
+    const empty = document.getElementById('ret-solver-empty');
+    const content = document.getElementById('ret-solver-content');
+    const kpisEl = document.getElementById('ret-solver-kpis');
+    const noteEl = document.getElementById('ret-solver-assumptions-note');
+    const tbody = document.getElementById('ret-solver-tbody');
+    if (controls) controls.hidden = false;
+    if (empty) empty.hidden = true;
+    if (content) content.hidden = false;
+    if (!kpisEl || !tbody) return;
+
+    const safe = data.safe_spending;
+    const legacyBadge = data.min_legacy_real > 0
+      ? `<span class="ret-solver-legacy-badge">${escapeHtml(formatWholeMoney(data.min_legacy_real, 'USD'))} legacy floor</span>`
+      : '';
+
+    let spendingValue = '—';
+    let spendingMeta = '';
+    let spendingDeltaHtml = '<div class="ret-solver-kpi-delta is-neutral">—</div>';
+    if (safe.status === 'ok' && safe.monthly_amount != null) {
+      spendingValue = `${formatWholeMoney(safe.monthly_amount, 'USD')}/mo`;
+      const annualText = `${formatWholeMoney(safe.annual_amount, 'USD')}/yr`;
+      const oddsText = safe.achieved_success_pct != null ? `${Number(safe.achieved_success_pct).toFixed(1)}%` : '—';
+      spendingMeta = `${escapeHtml(annualText)} · ${escapeHtml(oddsText)} chance of success${legacyBadge}`;
+      if (safe.delta_vs_current != null && data.current_plan.retirement_spending_monthly != null) {
+        const cls = safe.delta_vs_current >= 0 ? 'is-good' : 'is-warn';
+        const dStr = formatWholeMoney(safe.delta_vs_current, 'USD', { showPlus: true });
+        const curStr = formatWholeMoney(data.current_plan.retirement_spending_monthly, 'USD');
+        spendingDeltaHtml = `<div class="ret-solver-kpi-delta ${cls}">${escapeHtml(dStr)}/mo vs. current ${escapeHtml(curStr)}/mo</div>`;
+      } else {
+        spendingDeltaHtml = '<div class="ret-solver-kpi-delta is-neutral">Delta: —</div>';
+      }
+    } else if (safe.status === 'no_drawdown_years') {
+      spendingValue = '—';
+      spendingMeta = 'No retired drawdown years in current plan';
+    } else if (safe.status === 'unreachable') {
+      spendingValue = 'Unreachable';
+      spendingMeta = `Cannot reach ${escapeHtml(String(data.target_success_pct))}% even at ${escapeHtml(formatWholeMoney(0, 'USD'))}/mo${legacyBadge}`;
+    }
+
+    const cardsHtml = [
+      `<div class="ret-solver-kpi is-primary" id="ret-solver-kpi-spending">
+        <div class="ret-solver-kpi-label">Max Safe Monthly Spending</div>
+        <div class="ret-solver-kpi-value tabular-nums">${escapeHtml(spendingValue)}</div>
+        <div class="ret-solver-kpi-meta">${spendingMeta}</div>
+        ${spendingDeltaHtml}
+        <button type="button" class="btn btn-secondary ret-solver-apply-btn" id="ret-solver-apply-spending" ${safe.status === 'ok' ? '' : 'disabled'}>Apply to Plan</button>
+      </div>`,
+    ];
+
+    const er = data.earliest_retirement;
+    if (!data.drawdown_configured) {
+      cardsHtml.push(
+        `<p class="ret-solver-earliest-empty" id="ret-solver-earliest-empty">Set a monthly retirement spending goal above and save to solve earliest retirement dates.</p>`
+      );
+    } else {
+      if (er.joint) {
+        const j = er.joint;
+        let jValue = 'Unreachable';
+        let jMeta = `Target ${escapeHtml(String(data.target_success_pct))}% not reached before life expectancy`;
+        let jDeltaHtml = '<div class="ret-solver-kpi-delta is-neutral">—</div>';
+        if (j.status === 'ok' && j.earliest_year != null) {
+          jValue = String(j.earliest_year);
+          const agesLabel = (j.people || []).map(p => `${p.name} ${p.earliest_age}`).join(' / ');
+          const odds = j.achieved_success_pct != null ? `${Number(j.achieved_success_pct).toFixed(1)}%` : '—';
+          jMeta = `${escapeHtml(agesLabel)} · ${escapeHtml(odds)}`;
+          const cls = (j.delta_years ?? 0) <= 0 ? 'is-good' : 'is-warn';
+          jDeltaHtml = `<div class="ret-solver-kpi-delta ${cls}">${escapeHtml(_formatDeltaYears(j.delta_years, String(j.current_household_retirement_year)))}</div>`;
+        }
+        cardsHtml.push(
+          `<div class="ret-solver-kpi" id="ret-solver-kpi-joint">
+            <div class="ret-solver-kpi-label">Retire Together (Joint)</div>
+            <div class="ret-solver-kpi-value tabular-nums">${escapeHtml(jValue)}</div>
+            <div class="ret-solver-kpi-meta">${jMeta}</div>
+            ${jDeltaHtml}
+            <button type="button" class="btn btn-secondary ret-solver-apply-btn" id="ret-solver-apply-joint" ${j.status === 'ok' ? '' : 'disabled'}>Apply to Plan</button>
+          </div>`
+        );
+      }
+
+      const isMulti = (er.individual || []).length > 1;
+      (er.individual || []).forEach((p, idx) => {
+        const label = isMulti ? `${p.name} (Individual)` : p.name;
+        let pValue = 'Unreachable';
+        let pMeta = `Target ${escapeHtml(String(data.target_success_pct))}% not reached before age ${escapeHtml(String(p.life_expectancy))}`;
+        let pDeltaHtml = '<div class="ret-solver-kpi-delta is-neutral">—</div>';
+        if (p.status === 'ok' && p.earliest_age != null) {
+          pValue = `Age ${p.earliest_age}`;
+          const odds = p.achieved_success_pct != null ? `${Number(p.achieved_success_pct).toFixed(1)}%` : '—';
+          const othersNote = isMulti ? ' · holding other spouse fixed' : '';
+          pMeta = `${escapeHtml(String(p.earliest_year))} · ${escapeHtml(odds)}${escapeHtml(othersNote)}`;
+          const cls = (p.delta_years ?? 0) <= 0 ? 'is-good' : 'is-warn';
+          pDeltaHtml = `<div class="ret-solver-kpi-delta ${cls}">${escapeHtml(_formatDeltaYears(p.delta_years, `planned ${p.planned_age}`))}</div>`;
+        }
+        cardsHtml.push(
+          `<div class="ret-solver-kpi" id="ret-solver-kpi-person-${idx}">
+            <div class="ret-solver-kpi-label">${escapeHtml(label)}</div>
+            <div class="ret-solver-kpi-value tabular-nums">${escapeHtml(pValue)}</div>
+            <div class="ret-solver-kpi-meta">${pMeta}</div>
+            ${pDeltaHtml}
+            <button type="button" class="btn btn-secondary ret-solver-apply-btn" id="ret-solver-apply-person-${idx}" ${p.status === 'ok' ? '' : 'disabled'}>Apply to Plan</button>
+          </div>`
+        );
+      });
+    }
+
+    kpisEl.innerHTML = cardsHtml.join('');
+    if (noteEl) noteEl.textContent = er.individual_note || '';
+
+    // Bind Apply to Plan buttons on KPI cards
+    const applySpendBtn = document.getElementById('ret-solver-apply-spending');
+    if (applySpendBtn && safe.status === 'ok' && safe.monthly_amount != null) {
+      applySpendBtn.addEventListener('click', () => {
+        applySolverInputs(
+          [{ el: document.getElementById('ret-spending'), value: Math.round(safe.monthly_amount) }],
+          `${formatWholeMoney(safe.monthly_amount, 'USD')}/mo spending`
+        );
+      });
+    }
+
+    const applyJointBtn = document.getElementById('ret-solver-apply-joint');
+    if (applyJointBtn && er.joint && er.joint.status === 'ok') {
+      applyJointBtn.addEventListener('click', () => {
+        const updates = er.joint.people.map((p, idx) => ({
+          el: _findPersonRetirementAgeInput(p.name, idx),
+          value: p.earliest_age,
+        }));
+        const desc = er.joint.people.map(p => `${p.name} age ${p.earliest_age}`).join(', ');
+        applySolverInputs(updates, `joint retirement (${desc})`);
+      });
+    }
+
+    (er.individual || []).forEach((p, idx) => {
+      const btn = document.getElementById(`ret-solver-apply-person-${idx}`);
+      if (btn && p.status === 'ok' && p.earliest_age != null) {
+        btn.addEventListener('click', () => {
+          applySolverInputs(
+            [{ el: _findPersonRetirementAgeInput(p.name, idx), value: p.earliest_age }],
+            `${p.name}'s retirement age ${p.earliest_age}`
+          );
+        });
+      }
+    });
+
+    // Sensitivity table
+    tbody.innerHTML = (data.sensitivity_curve || []).map(row => {
+      const selAttr = row.is_selected_target ? ' class="is-selected" aria-current="true"' : '';
+      const moText = row.status === 'ok' && row.monthly_amount != null
+        ? `${formatWholeMoney(row.monthly_amount, 'USD')}/mo`
+        : (row.status === 'no_drawdown_years' ? 'No drawdown' : 'Unreachable');
+      const yrText = row.status === 'ok' && row.annual_amount != null
+        ? formatWholeMoney(row.annual_amount, 'USD')
+        : '—';
+      const oddsText = row.achieved_success_pct != null
+        ? `${Number(row.achieved_success_pct).toFixed(1)}%`
+        : '—';
+      let deltaText = '—';
+      let deltaCls = '';
+      if (row.delta_vs_current != null) {
+        deltaText = formatWholeMoney(row.delta_vs_current, 'USD', { showPlus: true });
+        deltaCls = row.delta_vs_current >= 0 ? 'amount-pos' : 'amount-neg';
+      }
+      const btnHtml = row.status === 'ok' && row.monthly_amount != null
+        ? `<button type="button" class="btn btn-secondary ret-solver-table-apply" data-amount="${row.monthly_amount}">Apply</button>`
+        : '—';
+      return `<tr${selAttr}>
+        <td class="tabular-nums">${escapeHtml(String(row.target_success_pct))}%</td>
+        <td class="ret-solver-num tabular-nums">${escapeHtml(moText)}</td>
+        <td class="ret-solver-num tabular-nums">${escapeHtml(yrText)}</td>
+        <td class="ret-solver-num tabular-nums">${escapeHtml(oddsText)}</td>
+        <td class="ret-solver-num tabular-nums ${deltaCls}">${escapeHtml(deltaText)}</td>
+        <td class="ret-solver-num">${btnHtml}</td>
+      </tr>`;
+    }).join('');
+
+    tbody.querySelectorAll('.ret-solver-table-apply').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const amt = parseFloat(btn.dataset.amount);
+        if (!Number.isFinite(amt)) return;
+        applySolverInputs(
+          [{ el: document.getElementById('ret-spending'), value: Math.round(amt) }],
+          `${formatWholeMoney(amt, 'USD')}/mo spending`
+        );
+      });
+    });
+
+    renderRetirementSolverChart(data);
+  }
+
   async function submitRetirement(event) {
     event.preventDefault();
     const statusEl = document.getElementById('ret-status');
@@ -12429,11 +12960,13 @@
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      _clearSolverHighlights();
       statusEl.textContent = '✅ Projection updated.';
       statusEl.className = 'status-msg success';
       renderPeopleForm(data.people);
       if (data.rental_income_summary) renderRetirementRentalPanel(data.rental_income_summary, data);
       renderRetirementProjection(data);
+      loadRetirementSolver();
       loadRetirementStressTests();
       loadRetirementScenarios();
       const accountsData = await apiFetch(`${API}/retirement/accounts`);

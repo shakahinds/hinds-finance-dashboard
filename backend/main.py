@@ -849,6 +849,94 @@ class RetirementStressTestsOut(BaseModel):
     scenarios: list[StressTestScenarioOut]
 
 
+class SolverCurrentPersonOut(BaseModel):
+    name: str
+    current_age: int
+    planned_retirement_age: int
+    planned_retirement_year: int
+    life_expectancy: int
+    pre_medicare_health_monthly: float
+
+
+class SolverCurrentPlanOut(BaseModel):
+    retirement_spending_monthly: Optional[float] = None
+    success_pct: Optional[float] = None
+    base_success_pct: Optional[float] = None
+    ending_balance_real: float
+    household_retirement_year: int
+    people: list[SolverCurrentPersonOut]
+
+
+class SolverSafeSpendingOut(BaseModel):
+    target_success_pct: int
+    status: str
+    monthly_amount: Optional[float] = None
+    annual_amount: Optional[float] = None
+    achieved_success_pct: Optional[float] = None
+    delta_vs_current: Optional[float] = None
+
+
+class SolverSensitivityPointOut(BaseModel):
+    target_success_pct: int
+    status: str
+    monthly_amount: Optional[float] = None
+    annual_amount: Optional[float] = None
+    achieved_success_pct: Optional[float] = None
+    delta_vs_current: Optional[float] = None
+    is_selected_target: bool
+
+
+class SolverIndividualEarliestOut(BaseModel):
+    name: str
+    current_age: int
+    planned_age: int
+    life_expectancy: int
+    status: str
+    earliest_age: Optional[int] = None
+    earliest_year: Optional[int] = None
+    delta_years: Optional[int] = None
+    achieved_success_pct: Optional[float] = None
+
+
+class SolverJointPersonOut(BaseModel):
+    name: str
+    current_age: int
+    planned_age: int
+    earliest_age: int
+    delta_years: int
+
+
+class SolverJointEarliestOut(BaseModel):
+    status: str
+    earliest_year: Optional[int] = None
+    current_household_retirement_year: int
+    delta_years: Optional[int] = None
+    achieved_success_pct: Optional[float] = None
+    people: list[SolverJointPersonOut]
+
+
+class SolverEarliestRetirementOut(BaseModel):
+    individual_note: str
+    individual: list[SolverIndividualEarliestOut]
+    joint: Optional[SolverJointEarliestOut] = None
+
+
+class RetirementSolverOut(BaseModel):
+    target_success_pct: int
+    allowed_targets: list[int]
+    min_legacy_real: float
+    spending_step: int
+    mc_runs: int
+    drawdown_configured: bool
+    has_drawdown_years: bool
+    rsu_vests_preserved: bool
+    pre_medicare_health_active: bool
+    current_plan: SolverCurrentPlanOut
+    safe_spending: SolverSafeSpendingOut
+    sensitivity_curve: list[SolverSensitivityPointOut]
+    earliest_retirement: SolverEarliestRetirementOut
+
+
 class ScenarioPersonLeverIn(BaseModel):
     name: str
     retirement_age: int
@@ -8677,6 +8765,499 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
             trajectory=_to_stress_trajectory(base_rows),
         ),
         scenarios=scenarios,
+    )
+
+
+SOLVER_ALLOWED_TARGETS = (70, 75, 80, 85, 90, 95)
+SOLVER_SENSITIVITY_TIERS = (75, 80, 85, 90, 95)
+SOLVER_SPENDING_STEP = 50
+SOLVER_MAX_SPENDING_MONTHLY = 1_000_000
+SOLVER_MAX_SPENDING_STEPS = SOLVER_MAX_SPENDING_MONTHLY // SOLVER_SPENDING_STEP
+SOLVER_INDIVIDUAL_NOTE_MULTI = (
+    "Individual ages hold the other person's planned retirement age fixed and assume "
+    "the working spouse's salary covers household living expenses and employer health "
+    "coverage until they also retire. Pre-Medicare health insurance remains active "
+    "whenever a person retires before age 65, and all saved RSU vests stay intact."
+)
+SOLVER_INDIVIDUAL_NOTE_SINGLE = (
+    "Pre-Medicare health insurance remains active whenever retiring before age 65, "
+    "and all saved RSU vests stay intact."
+)
+
+
+def _unfreeze_projection_kwargs(frozen_kwargs: tuple) -> dict:
+    kwargs: dict = {}
+    for k, v in frozen_kwargs:
+        if k == "people":
+            kwargs[k] = [dict(person) for person in v]
+        elif k in ("pretax_by_person", "roth_by_person"):
+            kwargs[k] = dict(v)
+        elif k == "rsu_vests" and v is not None:
+            kwargs[k] = [tuple(item) for item in v]
+        elif k == "annual_inflations" and v is not None:
+            kwargs[k] = list(v)
+        else:
+            kwargs[k] = v
+    return kwargs
+
+
+def _generate_solver_paths(
+    years: int, mean_return_pct: float, volatility_pct: float
+) -> list[list[float]]:
+    if volatility_pct == 0.0:
+        return [[mean_return_pct] * years]
+    rng = random.Random(MONTE_CARLO_SEED)
+    return [
+        [rng.gauss(mean_return_pct, volatility_pct) for _ in range(years)]
+        for _ in range(MONTE_CARLO_RUNS)
+    ]
+
+
+def _eval_solver_success_pct(
+    candidate_kwargs: dict, paths: list[list[float]], min_legacy_real: float
+) -> float:
+    mc_runs = len(paths)
+    successes = 0
+    for returns in paths:
+        mc_rows = compute_projection(**candidate_kwargs, annual_returns=returns, mc_only=True)
+        if not any(sf for _, _, sf in mc_rows) and mc_rows[-1][1] >= min_legacy_real:
+            successes += 1
+    return round(100.0 * successes / mc_runs, 1)
+
+
+def _needed_successes(mc_runs: int, target_success_pct: int) -> int:
+    needed = max(0, min(mc_runs, math.ceil(mc_runs * (target_success_pct - 0.05) / 100.0)))
+    while needed > 0 and round(100.0 * (needed - 1) / mc_runs, 1) >= target_success_pct:
+        needed -= 1
+    while needed <= mc_runs and round(100.0 * needed / mc_runs, 1) < target_success_pct:
+        needed += 1
+    return needed
+
+
+def _eval_solver_meets_target(
+    candidate_kwargs: dict,
+    paths: list[list[float]],
+    min_legacy_real: float,
+    target_success_pct: int,
+) -> bool:
+    mc_runs = len(paths)
+    needed = _needed_successes(mc_runs, target_success_pct)
+    max_failures = mc_runs - needed
+    successes = 0
+    failures = 0
+    for returns in paths:
+        mc_rows = compute_projection(**candidate_kwargs, annual_returns=returns, mc_only=True)
+        if not any(sf for _, _, sf in mc_rows) and mc_rows[-1][1] >= min_legacy_real:
+            successes += 1
+            if successes >= needed:
+                return True
+        else:
+            failures += 1
+            if failures > max_failures:
+                return False
+    return successes >= needed
+
+
+def _has_drawdown_years(people: list[dict], this_year: int, years: int) -> bool:
+    cur_age = [this_year - p["birth_year"] for p in people]
+    for i in range(1, years + 1):
+        ages = [a + i for a in cur_age]
+        survivors = [k for k in range(len(people)) if ages[k] <= people[k]["life_expectancy"]]
+        if survivors and all(ages[k] > people[k]["retirement_age"] for k in survivors):
+            return True
+    return False
+
+
+def _solve_spending_tier(
+    eval_step,
+    known: dict[int, float],
+    tier: int,
+    initial_probe: int,
+) -> tuple[str, Optional[float], Optional[float], float]:
+    if 0 not in known:
+        known[0] = eval_step(0)
+    if known[0] < tier:
+        return "unreachable", None, None, known[0]
+
+    lo = 0
+    hi: Optional[int] = None
+    for s, pct in known.items():
+        if pct >= tier:
+            if s > lo:
+                lo = s
+        elif hi is None or s - 1 < hi:
+            hi = s - 1
+
+    if hi is None:
+        probe = min(max(lo * 2, initial_probe, 20), SOLVER_MAX_SPENDING_STEPS)
+        if probe <= lo:
+            hi = SOLVER_MAX_SPENDING_STEPS
+        while hi is None:
+            pct = known[probe] if probe in known else eval_step(probe)
+            known[probe] = pct
+            if pct >= tier:
+                lo = probe
+                if probe >= SOLVER_MAX_SPENDING_STEPS:
+                    hi = SOLVER_MAX_SPENDING_STEPS
+                else:
+                    probe = min(probe * 2, SOLVER_MAX_SPENDING_STEPS)
+            else:
+                hi = probe - 1
+
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        pct = known[mid] if mid in known else eval_step(mid)
+        known[mid] = pct
+        if pct >= tier:
+            lo = mid
+        else:
+            hi = mid - 1
+
+    monthly = float(lo * SOLVER_SPENDING_STEP)
+    return "ok", monthly, float(monthly * 12), known[lo]
+
+
+@lru_cache(maxsize=64)
+def _solve_spending_curve_cached(
+    frozen_kwargs: tuple,
+    years: int,
+    mean_return_pct: float,
+    volatility_pct: float,
+    min_legacy_real: float,
+    include_70: bool,
+) -> dict[int, tuple[str, Optional[float], Optional[float], float]]:
+    base_kwargs = _unfreeze_projection_kwargs(frozen_kwargs)
+    paths = _generate_solver_paths(years, mean_return_pct, volatility_pct)
+    known: dict[int, float] = {}
+    current_spending = base_kwargs.get("retirement_spending_monthly")
+    initial_probe = int(current_spending // SOLVER_SPENDING_STEP) if current_spending else 20
+
+    def eval_step(step: int) -> float:
+        cand = {
+            **base_kwargs,
+            "people": [dict(p) for p in base_kwargs["people"]],
+            "retirement_spending_monthly": float(step * SOLVER_SPENDING_STEP),
+        }
+        return _eval_solver_success_pct(cand, paths, min_legacy_real)
+
+    solve_order = (85, 75, 95, 80, 90, 70) if include_70 else (85, 75, 95, 80, 90)
+    results: dict[int, tuple[str, Optional[float], Optional[float], float]] = {}
+    for tier in solve_order:
+        results[tier] = _solve_spending_tier(eval_step, known, tier, initial_probe)
+    return results
+
+
+@lru_cache(maxsize=64)
+def _solve_earliest_and_current_cached(
+    frozen_kwargs: tuple,
+    years: int,
+    mean_return_pct: float,
+    volatility_pct: float,
+    min_legacy_real: float,
+    target_success_pct: int,
+) -> tuple[
+    Optional[float],
+    Optional[float],
+    list[tuple[str, Optional[int], Optional[int], Optional[int], Optional[float]]],
+    Optional[
+        tuple[
+            str, Optional[int], Optional[int], Optional[float], list[tuple[str, int, int, int, int]]
+        ]
+    ],
+]:
+    base_kwargs = _unfreeze_projection_kwargs(frozen_kwargs)
+    people = base_kwargs["people"]
+    this_year = base_kwargs["this_year"]
+    spending = base_kwargs.get("retirement_spending_monthly")
+    paths = _generate_solver_paths(years, mean_return_pct, volatility_pct)
+
+    if spending is None:
+        indiv_none = [("no_spending_goal", None, None, None, None) for _ in people]
+        joint_none = ("no_spending_goal", None, None, None, []) if len(people) >= 2 else None
+        return None, None, indiv_none, joint_none
+
+    base_success_pct = _eval_solver_success_pct(base_kwargs, paths, 0.0)
+    current_success_pct = (
+        base_success_pct
+        if min_legacy_real == 0.0
+        else _eval_solver_success_pct(base_kwargs, paths, min_legacy_real)
+    )
+
+    # Individual earliest retirement ages
+    indiv_results: list[
+        tuple[str, Optional[int], Optional[int], Optional[int], Optional[float]]
+    ] = []
+    for idx, person in enumerate(people):
+        cur_age = this_year - person["birth_year"]
+        planned_age = person["retirement_age"]
+        max_age = person["life_expectancy"] - 1
+        if cur_age > max_age:
+            indiv_results.append(("unreachable", None, None, None, None))
+            continue
+
+        def make_indiv_kwargs(age: int, _idx: int = idx) -> dict:
+            cand_people = [dict(p) for p in people]
+            cand_people[_idx]["retirement_age"] = age
+            return {**base_kwargs, "people": cand_people}
+
+        hi_kwargs = make_indiv_kwargs(max_age)
+        hi_pct = _eval_solver_success_pct(hi_kwargs, paths, min_legacy_real)
+        if hi_pct < target_success_pct:
+            indiv_results.append(("unreachable", None, None, None, hi_pct))
+            continue
+
+        lo, hi = cur_age, max_age
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if _eval_solver_meets_target(
+                make_indiv_kwargs(mid), paths, min_legacy_real, target_success_pct
+            ):
+                hi = mid
+            else:
+                lo = mid + 1
+
+        achieved = (
+            hi_pct
+            if lo == max_age
+            else _eval_solver_success_pct(make_indiv_kwargs(lo), paths, min_legacy_real)
+        )
+        indiv_results.append(("ok", lo, person["birth_year"] + lo, lo - planned_age, achieved))
+
+    # Joint / Retire together
+    joint_result: Optional[
+        tuple[
+            str, Optional[int], Optional[int], Optional[float], list[tuple[str, int, int, int, int]]
+        ]
+    ] = None
+    if len(people) >= 2:
+        cur_ages = [this_year - p["birth_year"] for p in people]
+        current_hh_ret_year = max(p["birth_year"] + p["retirement_age"] for p in people)
+        max_k = min(p["life_expectancy"] - 1 - cur_ages[j] for j, p in enumerate(people))
+        if max_k < 0:
+            joint_result = ("unreachable", None, None, None, [])
+        else:
+
+            def make_joint_kwargs(k: int) -> dict:
+                cand_people = [dict(p) for p in people]
+                for j in range(len(cand_people)):
+                    cand_people[j]["retirement_age"] = cur_ages[j] + k
+                return {**base_kwargs, "people": cand_people}
+
+            hi_pct = _eval_solver_success_pct(make_joint_kwargs(max_k), paths, min_legacy_real)
+            if hi_pct < target_success_pct:
+                joint_result = ("unreachable", None, None, hi_pct, [])
+            else:
+                lo, hi = 0, max_k
+                while lo < hi:
+                    mid = (lo + hi) // 2
+                    if _eval_solver_meets_target(
+                        make_joint_kwargs(mid), paths, min_legacy_real, target_success_pct
+                    ):
+                        hi = mid
+                    else:
+                        lo = mid + 1
+                achieved = (
+                    hi_pct
+                    if lo == max_k
+                    else _eval_solver_success_pct(make_joint_kwargs(lo), paths, min_legacy_real)
+                )
+                earliest_year = this_year + lo
+                joint_people = [
+                    (
+                        p["name"],
+                        cur_ages[j],
+                        p["retirement_age"],
+                        cur_ages[j] + lo,
+                        (cur_ages[j] + lo) - p["retirement_age"],
+                    )
+                    for j, p in enumerate(people)
+                ]
+                joint_result = (
+                    "ok",
+                    earliest_year,
+                    earliest_year - current_hh_ret_year,
+                    achieved,
+                    joint_people,
+                )
+
+    return base_success_pct, current_success_pct, indiv_results, joint_result
+
+
+@app.get("/api/retirement/solver", response_model=Optional[RetirementSolverOut])
+def get_retirement_solver(
+    target_success_pct: int = 85,
+    min_legacy_real: float = 0.0,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    if target_success_pct not in SOLVER_ALLOWED_TARGETS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"target_success_pct must be one of {list(SOLVER_ALLOWED_TARGETS)}",
+        )
+    if not math.isfinite(min_legacy_real) or min_legacy_real < 0.0:
+        raise HTTPException(
+            status_code=400,
+            detail="min_legacy_real must be a finite number >= 0",
+        )
+
+    row = conn.execute("SELECT * FROM retirement_assumptions ORDER BY id DESC LIMIT 1").fetchone()
+    people = _load_people(conn)
+    if row is None or not people:
+        return None
+
+    inputs = _prepare_retirement_projection_inputs(row_to_dict(row), people, conn)
+    household = inputs["household"]
+    spending = inputs["spending"]
+    this_year = inputs["this_year"]
+    projection_kwargs = inputs["projection_kwargs"]
+    mean_return_pct = household["annual_return_pct"]
+    volatility_pct = household["return_volatility_pct"]
+    mc_runs = 1 if volatility_pct == 0.0 else MONTE_CARLO_RUNS
+
+    base_rows = compute_projection(**projection_kwargs)
+    years = len(base_rows) - 1
+    has_drawdown_years = _has_drawdown_years(people, this_year, years)
+    frozen_kwargs = _freeze_projection_value(projection_kwargs)
+
+    # Current plan evaluations + earliest retirement
+    base_success_pct, current_success_pct, indiv_raw, joint_raw = (
+        _solve_earliest_and_current_cached(
+            frozen_kwargs,
+            years,
+            mean_return_pct,
+            volatility_pct,
+            float(min_legacy_real),
+            target_success_pct,
+        )
+    )
+
+    # Max safe spending & sensitivity curve
+    if not has_drawdown_years:
+        safe_spending = SolverSafeSpendingOut(
+            target_success_pct=target_success_pct,
+            status="no_drawdown_years",
+        )
+        sensitivity_curve = [
+            SolverSensitivityPointOut(
+                target_success_pct=tier,
+                status="no_drawdown_years",
+                is_selected_target=(tier == target_success_pct),
+            )
+            for tier in SOLVER_SENSITIVITY_TIERS
+        ]
+    else:
+        tier_map = _solve_spending_curve_cached(
+            frozen_kwargs,
+            years,
+            mean_return_pct,
+            volatility_pct,
+            float(min_legacy_real),
+            include_70=(target_success_pct == 70),
+        )
+
+        def _delta(monthly: Optional[float]) -> Optional[float]:
+            if monthly is None or spending is None:
+                return None
+            return round(monthly - spending, 2)
+
+        s_status, s_monthly, s_annual, s_achieved = tier_map[target_success_pct]
+        safe_spending = SolverSafeSpendingOut(
+            target_success_pct=target_success_pct,
+            status=s_status,
+            monthly_amount=s_monthly,
+            annual_amount=s_annual,
+            achieved_success_pct=s_achieved,
+            delta_vs_current=_delta(s_monthly),
+        )
+        sensitivity_curve = []
+        for tier in SOLVER_SENSITIVITY_TIERS:
+            t_status, t_monthly, t_annual, t_achieved = tier_map[tier]
+            sensitivity_curve.append(
+                SolverSensitivityPointOut(
+                    target_success_pct=tier,
+                    status=t_status,
+                    monthly_amount=t_monthly,
+                    annual_amount=t_annual,
+                    achieved_success_pct=t_achieved,
+                    delta_vs_current=_delta(t_monthly),
+                    is_selected_target=(tier == target_success_pct),
+                )
+            )
+
+    current_hh_ret_year = max(p["birth_year"] + p["retirement_age"] for p in people)
+    current_people_out = [
+        SolverCurrentPersonOut(
+            name=p["name"],
+            current_age=this_year - p["birth_year"],
+            planned_retirement_age=p["retirement_age"],
+            planned_retirement_year=p["birth_year"] + p["retirement_age"],
+            life_expectancy=p["life_expectancy"],
+            pre_medicare_health_monthly=p["pre_medicare_health_monthly"],
+        )
+        for p in people
+    ]
+    individual_out = [
+        SolverIndividualEarliestOut(
+            name=p["name"],
+            current_age=this_year - p["birth_year"],
+            planned_age=p["retirement_age"],
+            life_expectancy=p["life_expectancy"],
+            status=raw[0],
+            earliest_age=raw[1],
+            earliest_year=raw[2],
+            delta_years=raw[3],
+            achieved_success_pct=raw[4],
+        )
+        for p, raw in zip(people, indiv_raw)
+    ]
+    joint_out: Optional[SolverJointEarliestOut] = None
+    if joint_raw is not None:
+        j_status, j_year, j_delta, j_achieved, j_people = joint_raw
+        joint_out = SolverJointEarliestOut(
+            status=j_status,
+            earliest_year=j_year,
+            current_household_retirement_year=current_hh_ret_year,
+            delta_years=j_delta,
+            achieved_success_pct=j_achieved,
+            people=[
+                SolverJointPersonOut(
+                    name=jp[0],
+                    current_age=jp[1],
+                    planned_age=jp[2],
+                    earliest_age=jp[3],
+                    delta_years=jp[4],
+                )
+                for jp in j_people
+            ],
+        )
+
+    return RetirementSolverOut(
+        target_success_pct=target_success_pct,
+        allowed_targets=list(SOLVER_ALLOWED_TARGETS),
+        min_legacy_real=float(min_legacy_real),
+        spending_step=SOLVER_SPENDING_STEP,
+        mc_runs=mc_runs,
+        drawdown_configured=(spending is not None),
+        has_drawdown_years=has_drawdown_years,
+        rsu_vests_preserved=True,
+        pre_medicare_health_active=any(p["pre_medicare_health_monthly"] > 0 for p in people),
+        current_plan=SolverCurrentPlanOut(
+            retirement_spending_monthly=spending,
+            success_pct=current_success_pct,
+            base_success_pct=base_success_pct,
+            ending_balance_real=base_rows[-1]["balance_real"],
+            household_retirement_year=current_hh_ret_year,
+            people=current_people_out,
+        ),
+        safe_spending=safe_spending,
+        sensitivity_curve=sensitivity_curve,
+        earliest_retirement=SolverEarliestRetirementOut(
+            individual_note=(
+                SOLVER_INDIVIDUAL_NOTE_MULTI if len(people) >= 2 else SOLVER_INDIVIDUAL_NOTE_SINGLE
+            ),
+            individual=individual_out,
+            joint=joint_out,
+        ),
     )
 
 
