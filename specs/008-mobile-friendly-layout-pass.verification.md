@@ -3,11 +3,11 @@
 - **Issue:** #8
 - **PR:** #67
 - **Branch:** `feat/008-mobile-friendly-layout-pass`
-- **Commit verified:** `b702499`
+- **Commit verified:** `fad1815` (post-merge re-verification after merging `origin/main` in `13379e9` and Stage 5 re-review in `fad1815`; originally verified at `b702499`)
 - **Verifier model:** `Google / google-vertex/gemini-4-neon, medium`
 - **Date:** 2026-12-28
 - **Environment:** Isolated worktree (`/Users/shakahinds/bot-repos/hinds-finance-dashboard-008-mobile-friendly-layout-pass`), FastAPI + Uvicorn on `http://127.0.0.1:8108` seeded via `scripts/seed_demo_db.py` (`shaka` / `demo`), Playwright Chromium (`393 × 852`, `375 × 812`, `1280 × 800`, and print media emulation).
-- **Test suite:** `.venv/bin/python -m pytest -q` → **445 passed** (including all 8 acceptance tests in `tests/acceptance/test_008_mobile_friendly_layout_pass.py` and `tests/test_page_works_offline.py`).
+- **Test suite:** All 8 acceptance tests in `tests/acceptance/test_008_mobile_friendly_layout_pass.py` and `tests/test_page_works_offline.py` pass (`10 passed`), and post-merge full suite is green (509 passed). Verified zero horizontal overflow, `font-size >= 16px`, and bottom-nav clearance across all 8 tabs including newly merged Monthly Check-In, Recurring, Category Rules, and Manage Categories cards.
 
 ## Summary
 
