@@ -157,3 +157,45 @@ def test_exact_monthly_division_does_not_round_up_payoff_months(client):
     assert d["observed_monthly_reduction"] == 600.0
     assert d["months_to_payoff"] == 30
     assert d["estimated_payoff_month"] == "2028-10"
+
+
+def test_sub_cent_values_rejected_and_auto_spending_avoids_zero_division(client):
+    c_1 = _shift_month(_current_month(), -1)
+    checking_id = _create_account(client, "Checking", "checking")
+    loan_id = _create_account(client, "Auto Loan", "loan")
+    _save_snapshot(client, checking_id, c_1, 1000.0)
+
+    # Sub-cent override values round to $0.00 and must be rejected with 422.
+    r_ef = client.patch(
+        "/api/networth/trackers/settings",
+        json={"monthly_spending_override": 0.001},
+    )
+    assert r_ef.status_code == 422, r_ef.text
+
+    r_debt = client.put(
+        f"/api/networth/trackers/debts/{loan_id}",
+        json={"apr_pct": 5.0, "monthly_payment": 0.001},
+    )
+    assert r_debt.status_code == 422, r_debt.text
+
+    # Sub-cent average spending must become None ("no_baseline"), never 0.0 (ZeroDivisionError).
+    tx = client.post(
+        "/api/transactions",
+        json={
+            "account_id": checking_id,
+            "date": f"{c_1}-10",
+            "description": "Tiny Rounding Adjustment",
+            "amount": -0.001,
+            "category": "Shopping",
+        },
+    )
+    assert tx.status_code in (200, 201), tx.text
+
+    resp = client.get("/api/networth/trackers")
+    assert resp.status_code == 200, resp.text
+    ef = resp.json()["emergency_fund"]
+    assert ef["auto_monthly_spending"] is None
+    assert ef["effective_monthly_spending"] is None
+    assert ef["spending_source"] == "none"
+    assert ef["status"] == "no_baseline"
+    assert ef["months_of_runway"] is None

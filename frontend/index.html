@@ -2001,6 +2001,7 @@
       if (idx !== -1) accounts[idx] = updated;
       renderAccountSelects();
       renderManageAccounts();
+      loadNetWorthTrackers();
       showToast(`✅ Account "${updated.name}" updated`);
     } catch (e) { /* toast already shown (includes backend error message) */ }
   }
@@ -2015,6 +2016,7 @@
       accounts = accounts.filter(a => a.id !== accountId);
       renderAccountSelects();
       renderManageAccounts();
+      loadNetWorthTrackers();
       showToast('✅ Account deleted');
     } catch (e) { /* toast already shown */ }
   }
@@ -2096,7 +2098,10 @@
       accounts.push(account);
       renderAccountSelects();
       renderManageAccounts();
-      if (prefix === 'nw') document.getElementById('nw-account').value = account.id;
+      if (prefix === 'nw') {
+        document.getElementById('nw-account').value = account.id;
+        loadNetWorthTrackers();
+      }
       document.getElementById(`${prefix}-new-account-name`).value = '';
       document.getElementById(`${prefix}-new-account`).classList.remove('active');
       showToast(`✅ Account "${account.name}" created`);
@@ -4091,8 +4096,8 @@
     event.preventDefault();
     const raw = (document.getElementById('ef-spending-override').value || '').trim();
     const val = Number(raw);
-    if (!raw || !Number.isFinite(val) || val <= 0) {
-      showEfOverrideError('Enter a monthly spending amount greater than 0.');
+    if (!raw || !Number.isFinite(val) || val < 0.01) {
+      showEfOverrideError('Enter a monthly spending amount of at least $0.01.');
       return;
     }
     showEfOverrideError('');
@@ -4361,8 +4366,8 @@
       showDebtOverrideError(accountId, 'APR must be between 0 and 100.');
       return;
     }
-    if (pmt <= 0) {
-      showDebtOverrideError(accountId, 'Monthly payment must be greater than 0.');
+    if (pmt < 0.01) {
+      showDebtOverrideError(accountId, 'Monthly payment must be at least $0.01.');
       return;
     }
     showDebtOverrideError(accountId, '');

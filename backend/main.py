@@ -5421,7 +5421,8 @@ def _compute_emergency_fund(
     auto_months_used = len(by_month)
     if auto_months_used > 0:
         raw_avg = sum(sum(cats.values()) for cats in by_month.values()) / auto_months_used
-        auto_monthly_spending: Optional[float] = _cents(raw_avg) if raw_avg > 0 else None
+        avg_clean = _cents(raw_avg)
+        auto_monthly_spending: Optional[float] = avg_clean if avg_clean > 0 else None
     else:
         auto_monthly_spending = None
 
@@ -5685,10 +5686,10 @@ def patch_networth_tracker_settings(
     if "monthly_spending_override" in fields:
         val = payload.monthly_spending_override
         if val is not None:
-            if not math.isfinite(val) or val <= 0:
+            if not math.isfinite(val) or _cents(val) <= 0:
                 raise HTTPException(
                     status_code=422,
-                    detail="monthly_spending_override must be a finite number greater than 0",
+                    detail="monthly_spending_override must be a finite number at least $0.01",
                 )
             manual_override = _cents(val)
         else:
@@ -5781,10 +5782,10 @@ def put_debt_paydown_override(
             status_code=422,
             detail="apr_pct must be a finite number between 0 and 100",
         )
-    if not math.isfinite(pmt) or pmt <= 0:
+    if not math.isfinite(pmt) or _cents(pmt) <= 0:
         raise HTTPException(
             status_code=422,
-            detail="monthly_payment must be a finite number greater than 0",
+            detail="monthly_payment must be a finite number at least $0.01",
         )
 
     apr_clean = round(apr, 4) + 0.0
