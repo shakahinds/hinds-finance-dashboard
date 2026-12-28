@@ -77,12 +77,13 @@
 
   .card {
     background: var(--card); border-radius: var(--radius); padding: 1.5rem;
-    box-shadow: var(--shadow); margin-bottom: 1.5rem;
+    box-shadow: var(--shadow); margin-bottom: 1.5rem; min-width: 0;
   }
   .card h2 { font-size: 1.1rem; margin-bottom: 1rem; }
   .card h3 { font-size: 0.95rem; margin-bottom: 0.5rem; color: var(--muted); }
 
   .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+  .grid-2 > * { min-width: 0; }
   @media (max-width: 760px) { .grid-2 { grid-template-columns: 1fr; } }
 
   label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 0.25rem; margin-top: 0.75rem; }
@@ -105,6 +106,7 @@
   .btn-link { background: none; border: none; color: var(--accent); font-size: 0.85rem; cursor: pointer; margin-top: 0.5rem; }
 
   .form-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 1rem; }
+  .form-row > * { min-width: 0; }
   @media (max-width: 600px) { .form-row { grid-template-columns: 1fr; } }
 
   .inline-fields { display: none; border-top: 1px dashed var(--border); margin-top: 1rem; padding-top: 1rem; }
@@ -116,7 +118,27 @@
   tbody tr:hover { background: var(--bg); }
   .amount-neg { color: var(--bad); }
   .amount-pos { color: var(--good); }
-  .table-scroll { max-height: 420px; overflow-x: auto; overflow-y: auto; }
+  .table-scroll { max-height: 420px; overflow-x: auto; overflow-y: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
+  .mobile-scroll-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
+  .chart-scroll-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+  .chart-scroll-inner { position: relative; width: 100%; }
+  .chart-scroll-wrap::-webkit-scrollbar,
+  .mobile-scroll-wrap::-webkit-scrollbar { height: 8px; }
+  .chart-scroll-wrap::-webkit-scrollbar-thumb,
+  .mobile-scroll-wrap::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+  #tx-mobile-sort-bar { display: none; }
+  .mobile-bottom-nav { display: none; }
+  .mobile-more-backdrop {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0, 0, 0, 0.55); z-index: 45;
+  }
+  .mobile-more-sheet {
+    display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+    background: var(--card); border-top: 1px solid var(--border);
+    border-radius: 18px 18px 0 0;
+    padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.45);
+  }
 
   /* ── Spending: Transactions ledger ── */
   .tx-filters {
@@ -504,7 +526,7 @@
     .checkin-table th, .checkin-table td { padding: 0.45rem 0.45rem; }
   }
 
-  .ret-people { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; }
+  .ret-people { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 1rem; }
   .ret-person { background: var(--bg); border-radius: 12px; padding: 1rem; }
   .ret-person h4 { margin: 0 0 0.5rem; display: flex; justify-content: space-between; align-items: center; }
   .ret-person .form-row { gap: 0 0.6rem; }
@@ -518,7 +540,7 @@
   .ret-year-table td, .ret-year-table th { white-space: nowrap; text-align: right; font-size: 0.8rem; padding: 0.4rem 0.4rem; }
   .ret-year-table th { white-space: normal; vertical-align: bottom; line-height: 1.2; font-size: 0.68rem; letter-spacing: 0; }
   .ret-year-table td:last-child { white-space: normal; min-width: 5.5rem; }
-  .ret-table-wrap { overflow-x: auto; margin-top: 0.75rem; }
+  .ret-table-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; margin-top: 0.75rem; }
   /* macOS hides overlay scrollbars; keep one visible when the table is wider than the card. */
   .ret-table-wrap::-webkit-scrollbar { height: 10px; }
   .ret-table-wrap::-webkit-scrollbar-thumb { background: var(--border); border-radius: 5px; }
@@ -593,7 +615,7 @@
   .cf-bad { color: var(--bad); }
   .cf-muted { color: var(--muted); }
   .cf-chart { position: relative; margin-top: 1.25rem; }
-  .cf-table-wrap { overflow-x: auto; margin-top: 1.25rem; }
+  .cf-table-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; margin-top: 1.25rem; }
   .cf-table th, .cf-table td { white-space: nowrap; text-align: right; }
   .cf-table th:first-child, .cf-table td:first-child { text-align: left; }
   .cf-table tr.cf-chosen td { background: rgba(52,152,219,0.15); font-weight: 600; }
@@ -611,7 +633,7 @@
   .cf-cat-share { color: var(--muted); }
   .cf-bar-track { height: 8px; border-radius: 4px; background: var(--bg); overflow: hidden; }
   .cf-bar-fill { display: block; height: 100%; background: var(--accent); }
-  .cf-detail { background: var(--bg); border-radius: 10px; padding: 0.6rem 0.75rem; margin: 0.4rem 0 0.6rem; overflow-x: auto; font-size: 0.85rem; }
+  .cf-detail { background: var(--bg); border-radius: 10px; padding: 0.6rem 0.75rem; margin: 0.4rem 0 0.6rem; overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; font-size: 0.85rem; }
   .cf-detail table { font-size: 0.82rem; }
   .cf-detail th, .cf-detail td { padding: 0.4rem 0.4rem; }
   .cf-detail td.cf-num, .cf-detail th.cf-num { text-align: right; white-space: nowrap; }
@@ -707,7 +729,7 @@
   .nw-group-totals { display: flex; align-items: baseline; gap: 0.65rem; flex-wrap: wrap; justify-content: flex-end; text-align: right; }
   .nw-group-total { font-weight: 700; font-size: 0.92rem; white-space: nowrap; }
   .nw-group-change { font-size: 0.82rem; font-weight: 600; white-space: nowrap; }
-  .nw-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .nw-table-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
   .nw-acct-table th, .nw-acct-table td { padding: 0.55rem 0.5rem; }
   .nw-acct-table th.nw-num, .nw-acct-table td.nw-num { text-align: right; white-space: nowrap; }
   .nw-acct-name { font-weight: 500; }
@@ -930,7 +952,7 @@
     color: var(--text); border-radius: 10px; padding: 0.6rem 0.85rem;
     margin-bottom: 0.75rem; font-size: 0.86rem; line-height: 1.4;
   }
-  .ret-income-chart-wrap { position: relative; width: 100%; overflow: hidden; }
+  .ret-income-chart-wrap { position: relative; width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .ret-income-chart-wrap canvas { max-width: 100%; display: block; }
   @media (max-width: 600px) {
     .ret-seg-btn { padding: 0.35rem 0.55rem; font-size: 0.78rem; }
@@ -951,7 +973,7 @@
   .ret-stress-sub { font-size: 0.78rem; color: var(--muted); margin-top: 0.12rem; }
   .ret-stress-guardrail-badge { display: inline-block; margin-top: 0.2rem; padding: 0.1rem 0.45rem; border-radius: 999px; font-size: 0.72rem; font-weight: 600; background: rgba(255, 159, 10, 0.18); color: #ff9f0a; border: 1px solid rgba(255, 159, 10, 0.45); }
   .ret-stress-chart-title { font-size: 0.95rem; font-weight: 600; margin: 1.1rem 0 0.5rem; }
-  .ret-stress-chart-wrap { position: relative; width: 100%; overflow: hidden; }
+  .ret-stress-chart-wrap { position: relative; width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .ret-stress-chart-wrap canvas { max-width: 100%; display: block; }
 
   /* ── Backup & Printable Plan Report ── */
@@ -977,7 +999,7 @@
     font-size: 0.88rem; color: var(--muted); margin: 1rem 0 0.45rem;
     text-transform: uppercase; letter-spacing: 0.03em;
   }
-  .report-table-wrap { overflow-x: auto; max-width: 100%; }
+  .report-table-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
   .report-table-wrap table { min-width: 0; }
   .report-table-wrap th, .report-table-wrap td { padding: 0.5rem 0.5rem; }
   .report-num { text-align: right; white-space: nowrap; }
@@ -1022,6 +1044,219 @@
     .report-card-header { flex-direction: column; align-items: flex-start; }
   }
 
+  /* ── Mobile layout (< 640px) ── */
+  @media (max-width: 639px) {
+    .dash-header { padding: 0.65rem 1rem; gap: 0.5rem; flex-wrap: nowrap; }
+    .dash-header h1 { font-size: 1.05rem; white-space: nowrap; }
+    .dash-header .tabs { display: none; }
+    .dash-body { padding: 0.9rem 0.9rem calc(5.5rem + env(safe-area-inset-bottom, 0px)); }
+    .card { min-width: 0; padding: 1rem; }
+    .form-row { grid-template-columns: 1fr; }
+    .cf-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cf-figure .value { font-size: 1.1rem; }
+    .cf-cat-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) auto 2.5rem; gap: 0.4rem; min-height: 44px; }
+    .cf-cat-row.cf-no-share { grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) auto; }
+    .nw-toolbar { flex-direction: column; align-items: stretch; gap: 0.6rem; }
+    .nw-toolbar-range { min-width: 0; width: 100%; }
+    .nw-custom-range { grid-template-columns: 1fr; gap: 0.5rem 0; flex: none; }
+    .nw-group-header { flex-wrap: wrap; min-height: 44px; }
+    .nw-group-totals { width: 100%; justify-content: space-between; padding-left: 1.35rem; }
+    .nw-tracker-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .nw-debt-item-balwrap { text-align: left; }
+    .nw-override-field { flex: 1 1 100%; }
+    .report-metrics-grid { grid-template-columns: 1fr; }
+    .report-card-header { flex-direction: column; align-items: flex-start; }
+    .ret-income-controls { width: 100%; }
+    .ret-seg-group { flex-wrap: wrap; max-width: 100%; }
+    .ret-seg-btn { padding: 0.45rem 0.65rem; font-size: 0.8rem; min-height: 44px; }
+
+    /* Bottom tab bar + More sheet */
+    .mobile-bottom-nav {
+      display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+      background: var(--card); border-top: 1px solid var(--border);
+      padding: 0.25rem 0.25rem calc(0.25rem + env(safe-area-inset-bottom, 0px));
+      gap: 0.15rem;
+    }
+    .mobile-more-backdrop:not([hidden]) { display: block; }
+    .mobile-more-sheet:not([hidden]) { display: block; }
+    .mobile-nav-btn {
+      flex: 1; min-width: 0; min-height: 52px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 0.2rem; background: none; border: none; border-radius: 10px;
+      color: var(--muted); font-size: 0.7rem; font-weight: 600; cursor: pointer;
+      padding: 0.3rem 0.15rem; position: relative; transition: color 0.15s, background 0.15s;
+    }
+    .mobile-nav-btn.active { color: var(--accent); background: rgba(52, 152, 219, 0.12); }
+    .mobile-nav-btn svg { width: 20px; height: 20px; flex-shrink: 0; }
+    .mobile-sheet-header {
+      display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;
+    }
+    .mobile-sheet-header h2 { font-size: 1.05rem; margin: 0; }
+    .mobile-sheet-close {
+      min-width: 44px; min-height: 44px;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 10px; font-size: 1.1rem; cursor: pointer;
+    }
+    .mobile-sheet-list { display: flex; flex-direction: column; gap: 0.4rem; }
+    .mobile-sheet-item {
+      width: 100%; min-height: 48px;
+      display: flex; align-items: center; gap: 0.75rem;
+      padding: 0.65rem 0.9rem; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 12px;
+      font-size: 0.95rem; font-weight: 600; cursor: pointer; text-align: left;
+    }
+    .mobile-sheet-item.active {
+      border-color: var(--accent); color: var(--accent); background: rgba(52, 152, 219, 0.12);
+    }
+    .mobile-sheet-item svg { width: 20px; height: 20px; flex-shrink: 0; }
+
+    /* Raise toast above bottom tab bar */
+    .toast {
+      bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+      max-width: calc(100vw - 2rem); width: max-content; text-align: center;
+    }
+
+    /* Prevent iOS auto-zoom and enforce 44px touch targets */
+    input[type=text], input[type=number], input[type=month], input[type=date],
+    input[type=password], input[type=file], select, textarea {
+      font-size: 16px !important; min-height: 44px;
+    }
+    #budget-month, #re-value, #rental-year, .cf-picker {
+      width: 100%; max-width: 100% !important;
+    }
+    .btn, .mobile-nav-btn, .mobile-sheet-item, .mobile-sheet-close,
+    .nw-group-header, .nw-tracker-btn, .ret-seg-btn, .cf-cat-row,
+    .tx-actions .btn, .tx-pagination-btns .btn {
+      min-height: 44px;
+    }
+    .tx-actions .btn, .tx-pagination-btns .btn { padding: 0.55rem 0.95rem; }
+
+    /* Horizontal scroll widths for wide charts */
+    .chart-scroll-inner.chart-scroll-wide { min-width: 600px; }
+    .chart-scroll-inner.chart-scroll-wide-lg { min-width: 620px; }
+
+    /* Lift inner vertical scroll cap on stacked card tables */
+    .mobile-cards-scroll, .nw-table-wrap:has(.mobile-cards-table) {
+      max-height: none; overflow-x: visible; overflow-y: visible;
+    }
+
+    /* Shared stacked card pattern for dense tables */
+    .mobile-cards-table, .mobile-cards-table tbody { display: block; width: 100%; }
+    .mobile-cards-table thead { display: none; }
+    .mobile-cards-table tbody tr {
+      display: block; background: var(--bg); border: 1px solid var(--border);
+      border-radius: 12px; padding: 0.85rem; margin-bottom: 0.65rem;
+    }
+    .mobile-cards-table tbody tr:hover { background: var(--bg); }
+    .mobile-cards-table tbody tr:last-child { margin-bottom: 0; }
+    .mobile-cards-table tbody tr td {
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 0.75rem; padding: 0.35rem 0;
+      border-bottom: 1px solid rgba(56, 56, 58, 0.45);
+      text-align: left; white-space: normal; min-width: 0;
+    }
+    .mobile-cards-table tbody tr td:last-child { border-bottom: none; padding-bottom: 0; }
+    .mobile-cards-table tbody tr td[data-label]::before {
+      content: attr(data-label); color: var(--muted);
+      font-size: 0.72rem; font-weight: 600; text-transform: uppercase;
+      letter-spacing: 0.03em; flex-shrink: 0;
+    }
+    .mobile-cards-table tbody tr:has(td[colspan]) {
+      background: transparent; border: none; padding: 0; margin: 0;
+    }
+    .mobile-cards-table tbody tr td[colspan] {
+      display: block; border-bottom: none; padding: 1rem 0.5rem; text-align: center;
+    }
+    .mobile-cards-table tbody tr td[colspan]::before,
+    .mobile-cards-table tbody tr td.empty-state::before,
+    .mobile-cards-table tbody tr td.tx-error-cell::before {
+      content: none; display: none;
+    }
+
+    /* Transactions mobile sort bar & cards */
+    #tx-mobile-sort-bar {
+      display: flex; gap: 0.5rem; align-items: flex-end; margin-bottom: 0.75rem;
+    }
+    #tx-mobile-sort-bar .tx-mobile-sort-field { flex: 1; min-width: 0; }
+    #tx-mobile-sort-bar .tx-mobile-sort-field label { margin-top: 0; }
+    #tx-mobile-sort-dir { margin-top: 0; white-space: nowrap; flex-shrink: 0; }
+    #transactions-table tbody tr {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0.25rem 0.75rem; align-items: baseline;
+    }
+    #transactions-table tbody tr:has(td[colspan]) { display: block; }
+    #transactions-table tbody tr td.tx-cell-desc {
+      grid-column: 1; grid-row: 1; font-weight: 600; overflow-wrap: anywhere;
+      border-bottom: none; padding: 0; display: block;
+    }
+    #transactions-table tbody tr td.tx-cell-desc::before { content: none; display: none; }
+    #transactions-table tbody tr td.tx-cell-amt {
+      grid-column: 2; grid-row: 1; font-weight: 700; text-align: right;
+      white-space: nowrap; border-bottom: none; padding: 0; display: block;
+    }
+    #transactions-table tbody tr td.tx-cell-amt::before { content: none; display: none; }
+    #transactions-table tbody tr td.tx-cell-date {
+      grid-column: 1 / -1; grid-row: 2; padding: 0.2rem 0;
+      font-size: 0.85rem; color: var(--muted); border-bottom: none;
+    }
+    #transactions-table tbody tr td.tx-cell-acct {
+      grid-column: 1 / -1; grid-row: 3; padding: 0.2rem 0 0.4rem;
+      font-size: 0.85rem;
+    }
+    #transactions-table tbody tr td.tx-cell-cat {
+      grid-column: 1 / -1; grid-row: 4;
+      display: flex; flex-direction: column; align-items: stretch; gap: 0.25rem;
+      border-bottom: none; padding: 0.45rem 0 0;
+    }
+    #transactions-table td select {
+      width: 100%; min-width: 0; min-height: 44px; font-size: 16px;
+    }
+
+    /* Net Worth Accounts cards */
+    .nw-acct-table tbody tr td:first-child {
+      display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem;
+    }
+    .nw-acct-table tbody tr td:first-child::before { content: none; display: none; }
+    .nw-acct-meta { margin-left: 0; display: block; }
+    .nw-acct-table tbody tr td.nw-num { text-align: right; white-space: normal; }
+
+    /* Manage Accounts cards */
+    #manage-accounts-table tbody tr td {
+      flex-direction: column; align-items: stretch; gap: 0.25rem;
+      border-bottom: none; padding: 0.35rem 0;
+    }
+    #manage-accounts-table tbody tr td.acct-actions-cell {
+      flex-direction: row; gap: 0.5rem; margin-top: 0.35rem;
+      padding-top: 0.5rem; border-top: 1px solid var(--border);
+    }
+    #manage-accounts-table tbody tr td.acct-actions-cell::before { content: none; display: none; }
+    #manage-accounts-table .btn-link {
+      flex: 1; min-height: 44px; margin-top: 0; padding: 0.5rem 0.75rem;
+      border-radius: 10px; border: 1px solid var(--border); background: var(--card);
+      font-weight: 600; font-size: 0.9rem;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+
+    /* Budget cards */
+    #budget-table tbody tr.budget-row.over { border-color: rgba(255, 69, 58, 0.55); }
+    #budget-table tbody tr td:first-child {
+      display: block; font-weight: 600; font-size: 1rem;
+      padding-top: 0; border-bottom: none;
+    }
+    #budget-table tbody tr td:first-child::before { content: none; display: none; }
+    #budget-table tbody tr td.budget-progress-cell {
+      flex-direction: column; align-items: stretch; gap: 0.3rem;
+    }
+    #budget-table .budget-amount-input {
+      width: 100%; max-width: 180px; min-height: 44px; font-size: 16px;
+    }
+    #budget-table .progress-track { height: 12px; width: 100%; margin-top: 0; }
+  }
+  @media (max-width: 420px) {
+    .nw-tracker-kpi-grid { grid-template-columns: 1fr; }
+  }
+
   /* ── Print stylesheet ── */
   @media print {
     @page { margin: 0.6in; }
@@ -1033,7 +1268,9 @@
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
-    .dash-header, .pin-overlay, .rules-modal-overlay, .tx-similar-banner, .toast, .idle-warning, .no-print, .tab-page:not(#tab-backup) {
+    .dash-header, .pin-overlay, .rules-modal-overlay, .tx-similar-banner, .toast, .idle-warning, .no-print, .tab-page:not(#tab-backup),
+    #mobile-bottom-nav, #mobile-more-sheet, #mobile-more-backdrop,
+    .mobile-bottom-nav, .mobile-more-sheet, .mobile-more-backdrop {
       display: none !important;
     }
     #tab-backup { display: block !important; }
@@ -1343,12 +1580,14 @@
 
           <div class="import-review" id="csv-review">
             <h3>Review detected accounts — confirm each file before importing</h3>
-            <table>
-              <thead>
-                <tr><th>File</th><th>Preview</th><th style="width:30%;">Account</th></tr>
-              </thead>
-              <tbody id="csv-review-tbody"></tbody>
-            </table>
+            <div class="mobile-scroll-wrap">
+              <table>
+                <thead>
+                  <tr><th>File</th><th>Preview</th><th style="width:30%;">Account</th></tr>
+                </thead>
+                <tbody id="csv-review-tbody"></tbody>
+              </table>
+            </div>
             <button type="button" class="btn" id="csv-import-all-btn" disabled onclick="runConfirmedImport('csv')">Import All</button>
           </div>
 
@@ -1369,7 +1608,7 @@
         <div id="cf-content" hidden>
           <h3 id="cf-month-title" class="cf-month-title"></h3>
           <div class="cf-figures" id="cf-figures"></div>
-          <div class="cf-chart"><canvas id="cashflow-bar-chart" height="260"></canvas></div>
+          <div class="cf-chart chart-scroll-wrap"><div class="chart-scroll-inner chart-scroll-wide"><canvas id="cashflow-bar-chart" height="260"></canvas></div></div>
           <div class="cf-table-wrap">
             <table class="cf-table">
               <thead>
@@ -1438,7 +1677,7 @@
 
       <div class="card">
         <h2>📊 By Account</h2>
-        <canvas id="account-bar-chart" height="260"></canvas>
+        <div class="chart-scroll-wrap"><div class="chart-scroll-inner"><canvas id="account-bar-chart" height="260"></canvas></div></div>
       </div>
 
       <div class="card" id="transactions-card">
@@ -1525,8 +1764,21 @@
           </div>
           <div class="tx-similar-preview" id="tx-similar-preview"></div>
         </div>
-        <div class="table-scroll">
-          <table id="transactions-table">
+        <div id="tx-mobile-sort-bar">
+          <div class="tx-mobile-sort-field">
+            <label for="tx-mobile-sort">Sort by</label>
+            <select id="tx-mobile-sort">
+              <option value="date">Date</option>
+              <option value="description">Description</option>
+              <option value="account">Account</option>
+              <option value="amount">Amount</option>
+              <option value="category">Category</option>
+            </select>
+          </div>
+          <button type="button" class="btn secondary" id="tx-mobile-sort-dir">↓ Desc</button>
+        </div>
+        <div class="table-scroll mobile-cards-scroll">
+          <table id="transactions-table" class="mobile-cards-table">
             <thead>
               <tr>
                 <th data-sort="date" aria-sort="descending"><button type="button" class="tx-sort-btn" data-sort="date">Date <span class="tx-sort-indicator" aria-hidden="true">▼</span></button></th>
@@ -1593,8 +1845,8 @@
           </div>
           <button type="button" class="btn secondary" id="budget-new-category-btn">+ New Category</button>
         </div>
-        <div class="table-scroll" style="margin-top:1rem;">
-          <table>
+        <div class="table-scroll mobile-cards-scroll" style="margin-top:1rem;">
+          <table id="budget-table" class="mobile-cards-table">
             <thead>
               <tr><th>Category</th><th>Budget</th><th>Actual</th><th style="width:30%;">Progress</th></tr>
             </thead>
@@ -1662,7 +1914,7 @@
             Zoom to range
           </label>
         </div>
-        <canvas id="networth-line-chart" height="280"></canvas>
+        <div class="chart-scroll-wrap"><div class="chart-scroll-inner chart-scroll-wide"><canvas id="networth-line-chart" height="280"></canvas></div></div>
       </div>
 
       <div class="card" id="nw-accounts-card">
@@ -1728,7 +1980,7 @@
           <strong>Coverage amount</strong> is the death benefit — it is <strong>not</strong> money you have and is never counted in net worth.
           Only the <strong>cash value</strong> of whole life policies is a net-worth asset (tracked as a normal account balance).
         </p>
-        <div class="nw-table-wrap">
+        <div class="mobile-scroll-wrap">
           <table>
             <thead>
               <tr><th>Insured</th><th>Policy Type</th><th>Coverage (death benefit — not an asset)</th><th>Cash Value (asset)</th><th>Status</th></tr>
@@ -1787,8 +2039,8 @@
       <div class="card">
         <h2>🛠️ Manage Accounts</h2>
         <p class="file-hint" style="margin-top:0;">Aliases are comma-separated strings (bank name, last-4 digits, …) used to auto-detect which account an imported statement belongs to.</p>
-        <div class="table-scroll" style="margin-top:0.75rem;">
-          <table>
+        <div class="table-scroll mobile-cards-scroll" style="margin-top:0.75rem;">
+          <table id="manage-accounts-table" class="mobile-cards-table">
             <thead>
               <tr><th>Name</th><th>Type</th><th>Owner</th><th>Aliases</th><th></th></tr>
             </thead>
@@ -1805,7 +2057,7 @@
 
       <div class="card">
         <h2>💼 Investment Accounts</h2>
-        <table>
+        <table id="inv-accounts-table" class="mobile-cards-table">
           <thead>
             <tr><th>Account</th><th>Type</th><th>Owner</th><th>Latest Balance</th><th>As of</th></tr>
           </thead>
@@ -1817,12 +2069,14 @@
 
       <div class="card" id="equity-comp-card" style="display:none;">
         <h2>📈 Equity Compensation (RSUs)</h2>
-        <table>
-          <thead>
-            <tr><th>Award</th><th>Grant Price</th><th>Vested Qty</th><th>Unvested Qty</th><th>Total Qty</th><th>Current Value</th><th>Next Vest</th></tr>
-          </thead>
-          <tbody id="equity-grants-tbody"></tbody>
-        </table>
+        <div class="mobile-scroll-wrap">
+          <table>
+            <thead>
+              <tr><th>Award</th><th>Grant Price</th><th>Vested Qty</th><th>Unvested Qty</th><th>Total Qty</th><th>Current Value</th><th>Next Vest</th></tr>
+            </thead>
+            <tbody id="equity-grants-tbody"></tbody>
+          </table>
+        </div>
         <div id="equity-summary" style="margin-top:0.75rem; font-size:0.95rem;"></div>
       </div>
 
@@ -1871,12 +2125,14 @@
 
           <div class="import-review" id="hold-review">
             <h3>Review detected accounts — confirm each file before importing</h3>
-            <table>
-              <thead>
-                <tr><th>File</th><th>Preview</th><th style="width:30%;">Account</th></tr>
-              </thead>
-              <tbody id="hold-review-tbody"></tbody>
-            </table>
+            <div class="mobile-scroll-wrap">
+              <table>
+                <thead>
+                  <tr><th>File</th><th>Preview</th><th style="width:30%;">Account</th></tr>
+                </thead>
+                <tbody id="hold-review-tbody"></tbody>
+              </table>
+            </div>
             <button type="button" class="btn" id="hold-import-all-btn" disabled onclick="runConfirmedImport('hold')">Import All</button>
           </div>
 
@@ -1992,11 +2248,11 @@
       <div class="grid-2">
         <div class="card">
           <h3>Expenses by Category</h3>
-          <canvas id="rental-expense-chart" height="240"></canvas>
+          <div class="chart-scroll-wrap"><div class="chart-scroll-inner"><canvas id="rental-expense-chart" height="240"></canvas></div></div>
         </div>
         <div class="card">
           <h3>Monthly Cash Flow</h3>
-          <canvas id="rental-cashflow-chart" height="240"></canvas>
+          <div class="chart-scroll-wrap"><div class="chart-scroll-inner chart-scroll-wide"><canvas id="rental-cashflow-chart" height="240"></canvas></div></div>
         </div>
       </div>
 
@@ -2207,7 +2463,7 @@
             <input type="checkbox" id="ret-nominal" style="width:auto;" onchange="renderRetirementProjection(retirementData)"> Show nominal dollars
           </label>
         </div>
-        <canvas id="retirement-line-chart" height="280"></canvas>
+        <div class="chart-scroll-wrap"><div class="chart-scroll-inner chart-scroll-wide-lg"><canvas id="retirement-line-chart" height="280"></canvas></div></div>
         <p class="file-hint" id="ret-chart-note"></p>
       </div>
 
@@ -2230,8 +2486,8 @@
         </div>
         <div id="ret-income-shortfall-banner" class="ret-shortfall-banner" hidden></div>
         <p id="ret-income-empty" class="empty-state" hidden></p>
-        <div class="ret-income-chart-wrap" id="ret-income-chart-wrap" hidden>
-          <canvas id="retirement-income-tax-chart" height="300"></canvas>
+        <div class="ret-income-chart-wrap chart-scroll-wrap" id="ret-income-chart-wrap" hidden>
+          <div class="chart-scroll-inner chart-scroll-wide-lg"><canvas id="retirement-income-tax-chart" height="300"></canvas></div>
         </div>
         <p class="file-hint" id="ret-income-chart-note" hidden></p>
       </div>
@@ -2254,8 +2510,8 @@
             </table>
           </div>
           <div class="ret-stress-chart-title" id="ret-stress-chart-title"></div>
-          <div class="ret-stress-chart-wrap">
-            <canvas id="retirement-stress-chart" height="280"></canvas>
+          <div class="ret-stress-chart-wrap chart-scroll-wrap">
+            <div class="chart-scroll-inner chart-scroll-wide-lg"><canvas id="retirement-stress-chart" height="280"></canvas></div>
           </div>
         </div>
       </div>
@@ -2322,6 +2578,57 @@
 
     </section>
 
+  </div>
+
+  <!-- ═══════════════ MOBILE BOTTOM NAV ═══════════════ -->
+  <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="Primary navigation">
+    <button type="button" class="mobile-nav-btn active" data-mobile-tab="home" aria-current="page" onclick="showTab('home')">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg>
+      <span>Home</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-mobile-tab="spending" onclick="showTab('spending')">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+      <span>Spending</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-mobile-tab="networth" onclick="showTab('networth')">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
+      <span>Net Worth</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-mobile-tab="retirement" onclick="showTab('retirement')">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>Retirement</span>
+    </button>
+    <button type="button" id="mobile-more-btn" class="mobile-nav-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobile-more-sheet" onclick="toggleMobileMoreSheet()">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>
+      <span>More</span>
+    </button>
+  </nav>
+
+  <!-- ═══════════════ MOBILE MORE SHEET ═══════════════ -->
+  <div id="mobile-more-backdrop" class="mobile-more-backdrop" hidden onclick="closeMobileMoreSheet()"></div>
+  <div id="mobile-more-sheet" class="mobile-more-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-more-title" hidden>
+    <div class="mobile-sheet-header">
+      <h2 id="mobile-more-title">More</h2>
+      <button type="button" id="mobile-more-close" class="mobile-sheet-close" aria-label="Close menu" onclick="closeMobileMoreSheet(true)">✕</button>
+    </div>
+    <div class="mobile-sheet-list">
+      <button type="button" class="mobile-sheet-item" data-mobile-tab="budget" onclick="showTab('budget')">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></svg>
+        <span>Budget</span>
+      </button>
+      <button type="button" class="mobile-sheet-item" data-mobile-tab="investments" onclick="showTab('investments')">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h16M6 16v-4M12 16V8M18 16v-6"/></svg>
+        <span>Investments</span>
+      </button>
+      <button type="button" class="mobile-sheet-item" data-mobile-tab="rental" onclick="showTab('rental')">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/></svg>
+        <span>Rental</span>
+      </button>
+      <button type="button" class="mobile-sheet-item" data-mobile-tab="backup" onclick="showTab('backup')">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>
+        <span>Backup &amp; Report</span>
+      </button>
+    </div>
   </div>
 </div>
 
@@ -2418,6 +2725,7 @@
   // Show the login gate and hide the app (used on idle logout and any 401).
   function showLoginScreen() {
     stopIdleTracker();
+    closeMobileMoreSheet();
     closeCategoryRulesModal();
     dismissTxSimilarBanner();
     closeCategoryModal();
@@ -2526,13 +2834,64 @@
   }
 
   // ═══════════════════════════════════════════
-  //  TABS
+  //  TABS & MOBILE NAVIGATION
   // ═══════════════════════════════════════════
+  const MOBILE_SECONDARY_TABS = ['budget', 'investments', 'rental', 'backup'];
+
+  function openMobileMoreSheet() {
+    const sheet = document.getElementById('mobile-more-sheet');
+    const backdrop = document.getElementById('mobile-more-backdrop');
+    const btn = document.getElementById('mobile-more-btn');
+    if (sheet) sheet.hidden = false;
+    if (backdrop) backdrop.hidden = false;
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeMobileMoreSheet(restoreFocus = false) {
+    const sheet = document.getElementById('mobile-more-sheet');
+    const backdrop = document.getElementById('mobile-more-backdrop');
+    const btn = document.getElementById('mobile-more-btn');
+    const wasOpen = sheet && !sheet.hidden;
+    if (sheet) sheet.hidden = true;
+    if (backdrop) backdrop.hidden = true;
+    if (btn) {
+      btn.setAttribute('aria-expanded', 'false');
+      if (restoreFocus && wasOpen) btn.focus();
+    }
+  }
+
+  function toggleMobileMoreSheet() {
+    const sheet = document.getElementById('mobile-more-sheet');
+    if (!sheet || sheet.hidden) {
+      openMobileMoreSheet();
+    } else {
+      closeMobileMoreSheet();
+    }
+  }
+
   function showTab(name) {
+    closeMobileMoreSheet();
     document.querySelectorAll('.tab-page').forEach(p => p.classList.remove('active'));
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => {
+      const active = b.getAttribute('data-tab') === name;
+      b.classList.toggle('active', active);
+      if (active) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('[data-mobile-tab]').forEach(b => {
+      const active = b.getAttribute('data-mobile-tab') === name;
+      b.classList.toggle('active', active);
+      if (active) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
+    const moreBtn = document.getElementById('mobile-more-btn');
+    if (moreBtn) {
+      moreBtn.classList.toggle('active', MOBILE_SECONDARY_TABS.includes(name));
+    }
     document.getElementById(`tab-${name}`).classList.add('active');
-    document.querySelector(`.tab-btn[data-tab="${name}"]`).classList.add('active');
+    if (window.innerWidth < 640) {
+      window.scrollTo(0, 0);
+    }
 
     if (name === 'home') return loadHomeTab();
     if (name === 'spending') return loadSpendingTab();
@@ -2575,17 +2934,17 @@
     }
     tbody.innerHTML = accounts.map(a => `
       <tr>
-        <td>
+        <td data-label="Name">
           <input type="text" class="acct-edit-input" id="acct-name-${a.id}" value="${escapeHtml(a.name)}">
           ${a.type === '529' || a.beneficiary ? `
           <input type="text" class="acct-edit-input" id="acct-beneficiary-${a.id}"
                  value="${escapeHtml(a.beneficiary || '')}" placeholder="Beneficiary (e.g. Caylee)"
                  style="margin-top:0.25rem; font-size:0.85em; color:var(--muted);">` : ''}
         </td>
-        <td>${TYPE_LABELS[a.type] || a.type}</td>
-        <td><input type="text" class="acct-edit-input" id="acct-owner-${a.id}" value="${escapeHtml(a.owner || '')}" placeholder="—"></td>
-        <td><input type="text" class="acct-edit-input" id="acct-aliases-${a.id}" value="${escapeHtml(a.aliases || '')}" placeholder="e.g. Metro, ...1111"></td>
-        <td style="white-space:nowrap;">
+        <td data-label="Type">${TYPE_LABELS[a.type] || a.type}</td>
+        <td data-label="Owner"><input type="text" class="acct-edit-input" id="acct-owner-${a.id}" value="${escapeHtml(a.owner || '')}" placeholder="—"></td>
+        <td data-label="Aliases"><input type="text" class="acct-edit-input" id="acct-aliases-${a.id}" value="${escapeHtml(a.aliases || '')}" placeholder="e.g. Metro, ...1111"></td>
+        <td data-label="Actions" class="acct-actions-cell" style="white-space:nowrap;">
           <button type="button" class="btn-link" onclick="saveAccountEdits(${a.id})">Save</button>
           <button type="button" class="btn-link" style="color:var(--bad);" onclick="deleteAccount(${a.id})">Delete</button>
         </td>
@@ -3510,6 +3869,12 @@
         if (indicator) indicator.textContent = '';
       }
     });
+    const mobileSortEl = document.getElementById('tx-mobile-sort');
+    if (mobileSortEl) mobileSortEl.value = txSortBy;
+    const mobileSortDirEl = document.getElementById('tx-mobile-sort-dir');
+    if (mobileSortDirEl) {
+      mobileSortDirEl.textContent = txSortDir === 'asc' ? '↑ Asc' : '↓ Desc';
+    }
   }
 
   function toggleTransactionSort(col) {
@@ -3579,23 +3944,32 @@
       const tr = document.createElement('tr');
 
       const dateTd = document.createElement('td');
+      dateTd.className = 'tx-cell-date';
+      dateTd.setAttribute('data-label', 'Date');
       dateTd.textContent = t.date;
       tr.appendChild(dateTd);
 
       const descTd = document.createElement('td');
+      descTd.className = 'tx-cell-desc';
+      descTd.setAttribute('data-label', 'Description');
       descTd.textContent = t.description;
       tr.appendChild(descTd);
 
       const acctTd = document.createElement('td');
+      acctTd.className = 'tx-cell-acct';
+      acctTd.setAttribute('data-label', 'Account');
       acctTd.textContent = String(acctName);
       tr.appendChild(acctTd);
 
       const amtTd = document.createElement('td');
-      amtTd.className = t.amount < 0 ? 'amount-neg' : 'amount-pos';
+      amtTd.className = `tx-cell-amt ${t.amount < 0 ? 'amount-neg' : 'amount-pos'}`;
+      amtTd.setAttribute('data-label', 'Amount');
       amtTd.textContent = cfMoney(t.amount);
       tr.appendChild(amtTd);
 
       const catTd = document.createElement('td');
+      catTd.className = 'tx-cell-cat';
+      catTd.setAttribute('data-label', 'Category');
       catTd.appendChild(buildRowCategorySelect(t));
       tr.appendChild(catTd);
 
@@ -5435,14 +5809,14 @@
         const over = budgetAmount > 0 && actual > budgetAmount;
         return `
           <tr class="${over ? 'budget-row over' : ''}">
-            <td>${escapeHtml(cat.name)}</td>
-            <td>
+            <td data-label="Category">${escapeHtml(cat.name)}</td>
+            <td data-label="Budget">
               <input type="number" class="budget-amount-input" step="0.01"
                      value="${budgetAmount || ''}" placeholder="0.00"
                      onchange="saveBudget(${cat.id}, '${month}', this.value)">
             </td>
-            <td>${actual < 0 ? '-' : ''}$${Math.abs(actual).toFixed(2)}</td>
-            <td>
+            <td data-label="Actual">${actual < 0 ? '-' : ''}$${Math.abs(actual).toFixed(2)}</td>
+            <td data-label="Progress" class="budget-progress-cell">
               <div class="progress-track">
                 <div class="progress-fill ${over ? 'over' : ''}" style="width:${pct}%;"></div>
               </div>
@@ -5805,17 +6179,17 @@
       : `<span class="${nwChangeClass(acct.change_amount, isLiability)}">${escapeHtml(nwFormatChange(acct.change_amount, acct.change_pct))}</span>`;
 
     return `<tr>
-      <td><span class="nw-acct-name">${escapeHtml(acct.account_name)}</span>${metaHtml}</td>
-      <td class="nw-num">${balanceHtml}</td>
-      <td class="nw-num">${updatedHtml}</td>
-      <td class="nw-num">${changeHtml}</td>
+      <td data-label="Account"><span class="nw-acct-name">${escapeHtml(acct.account_name)}</span>${metaHtml}</td>
+      <td data-label="Balance" class="nw-num">${balanceHtml}</td>
+      <td data-label="Updated" class="nw-num">${updatedHtml}</td>
+      <td data-label="Range Change" class="nw-num">${changeHtml}</td>
     </tr>`;
   }
 
   function nwAccountTableHtml(list, isLiability, showType) {
     const rows = nwSortAccounts(list).map(a => nwAccountRowHtml(a, isLiability, showType)).join('');
     return `<div class="nw-table-wrap">
-      <table class="nw-acct-table">
+      <table class="nw-acct-table mobile-cards-table">
         <thead>
           <tr>
             <th>Account</th>
@@ -6543,8 +6917,8 @@
       return;
     }
     tbody.innerHTML = invAccounts.map(a =>
-      `<tr><td>${a.name}</td><td>${TYPE_LABELS[a.type] || a.type}</td><td>${a.owner || '—'}</td>
-       <td id="inv-balance-${a.id}">…</td><td id="inv-asof-${a.id}">—</td></tr>`
+      `<tr><td data-label="Account">${a.name}</td><td data-label="Type">${TYPE_LABELS[a.type] || a.type}</td><td data-label="Owner">${a.owner || '—'}</td>
+       <td data-label="Latest Balance" id="inv-balance-${a.id}">…</td><td data-label="As of" id="inv-asof-${a.id}">—</td></tr>`
     ).join('');
 
     try {
@@ -8484,6 +8858,28 @@
       document.querySelectorAll('#transactions-table .tx-sort-btn').forEach(btn => {
         btn.addEventListener('click', () => toggleTransactionSort(btn.getAttribute('data-sort')));
       });
+      document.getElementById('tx-mobile-sort').addEventListener('change', e => {
+        txSortBy = e.target.value;
+        txSortDir = (txSortBy === 'date' || txSortBy === 'amount') ? 'desc' : 'asc';
+        txPage = 1;
+        updateTransactionSortHeaders();
+        loadTransactions();
+      });
+      document.getElementById('tx-mobile-sort-dir').addEventListener('click', () => {
+        txSortDir = txSortDir === 'desc' ? 'asc' : 'desc';
+        txPage = 1;
+        updateTransactionSortHeaders();
+        loadTransactions();
+      });
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') closeMobileMoreSheet(true);
+      });
+      if (window.matchMedia) {
+        const mq = window.matchMedia('(min-width: 640px)');
+        const onMediaChange = e => { if (e.matches) closeMobileMoreSheet(); };
+        if (mq.addEventListener) mq.addEventListener('change', onMediaChange);
+        else if (mq.addListener) mq.addListener(onMediaChange);
+      }
       document.getElementById('tx-prev-btn').addEventListener('click', () => {
         if (txPage > 1) {
           txPage--;
