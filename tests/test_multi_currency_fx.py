@@ -281,3 +281,66 @@ def test_networth_trackers_convert_foreign_cash_and_debt_to_usd(client):
     updated = client.get("/api/networth/trackers").json()
     assert updated["emergency_fund"]["cash_balance"] == 19800.0
     assert updated["debt_paydown"]["total_debt"] == 8350.0
+
+
+def test_recurring_charges_convert_foreign_currency_to_usd(client):
+    """Recurring detection converts foreign charges to USD before totals and price-change checks."""
+    assert client.put("/api/fx-rates/HKD", json={"rate_to_usd": 0.128}).status_code == 200
+    hk_card = client.post(
+        "/api/accounts", json={"name": "HK Card", "type": "credit", "currency": "HKD"}
+    ).json()
+
+    # 3 monthly charges of 100 HKD = $12.80 USD each -> monthly_equivalent 12.80, yearly 153.60.
+    for d in ("2026-01-15", "2026-02-15", "2026-03-15"):
+        r = client.post(
+            "/api/transactions",
+            json={
+                "account_id": hk_card["id"],
+                "date": d,
+                "description": "HK STREAMING",
+                "amount": 100.0,
+                "category": "Subscriptions",
+            },
+        )
+        assert r.status_code == 200, r.text
+
+    resp = client.get("/api/spending/recurring")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["total_monthly_equivalent"] == 12.8
+    assert data["total_yearly_cost"] == 153.6
+    series = next(s for s in data["series"] if "HK STREAMING" in s["merchant_name"].upper())
+    assert series["latest_amount"] == 12.8
+    assert series["annualized_cost"] == 153.6
+
+
+def test_checkin_converts_foreign_latest_balance_to_usd(client):
+    """Monthly Check-In converts foreign-currency latest_balance snapshots to USD."""
+    assert client.put("/api/fx-rates/HKD", json={"rate_to_usd": 0.128}).status_code == 200
+    hk_savings = client.post(
+        "/api/accounts", json={"name": "HK Savings", "type": "savings", "currency": "HKD"}
+    ).json()
+    hk_card = client.post(
+        "/api/accounts", json={"name": "HK Card", "type": "credit", "currency": "HKD"}
+    ).json()
+
+    assert (
+        client.post(
+            "/api/networth",
+            json={"account_id": hk_savings["id"], "month": "2026-02", "balance": 60000.0},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/networth",
+            json={"account_id": hk_card["id"], "month": "2026-02", "balance": -5000.0},
+        ).status_code
+        == 200
+    )
+
+    resp = client.get("/api/checkin", params={"month": "2026-02"})
+    assert resp.status_code == 200, resp.text
+    by_name = {a["account_name"]: a for a in resp.json()["accounts"]}
+    assert by_name["HK Savings"]["latest_balance"] == 7680.0
+    assert by_name["HK Card"]["latest_balance"] == 640.0

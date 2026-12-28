@@ -7031,10 +7031,11 @@ def _trailing_cadence_run(
 
 def _detect_recurring_series(conn: sqlite3.Connection) -> tuple[Optional[date], list[dict]]:
     income_categories = _income_categories(conn)
+    rates = _fx_rate_map(conn)
     db_rows = conn.execute(
         f"""
         SELECT t.id, t.date, t.description, t.amount, t.category,
-               a.type AS account_type, a.name AS account_name
+               a.type AS account_type, a.name AS account_name, a.currency AS currency
         FROM transactions t JOIN accounts a ON a.id = t.account_id
         WHERE a.type IN {_BANK_TYPES_SQL}
         ORDER BY t.id
@@ -7047,7 +7048,7 @@ def _detect_recurring_series(conn: sqlite3.Connection) -> tuple[Optional[date], 
     for r in db_rows:
         counted = classify_transaction(
             r["account_type"],
-            r["amount"],
+            _convert_usd(r["amount"], r["currency"] or "USD", rates),
             r["category"],
             r["description"],
             income_categories,
@@ -7296,8 +7297,9 @@ def get_checkin(
     target_month = month if month is not None else default_month
     m_start, m_end = _month_range(target_month)
 
+    rates = _fx_rate_map(conn)
     account_rows = conn.execute(
-        "SELECT id, name, type, owner, beneficiary FROM accounts ORDER BY name, id"
+        "SELECT id, name, type, owner, beneficiary, currency FROM accounts ORDER BY name, id"
     ).fetchall()
     skipped_ids = {
         int(row["account_id"])
@@ -7371,6 +7373,7 @@ def get_checkin(
     for acct in account_rows:
         acct_id = int(acct["id"])
         acct_type = str(acct["type"])
+        acct_cur = acct["currency"] or "USD"
         is_skipped = acct_id in skipped_ids
         requires_statement = acct_type in _CHECKIN_BANK_TYPES
         tx_count = tx_counts.get(acct_id, 0)
@@ -7381,7 +7384,8 @@ def get_checkin(
         if snap is not None:
             latest_balance_month: Optional[str] = str(snap["month"])
             latest_balance = _display_balance(
-                {"balance": float(snap["balance"])}, acct_type in LIABILITY_TYPES
+                {"balance_usd": _convert_usd(float(snap["balance"]), acct_cur, rates)},
+                acct_type in LIABILITY_TYPES,
             )
             balance_age_days: Optional[int] = max(
                 0, (today - _month_end(latest_balance_month)).days

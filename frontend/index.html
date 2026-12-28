@@ -5981,11 +5981,17 @@
   async function checkinUpdateBalance(accountId, month) {
     document.getElementById('nw-month').value = month;
     const acctSelect = document.getElementById('nw-account');
-    if (acctSelect) acctSelect.value = String(accountId);
+    if (acctSelect) {
+      acctSelect.value = String(accountId);
+      updateBalanceCurrencyLabel('nw-account', 'nw-balance-label', 'Balance');
+    }
     await showTab('networth');
     // Re-apply in case async loads updated controls while rendering.
     document.getElementById('nw-month').value = month;
-    if (acctSelect) acctSelect.value = String(accountId);
+    if (acctSelect) {
+      acctSelect.value = String(accountId);
+      updateBalanceCurrencyLabel('nw-account', 'nw-balance-label', 'Balance');
+    }
     await new Promise(resolve => requestAnimationFrame(() => resolve()));
     const form = document.getElementById('networth-form');
     const target = (form && form.closest('.card')) || form;
