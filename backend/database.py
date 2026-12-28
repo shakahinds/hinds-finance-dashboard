@@ -389,6 +389,29 @@ CREATE TABLE IF NOT EXISTS plan_coach_rule_states (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS retirement_life_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    preset TEXT DEFAULT NULL
+        CHECK (preset IS NULL OR preset IN (
+            'college', 'home_sale', 'inheritance', 'part_time_work', 'pension', 'major_expense'
+        )),
+    direction TEXT NOT NULL CHECK (direction IN ('inflow', 'outflow')),
+    amount REAL NOT NULL CHECK (amount > 0),
+    start_year INTEGER NOT NULL,
+    end_year INTEGER NOT NULL,
+    inflation_adjusted INTEGER NOT NULL DEFAULT 1,
+    tax_mode TEXT NOT NULL DEFAULT 'tax_free'
+        CHECK (tax_mode IN ('tax_free', 'ordinary_income', 'capital_gains')),
+    tax_rate_override_pct REAL DEFAULT NULL,
+    use_529_first INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (end_year >= start_year)
+);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions (account_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions (date);
 CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions (category);
@@ -400,6 +423,7 @@ CREATE INDEX IF NOT EXISTS idx_holdings_as_of_date ON holdings (as_of_date);
 CREATE INDEX IF NOT EXISTS idx_retirement_contribution_sources_account_id ON retirement_contribution_sources (account_id);
 CREATE INDEX IF NOT EXISTS idx_equity_grants_account_id ON equity_grants (account_id);
 CREATE INDEX IF NOT EXISTS idx_insurance_policies_account_id ON insurance_policies (account_id);
+CREATE INDEX IF NOT EXISTS idx_retirement_life_events_years ON retirement_life_events (start_year, end_year);
 """
 
 
