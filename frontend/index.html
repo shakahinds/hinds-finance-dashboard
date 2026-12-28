@@ -402,6 +402,180 @@
     .nw-group-totals { width: 100%; justify-content: space-between; padding-left: 1.35rem; }
   }
 
+  /* ── Net Worth: Emergency Fund & Debt Paydown Trackers ── */
+  .nw-trackers-heading {
+    font-size: 1.15rem; font-weight: 700; margin: 1.5rem 0 0.75rem;
+    color: var(--text);
+  }
+  .nw-tracker-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .nw-tracker-kpi {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 0.75rem 0.9rem;
+    min-width: 0;
+  }
+  .nw-tracker-kpi-label {
+    font-size: 0.76rem; color: var(--muted); font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.03em; margin-bottom: 0.25rem;
+  }
+  .nw-tracker-kpi-value {
+    font-size: 1.15rem; font-weight: 700; color: var(--text);
+    word-break: break-word;
+  }
+  .nw-tracker-kpi-sub {
+    font-size: 0.78rem; margin-top: 0.2rem; color: var(--muted);
+  }
+  .nw-tracker-kpi-sub.nw-good { color: var(--good); }
+  .nw-tracker-kpi-sub.nw-bad { color: var(--bad); }
+  .nw-ef-badge {
+    display: inline-block; font-size: 0.72rem; font-weight: 600;
+    padding: 0.14rem 0.5rem; border-radius: 999px; margin-top: 0.25rem;
+    white-space: nowrap;
+  }
+  .nw-ef-badge-funded { background: rgba(48,209,88,0.16); color: var(--good); }
+  .nw-ef-badge-on_track { background: rgba(52,152,219,0.18); color: var(--accent); }
+  .nw-ef-badge-under_target { background: rgba(255,159,10,0.18); color: var(--warn); }
+  .nw-ef-badge-no_baseline { background: rgba(142,142,147,0.18); color: var(--muted); }
+  .nw-tracker-chart-wrap {
+    position: relative; width: 100%; max-width: 100%;
+    height: 220px; margin: 0.5rem 0 1rem; overflow: hidden;
+  }
+  .nw-debt-chart-wrap {
+    position: relative; width: 100%; max-width: 100%;
+    height: 150px; margin: 0.5rem 0 0.75rem; overflow: hidden;
+  }
+  .nw-override-form {
+    display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem;
+    margin: 0.5rem 0 1rem; padding: 0.75rem;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 12px;
+  }
+  .nw-override-field {
+    display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; flex: 1 1 160px;
+  }
+  .nw-override-field label {
+    font-size: 0.78rem; color: var(--muted); font-weight: 600; margin: 0;
+  }
+  .nw-override-field input {
+    width: 100%; min-width: 0; padding: 0.45rem 0.65rem;
+    border-radius: 8px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); font-size: 0.9rem;
+  }
+  .nw-override-actions {
+    display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center;
+  }
+  .nw-tracker-btn {
+    padding: 0.45rem 0.85rem; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--accent); color: #fff; font-size: 0.84rem; font-weight: 600;
+    cursor: pointer; white-space: nowrap;
+  }
+  .nw-tracker-btn:hover { background: var(--accent-dark); }
+  .nw-tracker-btn-secondary {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+  }
+  .nw-tracker-btn-secondary:hover { background: rgba(255,255,255,0.06); }
+  .nw-tracker-error {
+    color: var(--bad); font-size: 0.82rem; margin-top: 0.25rem; width: 100%;
+  }
+  .nw-ef-accounts-list {
+    display: flex; flex-direction: column; gap: 0.45rem; margin-top: 0.5rem;
+  }
+  .nw-ef-account-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 0.6rem; flex-wrap: wrap;
+    padding: 0.55rem 0.75rem; background: var(--bg);
+    border: 1px solid var(--border); border-radius: 10px;
+  }
+  .nw-ef-account-left {
+    display: flex; align-items: center; gap: 0.55rem; min-width: 0; flex: 1 1 auto;
+    cursor: pointer;
+  }
+  .nw-ef-account-left input[type="checkbox"] {
+    width: 16px; height: 16px; accent-color: var(--accent); flex: 0 0 auto;
+    margin: 0;
+  }
+  .nw-ef-account-meta {
+    display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; min-width: 0;
+  }
+  .nw-ef-account-bal {
+    font-weight: 600; font-size: 0.9rem; white-space: nowrap; color: var(--text);
+  }
+  .nw-ef-account-excluded .nw-ef-account-bal,
+  .nw-ef-account-excluded .nw-acct-name {
+    color: var(--muted); text-decoration: line-through;
+  }
+  .nw-pill {
+    display: inline-block; font-size: 0.7rem; font-weight: 600;
+    padding: 0.1rem 0.45rem; border-radius: 999px;
+    background: rgba(142,142,147,0.18); color: var(--muted); white-space: nowrap;
+  }
+  .nw-pill-accent { background: rgba(52,152,219,0.18); color: var(--accent); }
+  .nw-pill-good { background: rgba(48,209,88,0.16); color: var(--good); }
+  .nw-debt-header {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.9rem;
+  }
+  .nw-debt-header-left {
+    display: flex; align-items: baseline; gap: 0.75rem; flex-wrap: wrap;
+  }
+  .nw-debt-total {
+    font-size: 1.15rem; font-weight: 700; color: var(--bad);
+  }
+  .nw-debt-cc-toggle {
+    display: inline-flex; align-items: center; gap: 0.45rem;
+    font-size: 0.88rem; color: var(--text); cursor: pointer;
+    user-select: none;
+  }
+  .nw-debt-cc-toggle input[type="checkbox"] {
+    width: 16px; height: 16px; accent-color: var(--accent); margin: 0;
+  }
+  .nw-debt-list {
+    display: flex; flex-direction: column; gap: 1rem;
+  }
+  .nw-debt-item {
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: 12px; padding: 0.95rem 1rem; min-width: 0;
+  }
+  .nw-debt-item-head {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.45rem;
+  }
+  .nw-debt-item-title {
+    display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; min-width: 0;
+  }
+  .nw-debt-item-balwrap {
+    text-align: right; min-width: 0;
+  }
+  .nw-debt-item-bal {
+    font-size: 1.05rem; font-weight: 700; color: var(--text); white-space: nowrap;
+  }
+  .nw-debt-item-updated {
+    font-size: 0.75rem; color: var(--muted);
+  }
+  .nw-debt-proj-row {
+    display: flex; align-items: center; gap: 0.55rem 0.85rem; flex-wrap: wrap;
+    font-size: 0.86rem; margin-bottom: 0.35rem;
+  }
+  .nw-debt-status-warn { color: var(--warn); font-weight: 600; }
+  .nw-debt-status-bad { color: var(--bad); font-weight: 600; }
+  .nw-debt-status-good { color: var(--good); font-weight: 600; }
+  .nw-debt-override-panel {
+    margin-top: 0.5rem;
+  }
+  @media (max-width: 600px) {
+    .nw-tracker-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .nw-debt-item-balwrap { text-align: left; }
+    .nw-override-field { flex: 1 1 100%; }
+  }
+  @media (max-width: 420px) {
+    .nw-tracker-kpi-grid { grid-template-columns: 1fr; }
+  }
+
   /* ── Retirement: Lifetime Income & Taxes card ── */
   .ret-income-header {
     display: flex; justify-content: space-between; align-items: center;
@@ -935,6 +1109,56 @@
           <div class="empty-state">Loading…</div>
         </div>
       </div>
+
+      <section id="nw-trackers-section">
+        <h2 class="nw-trackers-heading">Emergency Fund &amp; Debt Paydown</h2>
+
+        <div class="card" id="nw-emergency-fund-card">
+          <h2>🛟 Emergency Fund</h2>
+          <div id="ef-kpi-grid" class="nw-tracker-kpi-grid">
+            <div class="empty-state">Loading…</div>
+          </div>
+          <div id="ef-chart-wrap" class="nw-tracker-chart-wrap" style="display:none;">
+            <canvas id="ef-history-chart"></canvas>
+          </div>
+          <div id="ef-chart-empty" class="empty-state" style="display:none; padding: 0.9rem 0;">
+            Add a checking or savings balance snapshot to chart emergency cash over time.
+          </div>
+
+          <form id="ef-override-form" class="nw-override-form" onsubmit="saveEfSpendingOverride(event)" novalidate>
+            <div class="nw-override-field">
+              <label for="ef-spending-override">Manual Monthly Spending Override ($)</label>
+              <input type="number" id="ef-spending-override" min="0.01" step="0.01" placeholder="e.g. 4000">
+            </div>
+            <div class="nw-override-actions">
+              <button type="submit" class="nw-tracker-btn">Save Override</button>
+              <button type="button" id="ef-clear-override-btn" class="nw-tracker-btn nw-tracker-btn-secondary" style="display:none;" onclick="clearEfSpendingOverride()">Clear Override</button>
+            </div>
+            <div id="ef-override-error" class="nw-tracker-error" style="display:none;"></div>
+          </form>
+
+          <h3 style="font-size:0.9rem; font-weight:600; color:var(--muted); margin-bottom:0.4rem;">Included Cash Accounts</h3>
+          <div id="ef-accounts-list" class="nw-ef-accounts-list">
+            <div class="empty-state">Loading…</div>
+          </div>
+        </div>
+
+        <div class="card" id="nw-debt-paydown-card">
+          <div class="nw-debt-header">
+            <div class="nw-debt-header-left">
+              <h2 style="margin:0;">📉 Debt Paydown</h2>
+              <span id="debt-total-value" class="nw-debt-total">$0.00</span>
+            </div>
+            <label class="nw-debt-cc-toggle" for="debt-include-credit">
+              <input type="checkbox" id="debt-include-credit" onchange="toggleIncludeCreditCards(this.checked)">
+              <span id="debt-include-credit-label">Include credit cards</span>
+            </label>
+          </div>
+          <div id="nw-debt-list" class="nw-debt-list">
+            <div class="empty-state">Loading…</div>
+          </div>
+        </div>
+      </section>
 
       <div class="card" id="insurance-card" style="display:none;">
         <h2>🛡️ Insurance</h2>
@@ -1779,6 +2003,7 @@
       if (idx !== -1) accounts[idx] = updated;
       renderAccountSelects();
       renderManageAccounts();
+      loadNetWorthTrackers();
       showToast(`✅ Account "${updated.name}" updated`);
     } catch (e) { /* toast already shown (includes backend error message) */ }
   }
@@ -1793,6 +2018,7 @@
       accounts = accounts.filter(a => a.id !== accountId);
       renderAccountSelects();
       renderManageAccounts();
+      loadNetWorthTrackers();
       showToast('✅ Account deleted');
     } catch (e) { /* toast already shown */ }
   }
@@ -1874,7 +2100,10 @@
       accounts.push(account);
       renderAccountSelects();
       renderManageAccounts();
-      if (prefix === 'nw') document.getElementById('nw-account').value = account.id;
+      if (prefix === 'nw') {
+        document.getElementById('nw-account').value = account.id;
+        loadNetWorthTrackers();
+      }
       document.getElementById(`${prefix}-new-account-name`).value = '';
       document.getElementById(`${prefix}-new-account`).classList.remove('active');
       showToast(`✅ Account "${account.name}" created`);
@@ -3245,6 +3474,7 @@
       document.getElementById('nw-month').value = currentMonthStr();
     }
     loadInsurancePolicies(); // independent card — fire and forget
+    loadNetWorthTrackers(); // independent section — fire and forget
     await loadNetWorthData();
   }
 
@@ -3641,6 +3871,543 @@
     } catch (e) {
       statusEl.textContent = `⚠️ ${e.message}`;
       statusEl.className = 'status-msg error';
+    }
+  }
+
+  // ═══════════════════════════════════════════
+  //  NET WORTH: EMERGENCY FUND & DEBT PAYDOWN
+  // ═══════════════════════════════════════════
+  let nwTrackersLoadSeq = 0;
+  let nwTrackersLastData = null;
+  let activeDebtChartIds = [];
+  const openDebtOverrideIds = new Set();
+
+  function nwSignedGapText(gap) {
+    if (gap == null || !Number.isFinite(Number(gap))) return '';
+    const num = Math.abs(Number(gap)) < 0.005 ? 0 : Number(gap);
+    if (num >= 0) {
+      return `<div class="nw-tracker-kpi-sub nw-good">+${nwMoney(num)} surplus</div>`;
+    }
+    return `<div class="nw-tracker-kpi-sub nw-bad">${nwMoney(num)} needed</div>`;
+  }
+
+  function nwEfStatusBadge(status) {
+    const map = {
+      funded: ['Funded (6+ mo)', 'nw-ef-badge-funded'],
+      on_track: ['On Track (3–6 mo)', 'nw-ef-badge-on_track'],
+      under_target: ['Below 3-Mo Target', 'nw-ef-badge-under_target'],
+      no_baseline: ['No Spending Baseline', 'nw-ef-badge-no_baseline'],
+    };
+    const [label, cls] = map[status] || ['No Spending Baseline', 'nw-ef-badge-no_baseline'];
+    return `<span class="nw-ef-badge ${cls}">${escapeHtml(label)}</span>`;
+  }
+
+  function showEfOverrideError(msg) {
+    const el = document.getElementById('ef-override-error');
+    if (!el) return;
+    if (msg) {
+      el.textContent = msg;
+      el.style.display = 'block';
+    } else {
+      el.textContent = '';
+      el.style.display = 'none';
+    }
+  }
+
+  async function loadNetWorthTrackers() {
+    const seq = ++nwTrackersLoadSeq;
+    try {
+      const data = await apiFetch(`${API}/networth/trackers`);
+      if (seq !== nwTrackersLoadSeq) return;
+      if (!data || typeof data !== 'object' || !data.emergency_fund || !data.debt_paydown) {
+        throw new Error('Malformed /api/networth/trackers response');
+      }
+      nwTrackersLastData = data;
+      renderEmergencyFundTracker(data.emergency_fund);
+      renderDebtPaydownTracker(data.debt_paydown);
+    } catch (e) {
+      if (seq !== nwTrackersLoadSeq) return;
+      const kpi = document.getElementById('ef-kpi-grid');
+      if (kpi) kpi.innerHTML = `<div class="empty-state">Unable to load emergency fund data.</div>`;
+      const debtList = document.getElementById('nw-debt-list');
+      if (debtList) debtList.innerHTML = `<div class="empty-state">Unable to load debt paydown data.</div>`;
+    }
+  }
+
+  function renderEmergencyFundTracker(ef) {
+    const kpiGrid = document.getElementById('ef-kpi-grid');
+    const runwayText = ef.months_of_runway != null && Number.isFinite(Number(ef.months_of_runway))
+      ? `${Number(ef.months_of_runway).toFixed(1)} months`
+      : '—';
+    const hasBaseline = ef.effective_monthly_spending != null && Number.isFinite(Number(ef.effective_monthly_spending));
+    const sourceLabel = ef.spending_source === 'manual'
+      ? 'Manual override'
+      : ef.spending_source === 'auto'
+        ? `Trailing ${ef.auto_months_used}-mo avg`
+        : 'Add spending transactions or set an override';
+
+    kpiGrid.innerHTML = `
+      <div class="nw-tracker-kpi">
+        <div class="nw-tracker-kpi-label">Emergency Cash</div>
+        <div class="nw-tracker-kpi-value">${nwMoney(ef.cash_balance)}</div>
+        ${nwEfStatusBadge(ef.status)}
+      </div>
+      <div class="nw-tracker-kpi">
+        <div class="nw-tracker-kpi-label">Runway</div>
+        <div class="nw-tracker-kpi-value">${escapeHtml(runwayText)}</div>
+        <div class="nw-tracker-kpi-sub">${hasBaseline ? 'at current baseline' : 'no spending baseline'}</div>
+      </div>
+      <div class="nw-tracker-kpi">
+        <div class="nw-tracker-kpi-label">Baseline Monthly Spending</div>
+        <div class="nw-tracker-kpi-value">${hasBaseline ? `${nwMoney(ef.effective_monthly_spending)}/mo` : '—'}</div>
+        <div class="nw-tracker-kpi-sub">${escapeHtml(sourceLabel)}</div>
+      </div>
+      <div class="nw-tracker-kpi">
+        <div class="nw-tracker-kpi-label">3-Month Target</div>
+        <div class="nw-tracker-kpi-value">${ef.target_3m != null ? nwMoney(ef.target_3m) : '—'}</div>
+        ${nwSignedGapText(ef.gap_3m)}
+      </div>
+      <div class="nw-tracker-kpi">
+        <div class="nw-tracker-kpi-label">6-Month Target</div>
+        <div class="nw-tracker-kpi-value">${ef.target_6m != null ? nwMoney(ef.target_6m) : '—'}</div>
+        ${nwSignedGapText(ef.gap_6m)}
+      </div>
+    `;
+
+    // Override input & clear button
+    const overrideInput = document.getElementById('ef-spending-override');
+    const clearBtn = document.getElementById('ef-clear-override-btn');
+    if (overrideInput) {
+      overrideInput.value = ef.manual_monthly_spending != null ? String(ef.manual_monthly_spending) : '';
+      overrideInput.placeholder = ef.auto_monthly_spending != null
+        ? `Auto avg: ${nwMoney(ef.auto_monthly_spending)}`
+        : 'e.g. 4000';
+    }
+    if (clearBtn) {
+      clearBtn.style.display = ef.manual_monthly_spending != null ? 'inline-block' : 'none';
+    }
+    showEfOverrideError('');
+
+    // Cash vs target history chart
+    const chartWrap = document.getElementById('ef-chart-wrap');
+    const chartEmpty = document.getElementById('ef-chart-empty');
+    const history = Array.isArray(ef.history) ? ef.history : [];
+    if (history.length === 0) {
+      destroyChart('ef-history-chart');
+      if (chartWrap) chartWrap.style.display = 'none';
+      if (chartEmpty) chartEmpty.style.display = 'block';
+    } else {
+      if (chartEmpty) chartEmpty.style.display = 'none';
+      if (chartWrap) chartWrap.style.display = 'block';
+      const labels = history.map(p => p.month);
+      const datasets = [{
+        label: 'Emergency Cash',
+        data: history.map(p => p.cash_balance),
+        borderColor: '#3498db',
+        backgroundColor: 'rgba(52,152,219,0.14)',
+        fill: true,
+        tension: 0.25,
+        borderWidth: 2,
+      }];
+      if (ef.target_3m != null) {
+        datasets.push({
+          label: '3-Month Target',
+          data: labels.map(() => ef.target_3m),
+          borderColor: '#ff9f0a',
+          borderDash: [6, 4],
+          borderWidth: 1.5,
+          pointRadius: 0,
+          fill: false,
+        });
+      }
+      if (ef.target_6m != null) {
+        datasets.push({
+          label: '6-Month Target',
+          data: labels.map(() => ef.target_6m),
+          borderColor: '#30d158',
+          borderDash: [6, 4],
+          borderWidth: 1.5,
+          pointRadius: 0,
+          fill: false,
+        });
+      }
+      try {
+        renderChart('ef-history-chart', {
+          type: 'line',
+          data: { labels, datasets },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+              legend: {
+                display: true,
+                position: 'bottom',
+                labels: { color: '#8e8e93', boxWidth: 14, font: { size: 11 } },
+              },
+              tooltip: {
+                callbacks: {
+                  label: ctx => `${ctx.dataset.label}: ${nwMoney(ctx.parsed.y)}`,
+                },
+              },
+            },
+            scales: {
+              x: { ticks: { color: '#8e8e93', maxRotation: 45 } },
+              y: {
+                beginAtZero: true,
+                ticks: { color: '#8e8e93', callback: v => nwAxisTick(v) },
+              },
+            },
+          },
+        });
+      } catch (e) {
+        // Keep KPIs and account checklist usable if Chart.js is unavailable.
+      }
+    }
+
+    // Included cash accounts checklist
+    const acctsEl = document.getElementById('ef-accounts-list');
+    const accts = Array.isArray(ef.accounts) ? ef.accounts : [];
+    if (accts.length === 0) {
+      acctsEl.innerHTML = `<div class="empty-state" style="padding:0.75rem 0;">No checking or savings accounts yet.</div>`;
+      return;
+    }
+    acctsEl.innerHTML = accts.map(a => {
+      const checked = !a.excluded;
+      const typeLabel = a.account_type === 'savings' ? 'Savings' : 'Checking';
+      const balLabel = a.needs_snapshot || a.balance == null ? 'No balance on file' : nwMoney(a.balance);
+      const ownerHtml = a.owner ? `<span class="nw-acct-meta">${escapeHtml(a.owner)}</span>` : '';
+      return `
+        <div class="nw-ef-account-row ${a.excluded ? 'nw-ef-account-excluded' : ''}">
+          <label class="nw-ef-account-left" for="ef-acct-toggle-${a.account_id}">
+            <input type="checkbox" id="ef-acct-toggle-${a.account_id}" ${checked ? 'checked' : ''}
+                   onchange="toggleCashAccountInclusion(${a.account_id}, this.checked)">
+            <span class="nw-ef-account-meta">
+              <span class="nw-acct-name">${escapeHtml(a.account_name)}</span>
+              <span class="nw-pill">${escapeHtml(typeLabel)}</span>
+              ${ownerHtml}
+            </span>
+          </label>
+          <span class="nw-ef-account-bal">${escapeHtml(balLabel)}</span>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function saveEfSpendingOverride(event) {
+    event.preventDefault();
+    const raw = (document.getElementById('ef-spending-override').value || '').trim();
+    const val = Number(raw);
+    if (!raw || !Number.isFinite(val) || val < 0.01) {
+      showEfOverrideError('Enter a monthly spending amount of at least $0.01.');
+      return;
+    }
+    showEfOverrideError('');
+    try {
+      await apiFetch(`${API}/networth/trackers/settings`, {
+        method: 'PATCH',
+        body: JSON.stringify({ monthly_spending_override: val }),
+      });
+      await loadNetWorthTrackers();
+    } catch (e) {
+      showEfOverrideError(e.message || 'Could not save override.');
+    }
+  }
+
+  async function clearEfSpendingOverride() {
+    showEfOverrideError('');
+    try {
+      await apiFetch(`${API}/networth/trackers/settings`, {
+        method: 'PATCH',
+        body: JSON.stringify({ monthly_spending_override: null }),
+      });
+      await loadNetWorthTrackers();
+    } catch (e) {
+      showEfOverrideError(e.message || 'Could not clear override.');
+    }
+  }
+
+  async function toggleCashAccountInclusion(accountId, included) {
+    const ef = nwTrackersLastData && nwTrackersLastData.emergency_fund;
+    const currentExcluded = new Set(
+      ef && Array.isArray(ef.accounts)
+        ? ef.accounts.filter(a => a.excluded).map(a => a.account_id)
+        : []
+    );
+    if (included) currentExcluded.delete(accountId);
+    else currentExcluded.add(accountId);
+
+    try {
+      await apiFetch(`${API}/networth/trackers/settings`, {
+        method: 'PATCH',
+        body: JSON.stringify({ excluded_cash_account_ids: Array.from(currentExcluded) }),
+      });
+      await loadNetWorthTrackers();
+    } catch (e) {
+      showEfOverrideError(e.message || 'Could not update cash account selection.');
+      await loadNetWorthTrackers();
+    }
+  }
+
+  function nwDebtPaceHtml(d) {
+    if (d.observed_monthly_reduction == null) return '';
+    const red = Number(d.observed_monthly_reduction);
+    const clean = Math.abs(red) < 0.005 ? 0 : red;
+    if (clean > 0) {
+      return `<span class="nw-good">Pace: -${nwMoney(clean)}/mo</span>`;
+    }
+    if (clean < 0) {
+      return `<span class="nw-bad">Pace: +${nwMoney(Math.abs(clean))}/mo</span>`;
+    }
+    return `<span class="nw-muted">Pace: Flat ($0.00/mo)</span>`;
+  }
+
+  function nwDebtStatusHtml(d) {
+    if (d.status === 'paydown') {
+      const monthStrLabel = d.estimated_payoff_month ? nwShortMonth(d.estimated_payoff_month) : '—';
+      const interestPart = d.estimated_total_interest != null
+        ? ` · Est. interest: ${nwMoney(d.estimated_total_interest)}`
+        : '';
+      return `<span class="nw-debt-status-good">Est. payoff: ${escapeHtml(monthStrLabel)} (${d.months_to_payoff} months)${escapeHtml(interestPart)}</span>`;
+    }
+    if (d.status === 'flat_or_growing') {
+      return `<span class="nw-debt-status-warn">Flat / growing — no payoff date at current pace</span>`;
+    }
+    if (d.status === 'payment_too_low') {
+      const minText = d.min_monthly_interest != null ? nwMoney(d.min_monthly_interest) : '$0.00';
+      return `<span class="nw-debt-status-bad">Payment does not cover monthly interest (min &gt; ${escapeHtml(minText)}/mo)</span>`;
+    }
+    if (d.status === 'over_100_years') {
+      return `<span class="nw-debt-status-warn">&gt; 100 years — no payoff date within horizon</span>`;
+    }
+    if (d.status === 'paid_off') {
+      return `<span class="nw-debt-status-good">Paid off</span>`;
+    }
+    if (d.needs_snapshot) {
+      return `<span class="nw-muted">No balance on file</span>`;
+    }
+    return `<span class="nw-muted">Need at least 2 snapshots to estimate pace</span>`;
+  }
+
+  function renderDebtPaydownTracker(dp) {
+    activeDebtChartIds.forEach(id => destroyChart(id));
+    activeDebtChartIds = [];
+
+    const totalEl = document.getElementById('debt-total-value');
+    if (totalEl) totalEl.textContent = nwMoney(dp.total_debt);
+
+    const ccToggle = document.getElementById('debt-include-credit');
+    const ccLabel = document.getElementById('debt-include-credit-label');
+    if (ccToggle) ccToggle.checked = Boolean(dp.include_credit_cards);
+    if (ccLabel) {
+      ccLabel.textContent = dp.credit_card_count > 0
+        ? `Include credit cards (${dp.credit_card_count})`
+        : 'Include credit cards';
+    }
+
+    const listEl = document.getElementById('nw-debt-list');
+    const debts = Array.isArray(dp.debts) ? dp.debts : [];
+    if (debts.length === 0) {
+      const hint = dp.credit_card_count > 0 && !dp.include_credit_cards
+        ? ' Enable "Include credit cards" above to track them.'
+        : '';
+      listEl.innerHTML = `<div class="empty-state" style="padding:1rem 0;">No debt accounts tracked.${escapeHtml(hint)}</div>`;
+      return;
+    }
+
+    listEl.innerHTML = debts.map(d => {
+      const hasOverride = d.override && d.override.apr_pct != null && d.override.monthly_payment != null;
+      const isExpanded = hasOverride || openDebtOverrideIds.has(d.account_id);
+      const typeLabel = d.account_type === 'credit' ? 'Credit' : 'Loan';
+      const ownerHtml = d.owner ? `<span class="nw-acct-meta">${escapeHtml(d.owner)}</span>` : '';
+      const balText = d.needs_snapshot || d.current_balance == null ? 'No balance on file' : nwMoney(d.current_balance);
+      const updatedText = d.latest_month ? nwShortMonth(d.latest_month) : '—';
+      const modePill = d.projection_mode === 'amortization'
+        ? `<span class="nw-pill nw-pill-accent">Amortization</span>`
+        : `<span class="nw-pill">Observed Pace</span>`;
+      const hasHistory = Array.isArray(d.history) && d.history.length > 0;
+      const aprVal = hasOverride ? String(d.override.apr_pct) : '';
+      const pmtVal = hasOverride ? String(d.override.monthly_payment) : '';
+
+      return `
+        <div class="nw-debt-item" id="debt-card-${d.account_id}">
+          <div class="nw-debt-item-head">
+            <div class="nw-debt-item-title">
+              <span class="nw-acct-name" style="font-weight:700;">${escapeHtml(d.account_name)}</span>
+              <span class="nw-pill">${escapeHtml(typeLabel)}</span>
+              ${ownerHtml}
+            </div>
+            <div class="nw-debt-item-balwrap">
+              <div class="nw-debt-item-bal">${escapeHtml(balText)}</div>
+              <div class="nw-debt-item-updated">Updated ${escapeHtml(updatedText)}</div>
+            </div>
+          </div>
+
+          <div class="nw-debt-proj-row">
+            ${modePill}
+            ${nwDebtPaceHtml(d)}
+            ${nwDebtStatusHtml(d)}
+          </div>
+
+          ${hasHistory
+            ? `<div class="nw-debt-chart-wrap"><canvas id="debt-chart-${d.account_id}"></canvas></div>`
+            : `<div class="empty-state" style="padding:0.5rem 0; font-size:0.84rem;">Add a balance snapshot to chart this debt over time.</div>`
+          }
+
+          <div class="nw-debt-override-panel">
+            <button type="button" class="btn-link" onclick="toggleDebtOverridePanel(${d.account_id})">
+              ${hasOverride ? 'Edit APR / payment' : 'Set APR / payment'}
+            </button>
+            <form id="debt-override-form-${d.account_id}" class="nw-override-form"
+                  style="display:${isExpanded ? 'flex' : 'none'}; margin-bottom:0;"
+                  onsubmit="saveDebtOverride(event, ${d.account_id})" novalidate>
+              <div class="nw-override-field">
+                <label for="debt-apr-${d.account_id}">APR (%)</label>
+                <input type="number" id="debt-apr-${d.account_id}" min="0" max="100" step="0.01"
+                       placeholder="e.g. 6.0" value="${escapeHtml(aprVal)}">
+              </div>
+              <div class="nw-override-field">
+                <label for="debt-pmt-${d.account_id}">Target Monthly Payment ($)</label>
+                <input type="number" id="debt-pmt-${d.account_id}" min="0.01" step="0.01"
+                       placeholder="e.g. 500" value="${escapeHtml(pmtVal)}">
+              </div>
+              <div class="nw-override-actions">
+                <button type="submit" class="nw-tracker-btn">Save</button>
+                ${hasOverride
+                  ? `<button type="button" class="nw-tracker-btn nw-tracker-btn-secondary" onclick="clearDebtOverride(${d.account_id})">Clear override</button>`
+                  : ''
+                }
+              </div>
+              <div id="debt-override-error-${d.account_id}" class="nw-tracker-error" style="display:none;"></div>
+            </form>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    debts.forEach(d => {
+      if (!Array.isArray(d.history) || d.history.length === 0) return;
+      const canvasId = `debt-chart-${d.account_id}`;
+      try {
+        renderChart(canvasId, {
+          type: 'line',
+          data: {
+            labels: d.history.map(p => p.month),
+            datasets: [{
+              label: d.account_name,
+              data: d.history.map(p => p.balance),
+              borderColor: '#ff453a',
+              backgroundColor: 'rgba(255,69,58,0.12)',
+              fill: true,
+              tension: 0.25,
+              borderWidth: 2,
+            }],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                callbacks: {
+                  label: ctx => `${nwMoney(ctx.parsed.y)}`,
+                },
+              },
+            },
+            scales: {
+              x: { ticks: { color: '#8e8e93', maxRotation: 45 } },
+              y: {
+                beginAtZero: true,
+                ticks: { color: '#8e8e93', callback: v => nwAxisTick(v) },
+              },
+            },
+          },
+        });
+        activeDebtChartIds.push(canvasId);
+      } catch (e) {
+        // Keep debt card usable if Chart.js is unavailable.
+      }
+    });
+  }
+
+  function toggleDebtOverridePanel(accountId) {
+    const form = document.getElementById(`debt-override-form-${accountId}`);
+    if (!form) return;
+    if (form.style.display === 'none') {
+      form.style.display = 'flex';
+      openDebtOverrideIds.add(accountId);
+    } else {
+      form.style.display = 'none';
+      openDebtOverrideIds.delete(accountId);
+    }
+  }
+
+  function showDebtOverrideError(accountId, msg) {
+    const el = document.getElementById(`debt-override-error-${accountId}`);
+    if (!el) return;
+    if (msg) {
+      el.textContent = msg;
+      el.style.display = 'block';
+    } else {
+      el.textContent = '';
+      el.style.display = 'none';
+    }
+  }
+
+  async function saveDebtOverride(event, accountId) {
+    event.preventDefault();
+    const aprRaw = (document.getElementById(`debt-apr-${accountId}`).value || '').trim();
+    const pmtRaw = (document.getElementById(`debt-pmt-${accountId}`).value || '').trim();
+    const apr = Number(aprRaw);
+    const pmt = Number(pmtRaw);
+    if (!aprRaw || !pmtRaw || !Number.isFinite(apr) || !Number.isFinite(pmt)) {
+      showDebtOverrideError(accountId, 'Enter both APR (%) and monthly payment ($).');
+      return;
+    }
+    if (apr < 0 || apr > 100) {
+      showDebtOverrideError(accountId, 'APR must be between 0 and 100.');
+      return;
+    }
+    if (pmt < 0.01) {
+      showDebtOverrideError(accountId, 'Monthly payment must be at least $0.01.');
+      return;
+    }
+    showDebtOverrideError(accountId, '');
+    try {
+      await apiFetch(`${API}/networth/trackers/debts/${accountId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ apr_pct: apr, monthly_payment: pmt }),
+      });
+      openDebtOverrideIds.add(accountId);
+      await loadNetWorthTrackers();
+    } catch (e) {
+      showDebtOverrideError(accountId, e.message || 'Could not save override.');
+    }
+  }
+
+  async function clearDebtOverride(accountId) {
+    showDebtOverrideError(accountId, '');
+    try {
+      await apiFetch(`${API}/networth/trackers/debts/${accountId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ apr_pct: null, monthly_payment: null }),
+      });
+      openDebtOverrideIds.delete(accountId);
+      await loadNetWorthTrackers();
+    } catch (e) {
+      showDebtOverrideError(accountId, e.message || 'Could not clear override.');
+    }
+  }
+
+  async function toggleIncludeCreditCards(checked) {
+    try {
+      await apiFetch(`${API}/networth/trackers/settings`, {
+        method: 'PATCH',
+        body: JSON.stringify({ include_credit_cards: Boolean(checked) }),
+      });
+      await loadNetWorthTrackers();
+    } catch (e) {
+      await loadNetWorthTrackers();
     }
   }
 
