@@ -3,16 +3,16 @@
 - **Issue:** #17
 - **PR:** #81
 - **Branch:** `feat/017-safe-spending-and-earliest-retirement`
-- **Commit verified:** `3983d2e`
+- **Commit verified:** `526c0ab`
 - **Verifier model:** `Gemini 4 Neon (Medium)`
 - **Date:** 2026-12-28
 - **Environment:** Local uvicorn on `http://127.0.0.1:8117` (fresh seeded demo database via `scripts/seed_demo_db.py`, login `shaka` / `demo`; plus fresh empty database with `FINANCE_PIN_SHAKA=demo` for criterion 14 and isolated temporary SQLite databases via `TestClient` for synthetic fixture criteria 2–6); Playwright headless Chromium (`1280×800` desktop, `390×844` mobile).
-- **Full pytest suite:** `645 passed in 125.13s` (`.venv/bin/python -m pytest -q`).
+- **Full pytest suite:** `694 passed in 139.04s` (`.venv/bin/python -m pytest -q`).
 
 ## Summary
 
-- **PASS:** 14 / 15
-- **FAIL:** 1 / 15 (Criterion 15 — mobile `390×844` horizontal overflow in `.ret-solver-sensitivity-grid`)
+- **PASS:** 15 / 15
+- **FAIL:** 0 / 15
 
 ## Acceptance Criteria Verdicts
 
@@ -69,9 +69,9 @@
 14. **PASS** — Fresh empty database (no saved retirement plan) shows empty state with content hidden.
     - Server started on `127.0.0.1:8117` with `FINANCE_PIN_SHAKA=demo` and no `data/finance.db`. Opening Retirement tab displayed `Save a retirement plan above to solve safe spending and earliest retirement dates.` with `#ret-solver-content` hidden (`display: none`) and neither `#retirement-solver-chart` nor `#ret-solver-kpis` visible.
     - Screenshot: [c14-empty-db.png](017-safe-spending-and-earliest-retirement.verification/c14-empty-db.png)
-15. **FAIL** — Mobile `390×844` viewport suffers horizontal page overflow (`document.documentElement.scrollWidth = 673 > window.innerWidth = 390`, `+283px` overflow) inside `.ret-solver-sensitivity-grid`.
-    - Controls (`#ret-solver-target`, `#ret-solver-legacy`, `#ret-solver-recalc-btn` all `44px` tall), single-column KPI cards (`329px` wide), and `#mobile-bottom-nav` rendered cleanly.
-    - **Defect:** `.ret-solver-sensitivity-grid` (`clientWidth: 329px`, `scrollWidth: 642px`) has two direct `<div>` grid items whose computed `min-width` is `auto` (missing `min-width: 0` on `.ret-solver-sensitivity-grid > *`). Because CSS Grid defaults items to `min-width: auto`, both children expand to `642px` (`right: 673px`) to accommodate `.chart-scroll-inner.chart-scroll-wide`, pushing both the chart and sensitivity table past the `390px` viewport edge instead of scrolling inside `.chart-scroll-wrap` and `.ret-solver-table-wrap`.
-    - **Expected:** `document.documentElement.scrollWidth <= window.innerWidth` (`<= 390`) with horizontal scrolling contained strictly inside `.chart-scroll-wrap` and `.ret-solver-table-wrap`.
-    - **Suggested fix:** Add `.ret-solver-sensitivity-grid > * { min-width: 0; }` (and verify `.ret-solver-table-wrap` / `.chart-scroll-wrap` constrain `max-width: 100%`) in `frontend/index.html`.
+15. **PASS** — Mobile `390×844` viewport layout stacks cleanly with zero horizontal page overflow and `#mobile-bottom-nav` intact.
+    - Verified `window.innerWidth == 390` and `document.documentElement.scrollWidth == 390` (`body.scrollWidth == 390`, `0px` horizontal page overflow).
+    - Controls (`#ret-solver-target`, `#ret-solver-legacy`, `#ret-solver-recalc-btn`) are all `44px` tall (`>= 44px` touch targets); all 4 KPI cards stack cleanly in a single column (`left: 30`, `right: 360`, `width: 329px`) with no overlap.
+    - `.ret-solver-sensitivity-grid` (`width: 329px`, `scrollWidth: 329px`) and both direct `<div>` children (`min-width: 0px`, `width: 329px`, `right: 360`) stay strictly inside the card while `.chart-scroll-wrap` (`scrollWidth: 600`, `clientWidth: 329`) and `.ret-solver-table-wrap` (`scrollWidth: 642`, `clientWidth: 329`) scroll horizontally only inside their own wrappers.
+    - `#mobile-bottom-nav` remains visible and intact at the bottom (`top: 790`, `bottom: 844`, `width: 390`).
     - Screenshots: [c15-mobile-top.png](017-safe-spending-and-earliest-retirement.verification/c15-mobile-top.png), [c15-mobile-sensitivity.png](017-safe-spending-and-earliest-retirement.verification/c15-mobile-sensitivity.png)
