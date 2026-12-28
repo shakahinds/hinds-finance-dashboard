@@ -2362,10 +2362,14 @@
   }
   .portfolio-alloc-grid {
     display: grid;
-    grid-template-columns: minmax(220px, 300px) 1fr;
+    grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
     gap: 1.25rem;
     align-items: start;
   }
+  .portfolio-alloc-grid > * { min-width: 0; }
+  .portfolio-card-header .btn,
+  .portfolio-targets-actions .btn,
+  #holdings-tbody .btn { margin-top: 0; }
   .portfolio-chart-wrap {
     position: relative;
     height: 240px;
@@ -2486,13 +2490,13 @@
   }
   @media (max-width: 767px) {
     .portfolio-alloc-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
     .portfolio-kpi-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
     .portfolio-form-row {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>
@@ -9753,6 +9757,7 @@
   ];
   const PORTFOLIO_UNCLASSIFIED_COLOR = '#94a3b8';
   let lastPortfolioAnalysis = null;
+  let currentHoldingsAccountId = null;
   let _holdingLookupTimer = null;
 
   function portfolioAssetClassColor(key) {
@@ -10106,7 +10111,7 @@
     if (!modal) return;
     const acctSel = document.getElementById('add-holding-account');
     const invAccounts = accounts.filter(a => INVESTMENT_TYPES.includes(a.type) && a.type !== 'real_estate');
-    const chosenId = accountId != null ? accountId : lastAccountId;
+    const chosenId = accountId != null ? accountId : currentHoldingsAccountId;
     if (acctSel) {
       acctSel.innerHTML = invAccounts.map(
         a => `<option value="${a.id}"${String(a.id) === String(chosenId) ? ' selected' : ''}>${escapeHtml(accountDisplayName(a))}</option>`
@@ -10195,9 +10200,9 @@
     const desc = document.getElementById('add-holding-description').value.trim();
     if (desc) payload.description = desc;
     const cls = document.getElementById('add-holding-asset-class').value;
-    payload.asset_class = cls === '' ? null : cls;
+    if (cls !== '') payload.asset_class = cls;
     const erRaw = document.getElementById('add-holding-er').value.trim();
-    payload.expense_ratio = erRaw === '' ? null : Number(erRaw);
+    if (erRaw !== '') payload.expense_ratio = Number(erRaw);
     const shRaw = document.getElementById('add-holding-shares').value.trim();
     if (shRaw !== '') payload.shares = Number(shRaw);
     const prRaw = document.getElementById('add-holding-price').value.trim();
@@ -10215,7 +10220,7 @@
       });
       closeAddHoldingModal();
       showToast(`✅ Added ${symbol}`);
-      lastAccountId = accountId;
+      currentHoldingsAccountId = accountId;
       await loadHoldings(accountId);
       await loadPortfolioAnalysis();
     } catch (e) {
@@ -10318,6 +10323,7 @@
   }
 
   async function loadHoldings(accountId) {
+    currentHoldingsAccountId = accountId;
     try {
       const holdings = await apiFetch(`${API}/holdings?account_id=${accountId}`);
       const card = document.getElementById('holdings-card');
