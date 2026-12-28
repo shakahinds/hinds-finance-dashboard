@@ -2,7 +2,7 @@
 
 import sqlite3
 
-from backend.main import auto_categorize
+from backend.main import auto_categorize, suggest_merchant_keyword
 
 
 def _conn(test_db):
@@ -31,16 +31,19 @@ def test_auto_categorize_case_insensitive_substring(test_db):
         conn.close()
 
 
-def test_auto_categorize_first_rule_wins(test_db):
-    """Earlier-inserted (more specific) rules beat later generic ones —
-    the ordering contract the seed script depends on (e.g. Audible before Amazon)."""
+def test_auto_categorize_longest_keyword_wins(test_db):
+    """Longer (more specific) rules beat shorter generic ones regardless of
+    insertion order, and equal-length rules break ties by lowest id."""
     conn = _conn(test_db)
     try:
-        _add_rule(conn, "audible", "Subscriptions")
-        _add_rule(conn, "amzn.com", "Shopping")
+        _add_rule(conn, "amazon", "Shopping")
+        _add_rule(conn, "amazon prime", "Subscriptions")
+        _add_rule(conn, "coffee", "Dining")
+        _add_rule(conn, "bakery", "Groceries")
         conn.commit()
-        assert auto_categorize(conn, "Audible*Q33TP3UK3 Amzn.com/bill NJ") == "Subscriptions"
+        assert auto_categorize(conn, "AMAZON PRIME VIDEO 03/14") == "Subscriptions"
         assert auto_categorize(conn, "AMAZON MKTPL*VS2J28R93 Amzn.com/bill WA") == "Shopping"
+        assert auto_categorize(conn, "COFFEE BAKERY") == "Dining"
     finally:
         conn.close()
 
@@ -51,3 +54,12 @@ def test_auto_categorize_no_match_returns_none(test_db):
         assert auto_categorize(conn, "SOME NEVER SEEN MERCHANT") is None
     finally:
         conn.close()
+
+
+def test_suggest_merchant_keyword_blank_and_fallback():
+    assert suggest_merchant_keyword("") == ""
+    assert suggest_merchant_keyword("   ") == ""
+    assert suggest_merchant_keyword("#12345 03/14") == "#12345 03/14"
+    assert suggest_merchant_keyword("POS DEBIT SQ *BLUE BOTTLE COFFEE 2026-03-10") == (
+        "BLUE BOTTLE COFFEE"
+    )

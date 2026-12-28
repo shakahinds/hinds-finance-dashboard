@@ -99,6 +99,7 @@
     cursor: pointer; transition: background 0.2s;
   }
   .btn:hover { background: var(--accent-dark); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .btn.secondary { background: var(--bg); color: var(--text); border: 1px solid var(--border); }
   .btn.secondary:hover { background: #2c2c2e; }
   .btn-link { background: none; border: none; color: var(--accent); font-size: 0.85rem; cursor: pointer; margin-top: 0.5rem; }
@@ -165,6 +166,158 @@
   @media (max-width: 420px) {
     .tx-filters { grid-template-columns: minmax(0, 1fr); }
     .tx-filter-search { grid-column: auto; }
+  }
+
+  /* ── Spending: Apply to Similar Transactions banner ── */
+  .tx-similar-banner {
+    background: var(--bg); border: 1px solid var(--border);
+    border-left: 3px solid var(--accent); border-radius: 12px;
+    padding: 0.9rem 1rem; margin-bottom: 0.9rem;
+  }
+  .tx-similar-header {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    gap: 0.5rem;
+  }
+  .tx-similar-title { font-size: 0.92rem; font-weight: 700; color: var(--text); }
+  .tx-similar-dismiss-btn {
+    background: none; border: none; color: var(--muted); font-size: 1rem;
+    line-height: 1; cursor: pointer; padding: 0.15rem 0.4rem; border-radius: 6px;
+    flex-shrink: 0;
+  }
+  .tx-similar-dismiss-btn:hover { color: var(--text); background: var(--card); }
+  .tx-similar-controls {
+    display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
+    margin-top: 0.65rem;
+  }
+  .tx-similar-keyword-wrap { flex: 1 1 200px; min-width: 0; }
+  .tx-similar-controls label { margin: 0 0 0.2rem; }
+  .tx-similar-controls .btn {
+    margin-top: 0; padding: 0.55rem 1rem; font-size: 0.85rem; white-space: nowrap;
+  }
+  .tx-similar-options {
+    display: flex; flex-wrap: wrap; gap: 0.45rem 1.25rem; margin-top: 0.6rem;
+  }
+  .tx-similar-check {
+    display: inline-flex; align-items: flex-start; gap: 0.4rem;
+    font-size: 0.84rem; color: var(--muted); cursor: pointer;
+    margin: 0; white-space: normal; line-height: 1.3;
+  }
+  .tx-similar-check input[type=checkbox] {
+    width: auto; accent-color: var(--accent); cursor: pointer; margin-top: 0.15rem;
+    flex-shrink: 0;
+  }
+  .tx-similar-preview {
+    margin-top: 0.65rem; font-size: 0.83rem; color: var(--muted);
+  }
+  .tx-similar-samples {
+    list-style: none; margin-top: 0.4rem; display: flex; flex-direction: column;
+    gap: 0.3rem;
+  }
+  .tx-similar-sample {
+    display: flex; flex-wrap: wrap; gap: 0.25rem 0.6rem; align-items: center;
+    padding: 0.35rem 0.55rem; background: var(--card);
+    border: 1px solid var(--border); border-radius: 8px;
+    font-size: 0.8rem; color: var(--text);
+  }
+  .tx-similar-sample-date { color: var(--muted); white-space: nowrap; }
+  .tx-similar-sample-desc { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+  .tx-similar-cat-badge {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
+    padding: 0.1rem 0.5rem; font-size: 0.72rem; color: var(--muted); white-space: nowrap;
+  }
+
+  /* ── Category Rules modal ── */
+  .rules-modal-overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 90;
+    display: flex; align-items: center; justify-content: center; padding: 1rem;
+  }
+  .rules-modal-box {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: var(--radius); box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+    width: 94%; max-width: 760px; max-height: 85vh;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .rules-modal-header {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    gap: 0.75rem; padding: 1.15rem 1.4rem 0.85rem;
+    border-bottom: 1px solid var(--border); flex-shrink: 0;
+  }
+  .rules-modal-header h2 { margin: 0; font-size: 1.1rem; }
+  .rules-modal-note {
+    color: var(--muted); font-size: 0.82rem; margin-top: 0.25rem; line-height: 1.35;
+  }
+  .rules-close-btn {
+    background: none; border: none; color: var(--muted); font-size: 1.15rem;
+    line-height: 1; cursor: pointer; padding: 0.25rem 0.45rem; border-radius: 8px;
+    flex-shrink: 0;
+  }
+  .rules-close-btn:hover { color: var(--text); background: var(--bg); }
+  .rules-modal-body {
+    padding: 1rem 1.4rem 1.25rem; display: flex; flex-direction: column;
+    gap: 0.85rem; overflow-y: auto; flex: 1; min-height: 0;
+  }
+  .rules-add-form {
+    display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto;
+    gap: 0.5rem; align-items: center;
+  }
+  .rules-add-form .btn {
+    margin-top: 0; padding: 0.6rem 1.1rem; font-size: 0.88rem; white-space: nowrap;
+  }
+  .rules-form-error {
+    color: var(--bad); font-size: 0.83rem; margin-top: -0.45rem;
+  }
+  .rules-toolbar {
+    display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
+  }
+  .rules-toolbar #rules-search { flex: 1 1 180px; min-width: 0; }
+  .rules-toolbar #rules-filter-category { flex: 0 1 185px; min-width: 140px; }
+  .rules-toolbar-meta {
+    display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
+    justify-content: space-between; width: 100%;
+  }
+  .rules-count { font-size: 0.82rem; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  .rules-toolbar .btn {
+    margin-top: 0; padding: 0.45rem 0.85rem; font-size: 0.83rem; white-space: nowrap;
+  }
+  .rules-run-result {
+    background: var(--bg); border: 1px solid var(--border);
+    border-left: 3px solid var(--accent); border-radius: 10px;
+    padding: 0.65rem 0.85rem; font-size: 0.84rem; line-height: 1.4;
+  }
+  .rules-run-result.has-updates { border-left-color: var(--good); }
+  .rules-run-result.is-error { border-left-color: var(--bad); color: var(--bad); }
+  .rules-run-breakdown { color: var(--muted); margin-top: 0.2rem; font-size: 0.8rem; }
+  .rules-table-wrap {
+    border: 1px solid var(--border); border-radius: 10px;
+    overflow-x: auto; overflow-y: auto; max-height: 360px; flex-shrink: 0;
+  }
+  #rules-table { min-width: 320px; }
+  #rules-table th, #rules-table td { padding: 0.55rem 0.65rem; vertical-align: middle; }
+  .rules-keyword-cell { font-weight: 600; overflow-wrap: anywhere; }
+  .rules-actions-col, .rules-actions-cell { white-space: nowrap; text-align: right; }
+  .rules-actions-cell .btn {
+    margin-top: 0; padding: 0.3rem 0.65rem; font-size: 0.8rem; margin-left: 0.35rem;
+  }
+  .rules-actions-cell .btn:first-child { margin-left: 0; }
+  .rules-btn-danger { color: var(--bad) !important; }
+  .rules-row-error { color: var(--bad); font-size: 0.78rem; margin-top: 0.3rem; }
+  @media (max-width: 760px) {
+    .rules-modal-box { width: 96%; max-height: 90vh; }
+    .rules-modal-header { padding: 1rem 1rem 0.75rem; }
+    .rules-modal-body { padding: 0.85rem 1rem 1rem; }
+    .rules-add-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .rules-add-form .btn { grid-column: span 2; width: 100%; }
+    .rules-toolbar #rules-filter-category { flex: 1 1 140px; }
+    .tx-similar-controls .btn { width: 100%; }
+  }
+  @media (max-width: 420px) {
+    .rules-modal-overlay { padding: 0.5rem; }
+    .rules-modal-box { width: 100%; max-height: 92vh; }
+    .rules-add-form { grid-template-columns: minmax(0, 1fr); }
+    .rules-add-form .btn { grid-column: auto; width: 100%; }
+    .rules-toolbar-meta { flex-direction: column; align-items: stretch; }
+    .rules-toolbar .btn { width: 100%; }
+    .tx-actions .btn { flex: 1 1 auto; text-align: center; }
   }
 
   .progress-track { background: var(--bg); border-radius: 8px; height: 10px; overflow: hidden; margin-top: 0.3rem; }
@@ -707,7 +860,7 @@
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
-    .dash-header, .pin-overlay, .toast, .idle-warning, .no-print, .tab-page:not(#tab-backup) {
+    .dash-header, .pin-overlay, .rules-modal-overlay, .tx-similar-banner, .toast, .idle-warning, .no-print, .tab-page:not(#tab-backup) {
       display: none !important;
     }
     #tab-backup { display: block !important; }
@@ -995,9 +1148,34 @@
         <div class="tx-toolbar">
           <div class="tx-summary" id="tx-summary">—</div>
           <div class="tx-actions">
+            <button type="button" class="btn secondary" id="tx-rules-btn">Category Rules</button>
             <button type="button" class="btn secondary" id="tx-clear-btn">Clear filters</button>
             <button type="button" class="btn secondary" id="tx-export-btn">Export CSV</button>
           </div>
+        </div>
+        <div id="tx-similar-banner" class="tx-similar-banner" hidden>
+          <div class="tx-similar-header">
+            <div class="tx-similar-title" id="tx-similar-title">Apply category to similar transactions?</div>
+            <button type="button" class="tx-similar-dismiss-btn" id="tx-similar-dismiss-btn" aria-label="Dismiss">✕</button>
+          </div>
+          <div class="tx-similar-controls">
+            <div class="tx-similar-keyword-wrap">
+              <label for="tx-similar-keyword">Matching keyword</label>
+              <input type="text" id="tx-similar-keyword" placeholder="Keyword to match descriptions…" autocomplete="off">
+            </div>
+            <button type="button" class="btn" id="tx-similar-apply-btn" disabled>Apply to 0 similar transactions</button>
+          </div>
+          <div class="tx-similar-options">
+            <label class="tx-similar-check" id="tx-similar-overwrite-wrap" hidden>
+              <input type="checkbox" id="tx-similar-overwrite">
+              <span id="tx-similar-overwrite-label">Also overwrite 0 transactions with a different category</span>
+            </label>
+            <label class="tx-similar-check" id="tx-similar-save-rule-wrap" hidden>
+              <input type="checkbox" id="tx-similar-save-rule">
+              <span>Save as keyword rule</span>
+            </label>
+          </div>
+          <div class="tx-similar-preview" id="tx-similar-preview"></div>
         </div>
         <div class="table-scroll">
           <table id="transactions-table">
@@ -1764,6 +1942,48 @@
 </div>
 
 <script src="/vendor/chart.umd.min.js"></script>
+<!-- Category Rules modal -->
+<div id="category-rules-modal" class="rules-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="rules-modal-title" hidden>
+  <div class="rules-modal-box">
+    <div class="rules-modal-header">
+      <div>
+        <h2 id="rules-modal-title">🏷️ Category Rules</h2>
+        <p class="rules-modal-note">Case-insensitive substring match; longer, more specific keywords always win first (e.g. "amazon prime" beats "amazon").</p>
+      </div>
+      <button type="button" class="rules-close-btn" id="rules-close-btn" aria-label="Close Category Rules">✕</button>
+    </div>
+    <div class="rules-modal-body">
+      <form id="rules-add-form" class="rules-add-form" novalidate>
+        <input type="text" id="rule-add-keyword" placeholder="Keyword, e.g. starbucks or amazon prime" autocomplete="off" aria-label="Rule keyword">
+        <select id="rule-add-category" aria-label="Rule category"></select>
+        <button type="submit" class="btn" id="rule-add-btn">Add rule</button>
+      </form>
+      <div id="rule-form-error" class="rules-form-error" role="alert" hidden></div>
+      <div class="rules-toolbar">
+        <input type="text" id="rules-search" placeholder="Filter rules by keyword…" autocomplete="off" aria-label="Filter rules by keyword">
+        <select id="rules-filter-category" aria-label="Filter rules by category"></select>
+        <div class="rules-toolbar-meta">
+          <span id="rules-count" class="rules-count">0 rules</span>
+          <button type="button" class="btn secondary" id="rules-run-btn">Run rules on uncategorized</button>
+        </div>
+      </div>
+      <div id="rules-run-result" class="rules-run-result" hidden></div>
+      <div class="rules-table-wrap">
+        <table id="rules-table">
+          <thead>
+            <tr>
+              <th>Keyword</th>
+              <th>Category</th>
+              <th class="rules-actions-col">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="rules-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
   // ═══════════════════════════════════════════
   //  CONFIG
@@ -1814,6 +2034,8 @@
   // Show the login gate and hide the app (used on idle logout and any 401).
   function showLoginScreen() {
     stopIdleTracker();
+    closeCategoryRulesModal();
+    dismissTxSimilarBanner();
     document.getElementById('app').style.display = 'none';
     document.getElementById('pin-overlay').classList.add('active');
     document.getElementById('login-password').value = '';
@@ -2085,6 +2307,7 @@
     try {
       categories = await apiFetch(`${API}/categories`);
       renderCategoryFilterSelect();
+      populateCategoryRuleSelects();
     } catch (e) { /* toast already shown */ }
   }
 
@@ -2477,7 +2700,7 @@
       select.appendChild(opt);
     }
     select.value = selected;
-    select.addEventListener('change', () => patchTransactionCategory(txn.id, select.value));
+    select.addEventListener('change', () => patchTransactionCategory(txn.id, select.value, selected, txn.description));
     return select;
   }
 
@@ -2690,7 +2913,7 @@
     }
   }
 
-  async function patchTransactionCategory(id, category) {
+  async function patchTransactionCategory(id, category, previousCategory, description) {
     try {
       await apiFetch(`${API}/transactions/${id}`, {
         method: 'PATCH',
@@ -2700,7 +2923,761 @@
       // Refresh both the Cash Flow card and the filtered Transactions ledger.
       loadCashflowCard();
       loadTransactions();
+      const prev = previousCategory == null ? 'Uncategorized' : previousCategory;
+      if (category !== prev) {
+        openTxSimilarBanner(id, category, prev, description);
+      }
     } catch (e) { /* toast already shown */ }
+  }
+
+  // ═══════════════════════════════════════════
+  //  CATEGORY RULES MODAL
+  // ═══════════════════════════════════════════
+  let categoryRulesAll = [];
+  let categoryRulesLoad = 0;
+  let categoryRulesError = false;
+  let editingRuleId = null;
+  let editingRuleError = '';
+  let editingRuleKeywordDraft = '';
+  let editingRuleCategoryDraft = '';
+
+  function populateCategoryRuleSelects() {
+    const addSel = document.getElementById('rule-add-category');
+    const filterSel = document.getElementById('rules-filter-category');
+    if (addSel) {
+      const prevAdd = addSel.value;
+      addSel.innerHTML = '';
+      for (const c of categories) {
+        const opt = document.createElement('option');
+        opt.value = String(c.id);
+        opt.textContent = c.name;
+        addSel.appendChild(opt);
+      }
+      if (prevAdd && categories.some(c => String(c.id) === prevAdd)) {
+        addSel.value = prevAdd;
+      }
+    }
+    if (filterSel) {
+      const prevFilter = filterSel.value;
+      filterSel.innerHTML = '';
+      const allOpt = document.createElement('option');
+      allOpt.value = '';
+      allOpt.textContent = 'All categories';
+      filterSel.appendChild(allOpt);
+      for (const c of categories) {
+        const opt = document.createElement('option');
+        opt.value = String(c.id);
+        opt.textContent = c.name;
+        filterSel.appendChild(opt);
+      }
+      if (prevFilter && categories.some(c => String(c.id) === prevFilter)) {
+        filterSel.value = prevFilter;
+      } else {
+        filterSel.value = '';
+      }
+    }
+  }
+
+  function showRuleFormError(msg) {
+    const el = document.getElementById('rule-form-error');
+    if (!el) return;
+    if (msg) {
+      el.textContent = msg;
+      el.hidden = false;
+    } else {
+      el.textContent = '';
+      el.hidden = true;
+    }
+  }
+
+  function openCategoryRulesModal() {
+    const modal = document.getElementById('category-rules-modal');
+    if (!modal) return;
+    populateCategoryRuleSelects();
+    showRuleFormError('');
+    const runResult = document.getElementById('rules-run-result');
+    if (runResult) {
+      runResult.hidden = true;
+      runResult.className = 'rules-run-result';
+      runResult.innerHTML = '';
+    }
+    editingRuleId = null;
+    editingRuleError = '';
+    editingRuleKeywordDraft = '';
+    editingRuleCategoryDraft = '';
+    modal.hidden = false;
+    loadCategoryRules();
+    const kwInput = document.getElementById('rule-add-keyword');
+    if (kwInput) setTimeout(() => kwInput.focus(), 50);
+  }
+
+  function closeCategoryRulesModal() {
+    const modal = document.getElementById('category-rules-modal');
+    if (modal) modal.hidden = true;
+    editingRuleId = null;
+    editingRuleError = '';
+    editingRuleKeywordDraft = '';
+    editingRuleCategoryDraft = '';
+  }
+
+  async function loadCategoryRules() {
+    const load = ++categoryRulesLoad;
+    const tbody = document.getElementById('rules-tbody');
+    const countEl = document.getElementById('rules-count');
+    if (tbody && !categoryRulesAll.length && !categoryRulesError) {
+      tbody.innerHTML = '<tr><td colspan="3" class="empty-state">Loading…</td></tr>';
+    }
+    let resp;
+    try {
+      resp = await fetch(`${API}/category-rules`, { credentials: 'include' });
+    } catch (e) {
+      if (load !== categoryRulesLoad) return;
+      console.error('Category rules fetch error:', e);
+      categoryRulesAll = [];
+      categoryRulesError = true;
+      if (countEl) countEl.textContent = '—';
+      renderCategoryRulesTable();
+      return;
+    }
+    if (load !== categoryRulesLoad) return;
+    if (resp.status === 401) {
+      showLoginScreen();
+      showToast('Session expired — please sign in again');
+      return;
+    }
+    if (!resp.ok) {
+      categoryRulesAll = [];
+      categoryRulesError = true;
+      if (countEl) countEl.textContent = '—';
+      renderCategoryRulesTable();
+      return;
+    }
+    let data;
+    try {
+      data = await resp.json();
+    } catch (e) {
+      if (load !== categoryRulesLoad) return;
+      categoryRulesAll = [];
+      categoryRulesError = true;
+      if (countEl) countEl.textContent = '—';
+      renderCategoryRulesTable();
+      return;
+    }
+    if (load !== categoryRulesLoad) return;
+    categoryRulesAll = Array.isArray(data) ? data : [];
+    categoryRulesError = false;
+    renderCategoryRulesTable();
+  }
+
+  function renderCategoryRulesTable() {
+    const tbody = document.getElementById('rules-tbody');
+    const countEl = document.getElementById('rules-count');
+    if (!tbody) return;
+
+    if (categoryRulesError) {
+      if (countEl) countEl.textContent = '—';
+      tbody.innerHTML = '<tr><td colspan="3" class="tx-error-cell">Could not load category rules.' +
+        '<button type="button" class="btn secondary" id="rules-retry-btn">Retry</button></td></tr>';
+      const retryBtn = document.getElementById('rules-retry-btn');
+      if (retryBtn) retryBtn.addEventListener('click', loadCategoryRules);
+      return;
+    }
+
+    const q = (document.getElementById('rules-search')?.value || '').trim().toLowerCase();
+    const catFilter = document.getElementById('rules-filter-category')?.value || '';
+    const isFiltered = Boolean(q || catFilter);
+
+    const filtered = categoryRulesAll.filter(r => {
+      if (q && !(r.keyword || '').toLowerCase().includes(q)) return false;
+      if (catFilter && String(r.category_id) !== catFilter) return false;
+      return true;
+    });
+
+    const total = categoryRulesAll.length;
+    const shown = filtered.length;
+    if (countEl) {
+      const noun = total === 1 ? 'rule' : 'rules';
+      countEl.textContent = isFiltered ? `${shown} of ${total} ${noun}` : `${total} ${noun}`;
+    }
+
+    if (total === 0) {
+      tbody.innerHTML = '<tr><td colspan="3" class="empty-state">No category rules yet. Add a keyword rule above or save one when categorizing a transaction.</td></tr>';
+      return;
+    }
+    if (shown === 0) {
+      tbody.innerHTML = '<tr><td colspan="3" class="empty-state">No rules match the current filter.</td></tr>';
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const r of filtered) {
+      const tr = document.createElement('tr');
+      tr.dataset.ruleId = String(r.id);
+
+      if (r.id === editingRuleId) {
+        const kwTd = document.createElement('td');
+        const kwInput = document.createElement('input');
+        kwInput.type = 'text';
+        kwInput.className = 'rule-edit-keyword';
+        kwInput.value = editingRuleKeywordDraft;
+        kwInput.setAttribute('aria-label', 'Edit rule keyword');
+        kwInput.addEventListener('input', () => {
+          editingRuleKeywordDraft = kwInput.value;
+          editingRuleError = '';
+          const errEl = kwTd.querySelector('.rules-row-error');
+          if (errEl) errEl.remove();
+        });
+        kwInput.addEventListener('keydown', e => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            saveEditedCategoryRule(r.id);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            cancelEditCategoryRule();
+          }
+        });
+        kwTd.appendChild(kwInput);
+        if (editingRuleError) {
+          const errDiv = document.createElement('div');
+          errDiv.className = 'rules-row-error';
+          errDiv.setAttribute('role', 'alert');
+          errDiv.textContent = editingRuleError;
+          kwTd.appendChild(errDiv);
+        }
+        tr.appendChild(kwTd);
+
+        const catTd = document.createElement('td');
+        const catSel = document.createElement('select');
+        catSel.className = 'rule-edit-category';
+        catSel.setAttribute('aria-label', 'Edit rule category');
+        for (const c of categories) {
+          const opt = document.createElement('option');
+          opt.value = String(c.id);
+          opt.textContent = c.name;
+          catSel.appendChild(opt);
+        }
+        catSel.value = String(editingRuleCategoryDraft || r.category_id);
+        catSel.addEventListener('change', () => {
+          editingRuleCategoryDraft = catSel.value;
+        });
+        catTd.appendChild(catSel);
+        tr.appendChild(catTd);
+
+        const actTd = document.createElement('td');
+        actTd.className = 'rules-actions-cell';
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn';
+        saveBtn.textContent = 'Save';
+        saveBtn.addEventListener('click', () => saveEditedCategoryRule(r.id));
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'btn secondary';
+        cancelBtn.textContent = 'Cancel';
+        cancelBtn.addEventListener('click', cancelEditCategoryRule);
+        actTd.appendChild(saveBtn);
+        actTd.appendChild(cancelBtn);
+        tr.appendChild(actTd);
+      } else {
+        const kwTd = document.createElement('td');
+        kwTd.className = 'rules-keyword-cell';
+        kwTd.textContent = r.keyword;
+        tr.appendChild(kwTd);
+
+        const catTd = document.createElement('td');
+        catTd.textContent = r.category_name || '';
+        tr.appendChild(catTd);
+
+        const actTd = document.createElement('td');
+        actTd.className = 'rules-actions-cell';
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'btn secondary';
+        editBtn.textContent = 'Edit';
+        editBtn.addEventListener('click', () => startEditCategoryRule(r));
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn secondary rules-btn-danger';
+        delBtn.textContent = 'Delete';
+        delBtn.addEventListener('click', () => deleteCategoryRule(r.id));
+        actTd.appendChild(editBtn);
+        actTd.appendChild(delBtn);
+        tr.appendChild(actTd);
+      }
+
+      frag.appendChild(tr);
+    }
+    tbody.replaceChildren(frag);
+  }
+
+  function startEditCategoryRule(rule) {
+    editingRuleId = rule.id;
+    editingRuleKeywordDraft = rule.keyword;
+    editingRuleCategoryDraft = String(rule.category_id);
+    editingRuleError = '';
+    renderCategoryRulesTable();
+    const input = document.querySelector('#rules-tbody .rule-edit-keyword');
+    if (input) input.focus();
+  }
+
+  function cancelEditCategoryRule() {
+    editingRuleId = null;
+    editingRuleKeywordDraft = '';
+    editingRuleCategoryDraft = '';
+    editingRuleError = '';
+    renderCategoryRulesTable();
+  }
+
+  async function submitAddCategoryRule(event) {
+    event.preventDefault();
+    showRuleFormError('');
+    const kwInput = document.getElementById('rule-add-keyword');
+    const catSelect = document.getElementById('rule-add-category');
+    const addBtn = document.getElementById('rule-add-btn');
+    const keyword = kwInput.value.trim();
+    const categoryId = parseInt(catSelect.value, 10);
+    if (!keyword) {
+      showRuleFormError('Keyword must not be blank.');
+      kwInput.focus();
+      return;
+    }
+    if (!categoryId) {
+      showRuleFormError('Select a category.');
+      catSelect.focus();
+      return;
+    }
+    addBtn.disabled = true;
+    try {
+      const resp = await fetch(`${API}/category-rules`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ keyword, category_id: categoryId }),
+      });
+      if (resp.status === 401) {
+        showLoginScreen();
+        showToast('Session expired — please sign in again');
+        return;
+      }
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: `HTTP ${resp.status}` }));
+        showRuleFormError(formatApiErrorDetail(err.detail, 'Could not add rule.'));
+        return;
+      }
+      kwInput.value = '';
+      showRuleFormError('');
+      showToast('✅ Rule added');
+      await loadCategoryRules();
+    } catch (e) {
+      console.error('Add category rule error:', e);
+      showRuleFormError('Could not reach server.');
+    } finally {
+      addBtn.disabled = false;
+    }
+  }
+
+  async function saveEditedCategoryRule(ruleId) {
+    const keyword = editingRuleKeywordDraft.trim();
+    const categoryId = parseInt(editingRuleCategoryDraft, 10);
+    if (!keyword) {
+      editingRuleError = 'Keyword must not be blank.';
+      renderCategoryRulesTable();
+      return;
+    }
+    if (!categoryId) {
+      editingRuleError = 'Select a category.';
+      renderCategoryRulesTable();
+      return;
+    }
+    try {
+      const resp = await fetch(`${API}/category-rules/${ruleId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ keyword, category_id: categoryId }),
+      });
+      if (resp.status === 401) {
+        showLoginScreen();
+        showToast('Session expired — please sign in again');
+        return;
+      }
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: `HTTP ${resp.status}` }));
+        editingRuleError = formatApiErrorDetail(err.detail, 'Could not update rule.');
+        renderCategoryRulesTable();
+        return;
+      }
+      editingRuleId = null;
+      editingRuleKeywordDraft = '';
+      editingRuleCategoryDraft = '';
+      editingRuleError = '';
+      showToast('✅ Rule updated');
+      await loadCategoryRules();
+    } catch (e) {
+      console.error('Update category rule error:', e);
+      editingRuleError = 'Could not reach server.';
+      renderCategoryRulesTable();
+    }
+  }
+
+  async function deleteCategoryRule(ruleId) {
+    try {
+      const resp = await fetch(`${API}/category-rules/${ruleId}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      if (resp.status === 401) {
+        showLoginScreen();
+        showToast('Session expired — please sign in again');
+        return;
+      }
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: `HTTP ${resp.status}` }));
+        showToast(`⚠️ ${formatApiErrorDetail(err.detail, 'Could not delete rule.')}`);
+        return;
+      }
+      categoryRulesAll = categoryRulesAll.filter(r => r.id !== ruleId);
+      if (editingRuleId === ruleId) {
+        editingRuleId = null;
+        editingRuleKeywordDraft = '';
+        editingRuleCategoryDraft = '';
+        editingRuleError = '';
+      }
+      renderCategoryRulesTable();
+      showToast('✅ Rule deleted');
+    } catch (e) {
+      console.error('Delete category rule error:', e);
+      showToast('⚠️ Could not reach server.');
+    }
+  }
+
+  async function runCategoryRules() {
+    const btn = document.getElementById('rules-run-btn');
+    const resultEl = document.getElementById('rules-run-result');
+    if (!btn || !resultEl) return;
+    btn.disabled = true;
+    btn.textContent = 'Running…';
+    resultEl.hidden = true;
+    resultEl.className = 'rules-run-result';
+    resultEl.innerHTML = '';
+    try {
+      const resp = await fetch(`${API}/category-rules/run`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      if (resp.status === 401) {
+        showLoginScreen();
+        showToast('Session expired — please sign in again');
+        return;
+      }
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: `HTTP ${resp.status}` }));
+        const msg = formatApiErrorDetail(err.detail, 'Could not run category rules.');
+        resultEl.className = 'rules-run-result is-error';
+        resultEl.textContent = msg;
+        resultEl.hidden = false;
+        showToast(`⚠️ ${msg}`);
+        return;
+      }
+      const data = await resp.json();
+      const updated = data.updated || 0;
+      const checked = data.checked || 0;
+      const remaining = data.remaining_uncategorized || 0;
+      const summary = `${updated} of ${checked} uncategorized transaction${checked === 1 ? '' : 's'} categorized · ${remaining} still uncategorized`;
+      let html = `<div>${escapeHtml(summary)}</div>`;
+      if (Array.isArray(data.updates_by_category) && data.updates_by_category.length > 0) {
+        const parts = data.updates_by_category.map(
+          item => `${escapeHtml(item.category)}: ${item.count}`
+        );
+        html += `<div class="rules-run-breakdown">${parts.join(', ')}</div>`;
+      }
+      resultEl.className = updated > 0 ? 'rules-run-result has-updates' : 'rules-run-result';
+      resultEl.innerHTML = html;
+      resultEl.hidden = false;
+      if (updated > 0) {
+        showToast(`✅ Categorized ${updated} of ${checked} uncategorized transaction${checked === 1 ? '' : 's'}`);
+        loadCashflowCard();
+        loadTransactions();
+      } else {
+        showToast('No uncategorized transactions matched any rule');
+      }
+    } catch (e) {
+      console.error('Run category rules error:', e);
+      resultEl.className = 'rules-run-result is-error';
+      resultEl.textContent = 'Could not reach server.';
+      resultEl.hidden = false;
+      showToast('⚠️ Could not reach server.');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Run rules on uncategorized';
+    }
+  }
+
+  // ═══════════════════════════════════════════
+  //  APPLY TO SIMILAR TRANSACTIONS BANNER
+  // ═══════════════════════════════════════════
+  let txSimilarLoad = 0;
+  let txSimilarDebounceTimer = null;
+  let txSimilarState = null;
+
+  function dismissTxSimilarBanner() {
+    clearTimeout(txSimilarDebounceTimer);
+    txSimilarDebounceTimer = null;
+    ++txSimilarLoad;
+    txSimilarState = null;
+    const banner = document.getElementById('tx-similar-banner');
+    if (banner) banner.hidden = true;
+  }
+
+  function updateTxSimilarApplyButton() {
+    const btn = document.getElementById('tx-similar-apply-btn');
+    if (!btn) return;
+    if (!txSimilarState) {
+      btn.disabled = true;
+      btn.textContent = 'Apply to 0 similar transactions';
+      return;
+    }
+    const kw = (document.getElementById('tx-similar-keyword')?.value || '').trim();
+    const saveRule = Boolean(
+      document.getElementById('tx-similar-save-rule')?.checked &&
+      txSimilarState.newCategory !== 'Uncategorized'
+    );
+    const count = txSimilarState.matchingCount || 0;
+    if (!kw || txSimilarState.isBlank) {
+      btn.disabled = true;
+      btn.textContent = 'Apply to 0 similar transactions';
+    } else if (count > 0) {
+      btn.disabled = false;
+      btn.textContent = `Apply to ${count} similar transaction${count === 1 ? '' : 's'}`;
+    } else if (saveRule) {
+      btn.disabled = false;
+      btn.textContent = 'Save rule';
+    } else {
+      btn.disabled = true;
+      btn.textContent = 'Apply to 0 similar transactions';
+    }
+  }
+
+  function openTxSimilarBanner(transactionId, newCategory, previousCategory, description) {
+    clearTimeout(txSimilarDebounceTimer);
+    txSimilarDebounceTimer = null;
+    txSimilarState = {
+      transactionId,
+      newCategory,
+      previousCategory: previousCategory || 'Uncategorized',
+      description: description || '',
+      matchingCount: 0,
+      otherCategoryCount: 0,
+      keyword: '',
+      isBlank: false,
+    };
+    const banner = document.getElementById('tx-similar-banner');
+    const titleEl = document.getElementById('tx-similar-title');
+    const kwInput = document.getElementById('tx-similar-keyword');
+    const overwriteWrap = document.getElementById('tx-similar-overwrite-wrap');
+    const overwriteBox = document.getElementById('tx-similar-overwrite');
+    const saveRuleWrap = document.getElementById('tx-similar-save-rule-wrap');
+    const saveRuleBox = document.getElementById('tx-similar-save-rule');
+    const previewEl = document.getElementById('tx-similar-preview');
+
+    if (titleEl) titleEl.textContent = `Apply "${newCategory}" to similar transactions?`;
+    if (kwInput) kwInput.value = '';
+    if (overwriteBox) overwriteBox.checked = false;
+    if (overwriteWrap) overwriteWrap.hidden = true;
+    if (saveRuleBox) saveRuleBox.checked = false;
+    if (saveRuleWrap) saveRuleWrap.hidden = (newCategory === 'Uncategorized');
+    if (previewEl) previewEl.textContent = 'Finding similar transactions…';
+    updateTxSimilarApplyButton();
+    if (banner) banner.hidden = false;
+    fetchTxSimilarPreview({ useSuggestedKeyword: true });
+  }
+
+  async function fetchTxSimilarPreview({ useSuggestedKeyword = false } = {}) {
+    if (!txSimilarState) return;
+    const load = ++txSimilarLoad;
+    const kwInput = document.getElementById('tx-similar-keyword');
+    const overwriteBox = document.getElementById('tx-similar-overwrite');
+    const overwriteWrap = document.getElementById('tx-similar-overwrite-wrap');
+    const overwriteLabel = document.getElementById('tx-similar-overwrite-label');
+    const previewEl = document.getElementById('tx-similar-preview');
+
+    const params = new URLSearchParams();
+    params.set('transaction_id', String(txSimilarState.transactionId));
+    params.set('category', txSimilarState.newCategory);
+    params.set('previous_category', txSimilarState.previousCategory);
+    params.set('overwrite_other_categories', overwriteBox?.checked ? 'true' : 'false');
+    params.set('sample_limit', '5');
+    if (!useSuggestedKeyword) {
+      const kw = (kwInput?.value || '').trim();
+      if (!kw) return;
+      params.set('keyword', kw);
+    }
+
+    let resp;
+    try {
+      resp = await fetch(`${API}/transactions/similar?${params.toString()}`, {
+        credentials: 'include',
+      });
+    } catch (e) {
+      if (load !== txSimilarLoad) return;
+      console.error('Similar transactions preview error:', e);
+      txSimilarState.matchingCount = 0;
+      if (previewEl) previewEl.textContent = 'Could not preview similar transactions.';
+      updateTxSimilarApplyButton();
+      return;
+    }
+    if (load !== txSimilarLoad) return;
+    if (resp.status === 401) {
+      showLoginScreen();
+      showToast('Session expired — please sign in again');
+      return;
+    }
+    if (!resp.ok) {
+      txSimilarState.matchingCount = 0;
+      if (previewEl) previewEl.textContent = 'Could not preview similar transactions.';
+      updateTxSimilarApplyButton();
+      return;
+    }
+    let data;
+    try {
+      data = await resp.json();
+    } catch (e) {
+      if (load !== txSimilarLoad) return;
+      txSimilarState.matchingCount = 0;
+      if (previewEl) previewEl.textContent = 'Could not preview similar transactions.';
+      updateTxSimilarApplyButton();
+      return;
+    }
+    if (load !== txSimilarLoad) return;
+
+    if (useSuggestedKeyword) {
+      const suggested = data.suggested_keyword || '';
+      if (kwInput) kwInput.value = suggested;
+      txSimilarState.keyword = suggested;
+    } else {
+      txSimilarState.keyword = data.keyword || '';
+    }
+    txSimilarState.isBlank = !txSimilarState.keyword.trim();
+    txSimilarState.matchingCount = data.matching_count || 0;
+    txSimilarState.otherCategoryCount = data.other_category_count || 0;
+
+    if (overwriteWrap && overwriteLabel) {
+      const other = txSimilarState.otherCategoryCount;
+      if (other > 0 || (overwriteBox && overwriteBox.checked)) {
+        overwriteWrap.hidden = false;
+        overwriteLabel.textContent =
+          `Also overwrite ${other} transaction${other === 1 ? '' : 's'} with a different category`;
+      } else {
+        overwriteWrap.hidden = true;
+        if (overwriteBox) overwriteBox.checked = false;
+      }
+    }
+
+    if (previewEl) {
+      const count = txSimilarState.matchingCount;
+      const samples = Array.isArray(data.samples) ? data.samples : [];
+      if (count === 0) {
+        previewEl.textContent = 'No other matching transactions found.';
+      } else {
+        const shownNote = samples.length < count ? ` (showing ${samples.length})` : '';
+        let html = `<div>${count} matching transaction${count === 1 ? '' : 's'}${shownNote}:</div>`;
+        if (samples.length > 0) {
+          html += '<ul class="tx-similar-samples">';
+          for (const s of samples) {
+            html += `<li class="tx-similar-sample">` +
+              `<span class="tx-similar-sample-date">${escapeHtml(s.date)}</span>` +
+              `<span class="tx-similar-sample-desc">${escapeHtml(s.description)}</span>` +
+              `<span class="tx-similar-cat-badge">${escapeHtml(s.category || 'Uncategorized')}</span>` +
+              `</li>`;
+          }
+          html += '</ul>';
+        }
+        previewEl.innerHTML = html;
+      }
+    }
+    updateTxSimilarApplyButton();
+  }
+
+  function onTxSimilarKeywordInput() {
+    if (!txSimilarState) return;
+    clearTimeout(txSimilarDebounceTimer);
+    txSimilarDebounceTimer = null;
+    const kw = (document.getElementById('tx-similar-keyword')?.value || '').trim();
+    if (!kw) {
+      ++txSimilarLoad;
+      txSimilarState.isBlank = true;
+      txSimilarState.keyword = '';
+      txSimilarState.matchingCount = 0;
+      txSimilarState.otherCategoryCount = 0;
+      const overwriteWrap = document.getElementById('tx-similar-overwrite-wrap');
+      const overwriteBox = document.getElementById('tx-similar-overwrite');
+      if (overwriteBox) overwriteBox.checked = false;
+      if (overwriteWrap) overwriteWrap.hidden = true;
+      const previewEl = document.getElementById('tx-similar-preview');
+      if (previewEl) previewEl.textContent = 'Enter a keyword to match transactions.';
+      updateTxSimilarApplyButton();
+      return;
+    }
+    txSimilarState.isBlank = false;
+    txSimilarDebounceTimer = setTimeout(() => {
+      txSimilarDebounceTimer = null;
+      fetchTxSimilarPreview({ useSuggestedKeyword: false });
+    }, 200);
+  }
+
+  async function applyTxSimilar() {
+    if (!txSimilarState) return;
+    const kwInput = document.getElementById('tx-similar-keyword');
+    const keyword = (kwInput?.value || '').trim();
+    if (!keyword) return;
+    const overwrite = Boolean(document.getElementById('tx-similar-overwrite')?.checked);
+    const saveRule = Boolean(
+      document.getElementById('tx-similar-save-rule')?.checked &&
+      txSimilarState.newCategory !== 'Uncategorized'
+    );
+    const btn = document.getElementById('tx-similar-apply-btn');
+    if (btn) btn.disabled = true;
+    try {
+      const resp = await fetch(`${API}/transactions/apply-similar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          keyword,
+          category: txSimilarState.newCategory,
+          exclude_transaction_id: txSimilarState.transactionId,
+          previous_category: txSimilarState.previousCategory,
+          overwrite_other_categories: overwrite,
+          save_rule: saveRule,
+        }),
+      });
+      if (resp.status === 401) {
+        showLoginScreen();
+        showToast('Session expired — please sign in again');
+        return;
+      }
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: `HTTP ${resp.status}` }));
+        showToast(`⚠️ ${formatApiErrorDetail(err.detail, 'Could not apply category.')}`);
+        updateTxSimilarApplyButton();
+        return;
+      }
+      const data = await resp.json();
+      dismissTxSimilarBanner();
+      const updated = data.updated || 0;
+      let msg = `✅ Updated ${updated} similar transaction${updated === 1 ? '' : 's'}`;
+      if (data.rule_status === 'created') msg += ' · rule saved';
+      else if (data.rule_status === 'updated') msg += ' · rule updated';
+      else if (data.rule_status === 'unchanged') msg += ' · rule already existed';
+      showToast(msg);
+      loadCashflowCard();
+      loadTransactions();
+    } catch (e) {
+      console.error('Apply similar transactions error:', e);
+      showToast('⚠️ Could not reach server.');
+      updateTxSimilarApplyButton();
+    }
   }
 
   function onSpendingMonthChange() {
@@ -6325,6 +7302,32 @@
       });
       document.getElementById('tx-clear-btn').addEventListener('click', clearTransactionFilters);
       document.getElementById('tx-export-btn').addEventListener('click', exportTransactionsCsv);
+      document.getElementById('tx-rules-btn').addEventListener('click', openCategoryRulesModal);
+      document.getElementById('rules-close-btn').addEventListener('click', closeCategoryRulesModal);
+      document.getElementById('category-rules-modal').addEventListener('click', e => {
+        if (e.target === e.currentTarget) closeCategoryRulesModal();
+      });
+      document.addEventListener('keydown', e => {
+        const modal = document.getElementById('category-rules-modal');
+        if (e.key === 'Escape' && modal && !modal.hidden) {
+          e.preventDefault();
+          closeCategoryRulesModal();
+        }
+      });
+      document.getElementById('rules-add-form').addEventListener('submit', submitAddCategoryRule);
+      document.getElementById('rule-add-keyword').addEventListener('input', () => showRuleFormError(''));
+      document.getElementById('rules-search').addEventListener('input', renderCategoryRulesTable);
+      document.getElementById('rules-filter-category').addEventListener('change', renderCategoryRulesTable);
+      document.getElementById('rules-run-btn').addEventListener('click', runCategoryRules);
+
+      document.getElementById('tx-similar-dismiss-btn').addEventListener('click', dismissTxSimilarBanner);
+      document.getElementById('tx-similar-keyword').addEventListener('input', onTxSimilarKeywordInput);
+      document.getElementById('tx-similar-overwrite').addEventListener('change', () => {
+        const kw = (document.getElementById('tx-similar-keyword')?.value || '').trim();
+        if (kw) fetchTxSimilarPreview({ useSuggestedKeyword: false });
+      });
+      document.getElementById('tx-similar-save-rule').addEventListener('change', updateTxSimilarApplyButton);
+      document.getElementById('tx-similar-apply-btn').addEventListener('click', applyTxSimilar);
       document.querySelectorAll('#transactions-table .tx-sort-btn').forEach(btn => {
         btn.addEventListener('click', () => toggleTransactionSort(btn.getAttribute('data-sort')));
       });
