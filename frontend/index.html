@@ -994,6 +994,98 @@
     .ret-seg-btn { padding: 0.35rem 0.55rem; font-size: 0.78rem; }
   }
 
+  /* ── Retirement: Scenario Comparison card ── */
+  .ret-scen-header {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem;
+  }
+  .ret-scen-controls {
+    display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
+  }
+  .ret-scen-controls .btn { margin-top: 0; white-space: nowrap; }
+  .ret-scen-editor {
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: 12px; padding: 1rem; margin: 0.75rem 0 1rem;
+  }
+  .ret-scen-editor h3 { margin: 0 0 0.75rem; font-size: 0.98rem; }
+  .ret-scen-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 0.75rem; margin-bottom: 0.75rem;
+  }
+  .ret-scen-grid label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 0.25rem; }
+  .ret-scen-grid input, .ret-scen-grid select { width: 100%; margin: 0; }
+  .ret-scen-people-list { display: flex; flex-direction: column; gap: 0.65rem; margin-bottom: 0.75rem; }
+  .ret-scen-person-row {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 0.65rem 0.75rem;
+  }
+  .ret-scen-person-name { font-size: 0.85rem; font-weight: 600; margin-bottom: 0.45rem; }
+  .ret-scen-person-fields {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem;
+  }
+  .ret-scen-person-fields label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 0.2rem; }
+  .ret-scen-person-fields input { width: 100%; margin: 0; }
+  .ret-scen-hint { font-size: 0.76rem; color: var(--muted); margin-top: 0.2rem; }
+  .ret-scen-error {
+    background: rgba(255, 69, 58, 0.14); border: 1px solid rgba(255, 69, 58, 0.5);
+    color: var(--text); border-radius: 8px; padding: 0.5rem 0.75rem;
+    font-size: 0.84rem; margin: 0.5rem 0 0.75rem;
+  }
+  .ret-scen-editor-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+  .ret-scen-editor-actions .btn { margin-top: 0; }
+  .ret-scen-confirm-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 0.75rem; flex-wrap: wrap;
+    background: rgba(255, 159, 10, 0.14); border: 1px solid rgba(255, 159, 10, 0.45);
+    border-radius: 10px; padding: 0.65rem 0.85rem; margin: 0.5rem 0 0.85rem;
+    font-size: 0.86rem;
+  }
+  .ret-scen-confirm-actions { display: flex; gap: 0.45rem; flex-wrap: wrap; }
+  .ret-scen-confirm-actions .btn { margin-top: 0; }
+  .ret-scen-chart-wrap { position: relative; width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 0.9rem; }
+  .ret-scen-chart-wrap canvas { max-width: 100%; display: block; }
+  .ret-scen-table-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
+  .ret-scen-table { width: 100%; min-width: 780px; border-collapse: collapse; font-size: 0.85rem; }
+  .ret-scen-table th, .ret-scen-table td {
+    padding: 0.55rem 0.6rem; border-bottom: 1px solid var(--border);
+    text-align: left; vertical-align: top; font-variant-numeric: tabular-nums;
+  }
+  .ret-scen-table th.ret-scen-num, .ret-scen-table td.ret-scen-num { text-align: right; white-space: nowrap; }
+  .ret-scen-row-base { background: rgba(52, 152, 219, 0.08); }
+  .ret-scen-swatch {
+    display: inline-block; width: 10px; height: 10px; border-radius: 999px;
+    margin-left: 0.35rem; vertical-align: middle;
+  }
+  .ret-scen-badge {
+    display: inline-block; margin-left: 0.35rem; padding: 0.08rem 0.4rem;
+    border-radius: 999px; font-size: 0.7rem; font-weight: 600; vertical-align: middle;
+    border: 1px solid var(--border); color: var(--muted); background: var(--bg);
+  }
+  .ret-scen-badge-base { background: rgba(52, 152, 219, 0.16); color: var(--accent); border-color: rgba(52, 152, 219, 0.4); }
+  .ret-scen-badge-custom { background: rgba(191, 90, 242, 0.16); color: #bf5af2; border-color: rgba(191, 90, 242, 0.4); }
+  .ret-scen-sub { font-size: 0.75rem; color: var(--muted); margin-top: 0.12rem; }
+  .ret-scen-delta-good { color: var(--good); }
+  .ret-scen-delta-bad { color: var(--bad); }
+  .ret-scen-status-funded { color: var(--good); font-weight: 600; }
+  .ret-scen-status-shortfall { color: var(--bad); font-weight: 600; }
+  .ret-scen-actions { display: flex; gap: 0.3rem; flex-wrap: nowrap; white-space: nowrap; }
+  .ret-scen-btn-sm {
+    padding: 0.25rem 0.5rem; font-size: 0.76rem; font-weight: 600;
+    border-radius: 7px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); cursor: pointer;
+  }
+  .ret-scen-btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+  .ret-scen-btn-danger:hover { border-color: var(--bad); color: var(--bad); }
+  .btn-danger { background: var(--bad); color: #fff; border-color: var(--bad); }
+  @media (max-width: 640px) {
+    .ret-scen-controls { width: 100%; }
+    .ret-scen-controls .btn, .ret-scen-editor-actions .btn, .ret-scen-confirm-actions .btn, .ret-scen-btn-sm {
+      min-height: 44px; display: inline-flex; align-items: center; justify-content: center;
+    }
+    .ret-scen-person-fields { grid-template-columns: 1fr; }
+    .ret-scen-grid { grid-template-columns: 1fr; }
+  }
+
   /* ── Retirement: Stress Tests card ── */
   .ret-stress-table-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
   .ret-stress-table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 0.88rem; }
@@ -2760,6 +2852,125 @@
         </div>
         <div class="chart-scroll-wrap"><div class="chart-scroll-inner chart-scroll-wide-lg"><canvas id="retirement-line-chart" height="280"></canvas></div></div>
         <p class="file-hint" id="ret-chart-note"></p>
+      </div>
+
+      <div class="card" id="ret-scenarios-card">
+        <div class="ret-scen-header">
+          <div>
+            <h2 style="margin:0 0 0.25rem;">⚖️ Scenario Comparison</h2>
+            <p class="file-hint" id="ret-scen-subtitle" style="margin:0;">Compare built-in market presets and custom scenarios side by side. Toggle checkboxes to overlay scenarios on the chart.</p>
+          </div>
+          <div class="ret-scen-controls">
+            <div class="ret-seg-group" role="group" aria-label="Scenario dollar basis">
+              <button type="button" class="ret-seg-btn" id="ret-scen-basis-real" aria-pressed="true" onclick="setRetScenarioBasis('real')">Today's $</button>
+              <button type="button" class="ret-seg-btn" id="ret-scen-basis-nominal" aria-pressed="false" onclick="setRetScenarioBasis('nominal')">Nominal $</button>
+            </div>
+            <button type="button" class="btn btn-primary" id="ret-scen-new-btn" onclick="openScenarioEditor('new')">+ New Scenario</button>
+          </div>
+        </div>
+
+        <p id="ret-scen-empty" class="empty-state" hidden></p>
+
+        <div id="ret-scen-editor" class="ret-scen-editor" hidden>
+          <h3 id="ret-scen-editor-title">New Scenario (cloned from Base Plan)</h3>
+          <form id="ret-scen-form" novalidate onsubmit="submitScenarioForm(event)">
+            <div class="ret-scen-grid">
+              <div>
+                <label for="ret-scen-name">Scenario name</label>
+                <input type="text" id="ret-scen-name" maxlength="80" required placeholder="e.g. Retire 2 Yrs Later">
+              </div>
+              <div>
+                <label for="ret-scen-notes">Notes (optional)</label>
+                <input type="text" id="ret-scen-notes" maxlength="300" placeholder="Optional description">
+              </div>
+            </div>
+
+            <div id="ret-scen-people" class="ret-scen-people-list"></div>
+
+            <div class="ret-scen-grid">
+              <div>
+                <label for="ret-scen-spending-annual">Annual retirement spending (today's $)</label>
+                <input type="number" id="ret-scen-spending-annual" min="0" step="1000" placeholder="Leave blank for accumulation only" oninput="updateScenarioSpendingHint()">
+                <div class="ret-scen-hint" id="ret-scen-spending-monthly-hint"></div>
+              </div>
+              <div>
+                <label for="ret-scen-return">Expected annual return (%)</label>
+                <input type="number" id="ret-scen-return" min="-50" max="50" step="0.1" required>
+              </div>
+              <div>
+                <label for="ret-scen-inflation">Inflation (%)</label>
+                <input type="number" id="ret-scen-inflation" min="-10" max="30" step="0.1" required>
+              </div>
+            </div>
+
+            <div class="ret-scen-grid">
+              <div>
+                <label for="ret-scen-conv-strategy">Roth conversion strategy</label>
+                <select id="ret-scen-conv-strategy" onchange="updateScenarioConvInputs()">
+                  <option value="none">No conversions</option>
+                  <option value="fill_bracket">Fill up a tax bracket each year</option>
+                  <option value="fixed">Convert a fixed amount each year</option>
+                </select>
+              </div>
+              <div id="ret-scen-conv-bracket-wrap" hidden>
+                <label for="ret-scen-conv-bracket">Fill up to bracket</label>
+                <select id="ret-scen-conv-bracket">
+                  <option value="10">10%</option>
+                  <option value="12">12%</option>
+                  <option value="22">22%</option>
+                  <option value="24">24%</option>
+                  <option value="32">32%</option>
+                  <option value="35">35%</option>
+                </select>
+              </div>
+              <div id="ret-scen-conv-annual-wrap" hidden>
+                <label for="ret-scen-conv-annual">Amount per year (today's $)</label>
+                <input type="number" id="ret-scen-conv-annual" min="0" step="1000">
+              </div>
+              <div id="ret-scen-conv-stop-wrap" hidden>
+                <label for="ret-scen-conv-stop">Stop converting at age</label>
+                <input type="number" id="ret-scen-conv-stop" min="1" max="120" step="1" placeholder="RMD age">
+              </div>
+            </div>
+
+            <div id="ret-scen-form-error" class="ret-scen-error" role="alert" hidden></div>
+
+            <div class="ret-scen-editor-actions">
+              <button type="submit" class="btn btn-primary" id="ret-scen-save-btn">Save Scenario</button>
+              <button type="button" class="btn btn-secondary" id="ret-scen-cancel-btn" onclick="closeScenarioEditor()">Cancel</button>
+            </div>
+          </form>
+        </div>
+
+        <div id="ret-scen-confirm-bar" class="ret-scen-confirm-bar" hidden>
+          <span id="ret-scen-confirm-text"></span>
+          <div class="ret-scen-confirm-actions">
+            <button type="button" class="btn btn-primary" id="ret-scen-confirm-btn" onclick="executeScenarioConfirm()">Confirm</button>
+            <button type="button" class="btn btn-secondary" onclick="closeScenarioConfirm()">Cancel</button>
+          </div>
+        </div>
+
+        <div id="ret-scen-content" hidden>
+          <p id="ret-scen-chart-empty" class="empty-state" hidden>Select at least one scenario below to plot its trajectory.</p>
+          <div class="ret-scen-chart-wrap chart-scroll-wrap" id="ret-scen-chart-wrap">
+            <div class="chart-scroll-inner chart-scroll-wide-lg"><canvas id="retirement-scenarios-chart" height="290"></canvas></div>
+          </div>
+          <div class="ret-scen-table-wrap">
+            <table id="ret-scenarios-table" class="ret-scen-table">
+              <thead><tr>
+                <th>Show</th>
+                <th>Scenario</th>
+                <th>Retire Age</th>
+                <th class="ret-scen-num">MC Success %</th>
+                <th class="ret-scen-num" id="ret-scen-bal-header">Age-90 / Final Balance (today's $)</th>
+                <th class="ret-scen-num">Lifetime Taxes (today's $)</th>
+                <th>First Shortfall</th>
+                <th>Actions</th>
+              </tr></thead>
+              <tbody id="ret-scenarios-tbody"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
       <div class="card" id="ret-income-tax-card">
@@ -8581,6 +8792,19 @@
   let stressTestsData = null;
   let selectedStressScenarioId = 'year1_crash';
   let stressFetchSeq = 0;
+  let scenariosData = null;
+  let scenariosFetchSeq = 0;
+  let retScenarioBasis = 'real';
+  let selectedScenarioIds = null;
+  let editingScenarioId = null;
+  let scenarioEditorInitialMonthly = null;
+  let scenarioEditorInitialAnnual = null;
+  let scenarioConfirmAction = null;
+  const SSA_FRA67_FACTORS = {
+    62: 0.70, 63: 0.75, 64: 0.80, 65: 13 / 15, 66: 14 / 15,
+    67: 1.0, 68: 1.08, 69: 1.16, 70: 1.24,
+  };
+  const RET_SCEN_CUSTOM_COLORS = ['#bf5af2', '#ff9f0a', '#64d2ff', '#1abc9c', '#ff6b9d', '#ffd60a'];
   const RET_DEFAULT_PEOPLE = [{ name: 'Shaka' }, { name: 'Candy' }];
   const fmt0 = v => formatWholeMoney(v, 'USD');
   // Ages in a projection row, '—' once a person is past their plan-to age.
@@ -8618,12 +8842,16 @@
         document.getElementById('ret-conv-stop').value = data.roth_conversion_stop_age ?? '';
         renderRetirementProjection(data);
         loadRetirementStressTests();
+        loadRetirementScenarios();
       } else {
         retirementData = null;
         renderRetirementIncomeTaxChart(null);
         stressFetchSeq++;
         stressTestsData = null;
         renderRetirementStressTests(null);
+        scenariosFetchSeq++;
+        scenariosData = null;
+        renderRetirementScenariosEmpty('Save a retirement plan above to compare scenarios.');
       }
     } catch (e) { /* toast already shown */ }
   }
@@ -9379,6 +9607,560 @@
     destroyChart('retirement-stress-chart');
   }
 
+  function scenarioLineStyle(scen, customIndex) {
+    if (scen.id === 'preset_average') {
+      return { color: '#3498db', borderWidth: 3, borderDash: [], fill: true, bg: 'rgba(52, 152, 219, 0.08)' };
+    }
+    if (scen.id === 'preset_optimistic') {
+      return { color: '#2ecc71', borderWidth: 2.2, borderDash: [6, 4], fill: false, bg: 'transparent' };
+    }
+    if (scen.id === 'preset_pessimistic') {
+      return { color: '#ff453a', borderWidth: 2.2, borderDash: [6, 4], fill: false, bg: 'transparent' };
+    }
+    const color = RET_SCEN_CUSTOM_COLORS[customIndex % RET_SCEN_CUSTOM_COLORS.length];
+    return { color, borderWidth: 2.5, borderDash: [], fill: false, bg: 'transparent' };
+  }
+
+  function renderRetirementScenariosEmpty(message) {
+    const emptyEl = document.getElementById('ret-scen-empty');
+    const contentEl = document.getElementById('ret-scen-content');
+    const editorEl = document.getElementById('ret-scen-editor');
+    const confirmEl = document.getElementById('ret-scen-confirm-bar');
+    const newBtn = document.getElementById('ret-scen-new-btn');
+    if (emptyEl) { emptyEl.textContent = message; emptyEl.hidden = false; }
+    if (contentEl) contentEl.hidden = true;
+    if (editorEl) editorEl.hidden = true;
+    if (confirmEl) confirmEl.hidden = true;
+    if (newBtn) newBtn.hidden = true;
+    destroyChart('retirement-scenarios-chart');
+  }
+
+  async function loadRetirementScenarios() {
+    const seq = ++scenariosFetchSeq;
+    if (!scenariosData) renderRetirementScenariosEmpty('Loading scenarios…');
+    try {
+      const data = await apiFetch('/api/retirement/scenarios');
+      if (seq !== scenariosFetchSeq) return;
+      scenariosData = data;
+      if (!data) {
+        renderRetirementScenariosEmpty('Save a retirement plan above to compare scenarios.');
+        return;
+      }
+      const validIds = new Set(data.scenarios.map(s => s.id));
+      if (selectedScenarioIds === null) {
+        selectedScenarioIds = new Set(validIds);
+      } else {
+        for (const id of Array.from(selectedScenarioIds)) {
+          if (!validIds.has(id)) selectedScenarioIds.delete(id);
+        }
+      }
+      renderRetirementScenarios(data);
+    } catch (e) {
+      if (seq !== scenariosFetchSeq) return;
+      renderRetirementScenariosEmpty('Could not load scenarios.');
+    }
+  }
+
+  function setRetScenarioBasis(basis) {
+    retScenarioBasis = basis === 'nominal' ? 'nominal' : 'real';
+    const realBtn = document.getElementById('ret-scen-basis-real');
+    const nomBtn = document.getElementById('ret-scen-basis-nominal');
+    if (realBtn) realBtn.setAttribute('aria-pressed', String(retScenarioBasis === 'real'));
+    if (nomBtn) nomBtn.setAttribute('aria-pressed', String(retScenarioBasis === 'nominal'));
+    if (scenariosData) renderRetirementScenarios(scenariosData);
+  }
+
+  function toggleScenarioSelected(scenId, checked) {
+    if (!selectedScenarioIds) selectedScenarioIds = new Set();
+    if (checked) selectedScenarioIds.add(scenId);
+    else selectedScenarioIds.delete(scenId);
+    if (scenariosData) renderRetirementScenariosChart(scenariosData);
+  }
+
+  function formatScenarioRothSummary(s) {
+    if (s.roth_conversion_strategy === 'fill_bracket') return `Roth fill ${s.roth_conversion_bracket_pct}%`;
+    if (s.roth_conversion_strategy === 'fixed') return `Roth ${fmt0(s.roth_conversion_annual)}/yr`;
+    return '';
+  }
+
+  function formatScenarioAgePair(data, mapObj, fallback = '—') {
+    if (!mapObj) return fallback;
+    return data.people_names.map(nm => `${nm} ${mapObj[nm] ?? fallback}`).join(' / ');
+  }
+
+  function formatSignedMoney(val) {
+    const num = Number(val) || 0;
+    if (Math.abs(num) < 0.5) return '$0';
+    return formatWholeMoney(num, 'USD', { showPlus: true });
+  }
+
+  function renderRetirementScenarios(data) {
+    const emptyEl = document.getElementById('ret-scen-empty');
+    const contentEl = document.getElementById('ret-scen-content');
+    const newBtn = document.getElementById('ret-scen-new-btn');
+    const balHeader = document.getElementById('ret-scen-bal-header');
+    if (emptyEl) emptyEl.hidden = true;
+    if (contentEl) contentEl.hidden = false;
+    if (newBtn) newBtn.hidden = false;
+    const isReal = retScenarioBasis === 'real';
+    if (balHeader) {
+      balHeader.textContent = isReal
+        ? "Age-90 / Final Balance (today's $)"
+        : 'Age-90 / Final Balance (nominal $)';
+    }
+
+    const tableEl = document.getElementById('ret-scenarios-table');
+    const tbody = tableEl ? tableEl.querySelector('#ret-scenarios-tbody') : document.getElementById('ret-scenarios-tbody');
+    if (tbody) {
+      let customIdx = 0;
+      tbody.innerHTML = data.scenarios.map(s => {
+        const style = scenarioLineStyle(s, s.kind === 'custom' ? customIdx++ : 0);
+        const checked = selectedScenarioIds && selectedScenarioIds.has(s.id);
+        const rowCls = s.is_base_plan ? 'ret-scen-row-base' : '';
+        const badgeCls = s.is_base_plan
+          ? 'ret-scen-badge ret-scen-badge-base'
+          : (s.kind === 'custom' ? 'ret-scen-badge ret-scen-badge-custom' : 'ret-scen-badge');
+        const badgeText = s.is_base_plan ? 'Base Plan' : (s.kind === 'custom' ? 'Custom' : 'Preset');
+        const safeIdAttr = escapeHtml(s.id);
+
+        const subParts = [`${s.annual_return_pct.toFixed(1)}% ret · ${s.inflation_pct.toFixed(1)}% infl`];
+        if (s.kind === 'custom') {
+          if (s.retirement_spending_annual != null) subParts.push(`${fmt0(s.retirement_spending_annual)}/yr`);
+          const ssText = data.people_names.map(nm => s.ss_claim_ages[nm]).filter(v => v != null).join(' / ');
+          if (ssText) subParts.push(`SS ${ssText}`);
+          const rothText = formatScenarioRothSummary(s);
+          if (rothText) subParts.push(rothText);
+        }
+        const notesLine = s.notes
+          ? `<div class="ret-scen-sub">${escapeHtml(s.notes)}</div>`
+          : '';
+
+        const retireAgeText = escapeHtml(formatScenarioAgePair(data, s.retirement_ages));
+        const mcText = s.mc_success_pct != null ? `${s.mc_success_pct.toFixed(1)}%` : '—';
+        let mcDeltaHtml = '';
+        if (!s.is_base_plan && s.mc_success_delta_pct != null) {
+          const d = s.mc_success_delta_pct;
+          const cls = d > 0 ? 'ret-scen-delta-good' : (d < 0 ? 'ret-scen-delta-bad' : '');
+          const sign = d > 0 ? '+' : '';
+          mcDeltaHtml = `<div class="ret-scen-sub ${cls}">${sign}${d.toFixed(1)} pp</div>`;
+        }
+
+        const endBal = isReal ? s.ending_balance_real : s.ending_balance;
+        const age90Bal = isReal ? s.balance_at_age_90_real : s.balance_at_age_90;
+        const age90Html = age90Bal != null
+          ? `<div class="ret-scen-sub">Age 90: ${escapeHtml(fmt0(age90Bal))}</div>`
+          : '';
+        let endDeltaHtml = '';
+        if (s.kind === 'custom' && isReal) {
+          const d = s.ending_balance_delta_real;
+          const cls = d > 0.5 ? 'ret-scen-delta-good' : (d < -0.5 ? 'ret-scen-delta-bad' : '');
+          endDeltaHtml = `<div class="ret-scen-sub ${cls}">${escapeHtml(formatSignedMoney(d))} vs Base</div>`;
+        }
+
+        let taxDeltaHtml = '';
+        if (s.kind === 'custom') {
+          const dt = s.lifetime_taxes_delta_real;
+          const cls = dt < -0.5 ? 'ret-scen-delta-good' : (dt > 0.5 ? 'ret-scen-delta-bad' : '');
+          taxDeltaHtml = `<div class="ret-scen-sub ${cls}">${escapeHtml(formatSignedMoney(dt))} vs Base</div>`;
+        }
+
+        let shortfallHtml = '';
+        if (s.depletion_year != null) {
+          const agesStr = s.depletion_ages ? escapeHtml(formatScenarioAgePair(data, s.depletion_ages)) : '';
+          shortfallHtml = `<span class="ret-scen-status-shortfall">Shortfall ${s.depletion_year}</span>`
+            + (agesStr ? `<div class="ret-scen-sub">${agesStr}</div>` : '');
+        } else {
+          shortfallHtml = `<span class="ret-scen-status-funded">Funded through ${s.plan_end_year}</span>`;
+        }
+
+        const actionsHtml = s.kind === 'builtin'
+          ? `<div class="ret-scen-actions">
+               <button type="button" class="ret-scen-btn-sm" onclick="clonePresetScenario('${safeIdAttr}')">Clone</button>
+             </div>`
+          : `<div class="ret-scen-actions">
+               <button type="button" class="ret-scen-btn-sm" onclick="openScenarioEditor('edit', ${s.custom_id})">Edit</button>
+               <button type="button" class="ret-scen-btn-sm" onclick="requestScenarioConfirm('promote', ${s.custom_id})">Promote</button>
+               <button type="button" class="ret-scen-btn-sm ret-scen-btn-danger" onclick="requestScenarioConfirm('delete', ${s.custom_id})">Delete</button>
+             </div>`;
+
+        return `<tr class="${rowCls}" data-scenario-id="${safeIdAttr}">
+          <td>
+            <label style="display:inline-flex; align-items:center; margin:0; cursor:pointer;">
+              <input type="checkbox" style="width:auto; margin:0;" ${checked ? 'checked' : ''}
+                onchange="toggleScenarioSelected('${safeIdAttr}', this.checked)"
+                aria-label="Show ${escapeHtml(s.name)} on chart">
+              <span class="ret-scen-swatch" style="background:${style.color};"></span>
+            </label>
+          </td>
+          <td>
+            <strong>${escapeHtml(s.name)}</strong><span class="${badgeCls}">${badgeText}</span>
+            <div class="ret-scen-sub">${escapeHtml(subParts.join(' · '))}</div>
+            ${notesLine}
+          </td>
+          <td>${retireAgeText}</td>
+          <td class="ret-scen-num">${mcText}${mcDeltaHtml}</td>
+          <td class="ret-scen-num"><strong>${escapeHtml(fmt0(endBal))}</strong>${age90Html}${endDeltaHtml}</td>
+          <td class="ret-scen-num">${escapeHtml(fmt0(s.lifetime_taxes_real))}${taxDeltaHtml}</td>
+          <td>${shortfallHtml}</td>
+          <td>${actionsHtml}</td>
+        </tr>`;
+      }).join('');
+    }
+    renderRetirementScenariosChart(data);
+  }
+
+  function renderRetirementScenariosChart(data) {
+    const emptyEl = document.getElementById('ret-scen-chart-empty');
+    const wrapEl = document.getElementById('ret-scen-chart-wrap');
+    let customIdx = 0;
+    const plotted = [];
+    for (const s of data.scenarios) {
+      const style = scenarioLineStyle(s, s.kind === 'custom' ? customIdx++ : 0);
+      if (selectedScenarioIds && selectedScenarioIds.has(s.id)) {
+        plotted.push({ scen: s, style });
+      }
+    }
+    if (!plotted.length) {
+      if (emptyEl) emptyEl.hidden = false;
+      if (wrapEl) wrapEl.hidden = true;
+      destroyChart('retirement-scenarios-chart');
+      return;
+    }
+    if (emptyEl) emptyEl.hidden = true;
+    if (wrapEl) wrapEl.hidden = false;
+
+    const yearSet = new Set();
+    const byScenYear = new Map();
+    const agesByYear = new Map();
+    for (const item of plotted) {
+      const m = new Map();
+      for (const pt of item.scen.trajectory) {
+        yearSet.add(pt.year);
+        m.set(pt.year, pt);
+        if (!agesByYear.has(pt.year)) agesByYear.set(pt.year, pt.ages);
+      }
+      byScenYear.set(item.scen.id, m);
+    }
+    const years = Array.from(yearSet).sort((a, b) => a - b);
+    const peopleMeta = retirementData && retirementData.people ? retirementData.people : [];
+    const labels = years.map(y => {
+      const ages = agesByYear.get(y) || {};
+      const parts = data.people_names.map(nm => {
+        const pm = peopleMeta.find(p => p.name === nm);
+        const age = ages[nm];
+        if (age == null) return '—';
+        if (pm && pm.life_expectancy != null && age > pm.life_expectancy) return '—';
+        return age;
+      });
+      return `${y} (${parts.join('/')})`;
+    });
+    const isReal = retScenarioBasis === 'real';
+    const datasets = plotted.map(({ scen, style }) => ({
+      label: scen.name,
+      data: years.map(y => {
+        const pt = byScenYear.get(scen.id).get(y);
+        if (!pt) return null;
+        return isReal ? pt.balance_real : pt.balance;
+      }),
+      borderColor: style.color,
+      backgroundColor: style.bg,
+      borderWidth: style.borderWidth,
+      borderDash: style.borderDash,
+      fill: style.fill,
+      tension: 0.25,
+      pointRadius: 0,
+      pointHoverRadius: 4,
+      spanGaps: true,
+    }));
+
+    renderChart('retirement-scenarios-chart', {
+      type: 'line',
+      data: { labels, datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { labels: { color: getComputedStyle(document.documentElement).getPropertyValue('--text').trim() || '#e8eaed' } },
+          tooltip: {
+            callbacks: {
+              label: ctx => {
+                const { scen } = plotted[ctx.datasetIndex];
+                const y = years[ctx.dataIndex];
+                const pt = byScenYear.get(scen.id).get(y);
+                const valStr = ctx.parsed.y != null ? fmt0(ctx.parsed.y) : '—';
+                const shortStr = pt && pt.shortfall > 0 ? ` (Shortfall: ${fmt0(pt.shortfall)})` : '';
+                return `${scen.name}: ${valStr}${shortStr}`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: { ticks: { maxTicksLimit: 12, color: '#9aa0a6' }, grid: { color: 'rgba(255,255,255,0.06)' } },
+          y: {
+            beginAtZero: true,
+            ticks: { callback: v => fmtShort(v), color: '#9aa0a6' },
+            grid: { color: 'rgba(255,255,255,0.06)' },
+          },
+        },
+      },
+    });
+  }
+
+  function updateScenarioSpendingHint() {
+    const inp = document.getElementById('ret-scen-spending-annual');
+    const hint = document.getElementById('ret-scen-spending-monthly-hint');
+    if (!inp || !hint) return;
+    if (inp.value === '') {
+      hint.textContent = 'Accumulation only (no drawdown goal)';
+      return;
+    }
+    const annual = parseFloat(inp.value);
+    if (!Number.isFinite(annual) || annual < 0) {
+      hint.textContent = '';
+      return;
+    }
+    hint.textContent = `= ${fmt0(annual / 12)}/mo`;
+  }
+
+  function updateScenarioConvInputs() {
+    const strat = document.getElementById('ret-scen-conv-strategy').value;
+    document.getElementById('ret-scen-conv-bracket-wrap').hidden = strat !== 'fill_bracket';
+    document.getElementById('ret-scen-conv-annual-wrap').hidden = strat !== 'fixed';
+    document.getElementById('ret-scen-conv-stop-wrap').hidden = strat === 'none';
+  }
+
+  function updateScenarioPersonSsHint(idx) {
+    const ageEl = document.getElementById(`ret-scen-p${idx}-ss-age`);
+    const benEl = document.getElementById(`ret-scen-p${idx}-ss-benefit`);
+    const hintEl = document.getElementById(`ret-scen-p${idx}-ss-hint`);
+    if (!ageEl || !benEl || !hintEl || !retirementData || !retirementData.people[idx]) return;
+    const baseP = retirementData.people[idx];
+    if (benEl.value.trim() !== '') {
+      const manual = parseFloat(benEl.value);
+      hintEl.textContent = Number.isFinite(manual) && manual >= 0 ? `Manual override: ${fmt0(manual)}/mo` : '';
+      return;
+    }
+    if (ageEl.value.trim() === '') {
+      hintEl.textContent = 'No Social Security';
+      return;
+    }
+    const claimAge = parseInt(ageEl.value, 10);
+    if (!Number.isFinite(claimAge) || claimAge < 62 || claimAge > 70) {
+      hintEl.textContent = 'Claim age must be 62–70';
+      return;
+    }
+    if (baseP.ss_monthly_benefit == null || baseP.ss_monthly_benefit <= 0 || baseP.ss_claim_age == null) {
+      hintEl.textContent = 'Set Base Plan SS benefit to auto-scale';
+      return;
+    }
+    const factor = SSA_FRA67_FACTORS[claimAge] / SSA_FRA67_FACTORS[baseP.ss_claim_age];
+    const scaled = Math.round(baseP.ss_monthly_benefit * factor * 100) / 100;
+    hintEl.textContent = claimAge === baseP.ss_claim_age
+      ? `Base Plan at ${claimAge}: ${fmt0(scaled)}/mo`
+      : `Auto at ${claimAge}: ${fmt0(scaled)}/mo`;
+  }
+
+  function populateScenarioEditor(source, titleText, editCustomId) {
+    editingScenarioId = editCustomId;
+    document.getElementById('ret-scen-editor-title').textContent = titleText;
+    document.getElementById('ret-scen-name').value = editCustomId != null ? source.name : '';
+    document.getElementById('ret-scen-notes').value = editCustomId != null ? (source.notes || '') : '';
+    document.getElementById('ret-scen-return').value = source.annual_return_pct;
+    document.getElementById('ret-scen-inflation').value = source.inflation_pct;
+
+    scenarioEditorInitialMonthly = source.retirement_spending_monthly;
+    const annualVal = source.retirement_spending_monthly != null
+      ? Math.round(source.retirement_spending_monthly * 12)
+      : '';
+    scenarioEditorInitialAnnual = annualVal === '' ? '' : String(annualVal);
+    document.getElementById('ret-scen-spending-annual').value = scenarioEditorInitialAnnual;
+    updateScenarioSpendingHint();
+
+    document.getElementById('ret-scen-conv-strategy').value = source.roth_conversion_strategy || 'none';
+    document.getElementById('ret-scen-conv-bracket').value = String(source.roth_conversion_bracket_pct || 22);
+    document.getElementById('ret-scen-conv-annual').value = source.roth_conversion_annual || 0;
+    document.getElementById('ret-scen-conv-stop').value = source.roth_conversion_stop_age ?? '';
+    updateScenarioConvInputs();
+
+    const peopleWrap = document.getElementById('ret-scen-people');
+    const sourcePeople = source.people || [];
+    peopleWrap.innerHTML = sourcePeople.map((p, idx) => {
+      const overrideVal = (editCustomId != null && p.ss_monthly_benefit != null) ? p.ss_monthly_benefit : '';
+      return `<div class="ret-scen-person-row">
+        <div class="ret-scen-person-name">${escapeHtml(p.name)}</div>
+        <div class="ret-scen-person-fields">
+          <div>
+            <label for="ret-scen-p${idx}-retire">Retire at (age)</label>
+            <input type="number" id="ret-scen-p${idx}-retire" min="0" max="120" step="1" value="${p.retirement_age}">
+          </div>
+          <div>
+            <label for="ret-scen-p${idx}-ss-age">SS claim age (62–70)</label>
+            <input type="number" id="ret-scen-p${idx}-ss-age" min="62" max="70" step="1" value="${p.ss_claim_age ?? ''}" oninput="updateScenarioPersonSsHint(${idx})">
+          </div>
+          <div>
+            <label for="ret-scen-p${idx}-ss-benefit">SS $/mo override</label>
+            <input type="number" id="ret-scen-p${idx}-ss-benefit" min="0" step="10" placeholder="Auto (SSA scale)" value="${overrideVal}" oninput="updateScenarioPersonSsHint(${idx})">
+            <div class="ret-scen-hint" id="ret-scen-p${idx}-ss-hint"></div>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+    sourcePeople.forEach((_, idx) => updateScenarioPersonSsHint(idx));
+
+    const errEl = document.getElementById('ret-scen-form-error');
+    errEl.textContent = '';
+    errEl.hidden = true;
+    closeScenarioConfirm();
+    document.getElementById('ret-scen-editor').hidden = false;
+    document.getElementById('ret-scen-name').focus();
+  }
+
+  function openScenarioEditor(mode, customId = null) {
+    if (!scenariosData) return;
+    if (mode === 'edit' && customId != null) {
+      const target = scenariosData.scenarios.find(s => s.custom_id === customId);
+      if (!target) return;
+      populateScenarioEditor(target, `Edit Scenario: ${target.name}`, customId);
+    } else {
+      const avg = scenariosData.scenarios.find(s => s.id === 'preset_average');
+      if (!avg) return;
+      populateScenarioEditor(avg, 'New Scenario (cloned from Base Plan)', null);
+    }
+  }
+
+  function clonePresetScenario(presetId) {
+    if (!scenariosData) return;
+    const preset = scenariosData.scenarios.find(s => s.id === presetId);
+    if (!preset) return;
+    populateScenarioEditor(preset, `New Scenario (cloned from ${preset.name})`, null);
+  }
+
+  function closeScenarioEditor() {
+    document.getElementById('ret-scen-editor').hidden = true;
+    editingScenarioId = null;
+  }
+
+  async function submitScenarioForm(event) {
+    event.preventDefault();
+    if (!scenariosData) return;
+    const errEl = document.getElementById('ret-scen-form-error');
+    errEl.hidden = true;
+    errEl.textContent = '';
+
+    const name = document.getElementById('ret-scen-name').value.trim();
+    const notes = document.getElementById('ret-scen-notes').value.trim();
+    const annualRaw = document.getElementById('ret-scen-spending-annual').value.trim();
+    let spendingMonthly;
+    if (annualRaw === '') {
+      spendingMonthly = null;
+    } else if (annualRaw === scenarioEditorInitialAnnual && scenarioEditorInitialMonthly != null) {
+      spendingMonthly = scenarioEditorInitialMonthly;
+    } else {
+      spendingMonthly = Math.round((parseFloat(annualRaw) / 12) * 100) / 100;
+    }
+    const convStopRaw = document.getElementById('ret-scen-conv-stop').value.trim();
+    const people = scenariosData.people_names.map((nm, idx) => {
+      const retRaw = document.getElementById(`ret-scen-p${idx}-retire`).value.trim();
+      const ssAgeRaw = document.getElementById(`ret-scen-p${idx}-ss-age`).value.trim();
+      const ssBenRaw = document.getElementById(`ret-scen-p${idx}-ss-benefit`).value.trim();
+      return {
+        name: nm,
+        retirement_age: parseInt(retRaw, 10),
+        ss_claim_age: ssAgeRaw === '' ? null : parseInt(ssAgeRaw, 10),
+        ss_monthly_benefit: ssBenRaw === '' ? null : parseFloat(ssBenRaw),
+      };
+    });
+    const payload = {
+      name,
+      notes,
+      annual_return_pct: parseFloat(document.getElementById('ret-scen-return').value),
+      inflation_pct: parseFloat(document.getElementById('ret-scen-inflation').value),
+      retirement_spending_monthly: spendingMonthly,
+      roth_conversion_strategy: document.getElementById('ret-scen-conv-strategy').value,
+      roth_conversion_bracket_pct: parseFloat(document.getElementById('ret-scen-conv-bracket').value),
+      roth_conversion_annual: parseFloat(document.getElementById('ret-scen-conv-annual').value) || 0,
+      roth_conversion_stop_age: convStopRaw === '' ? null : parseInt(convStopRaw, 10),
+      people,
+    };
+
+    try {
+      const isEdit = editingScenarioId != null;
+      const saved = await apiFetch(
+        isEdit ? `${API}/retirement/scenarios/${editingScenarioId}` : `${API}/retirement/scenarios`,
+        { method: isEdit ? 'PATCH' : 'POST', body: JSON.stringify(payload) }
+      );
+      if (!isEdit) {
+        if (!selectedScenarioIds) selectedScenarioIds = new Set(scenariosData.scenarios.map(s => s.id));
+        selectedScenarioIds.add(saved.id);
+      }
+      closeScenarioEditor();
+      await loadRetirementScenarios();
+    } catch (e) {
+      errEl.textContent = e.message || 'Could not save scenario.';
+      errEl.hidden = false;
+    }
+  }
+
+  function requestScenarioConfirm(action, customId) {
+    if (!scenariosData) return;
+    const target = scenariosData.scenarios.find(s => s.custom_id === customId);
+    if (!target) return;
+    scenarioConfirmAction = { action, customId };
+    const bar = document.getElementById('ret-scen-confirm-bar');
+    const txt = document.getElementById('ret-scen-confirm-text');
+    const btn = document.getElementById('ret-scen-confirm-btn');
+    if (action === 'promote') {
+      txt.textContent = `Promote "${target.name}" to your Base Plan? Non-lever settings remain unchanged.`;
+      btn.textContent = 'Confirm Promote';
+      btn.className = 'btn btn-primary';
+    } else {
+      txt.textContent = `Delete custom scenario "${target.name}"? This will not change your Base Plan.`;
+      btn.textContent = 'Confirm Delete';
+      btn.className = 'btn btn-danger';
+    }
+    bar.hidden = false;
+  }
+
+  function closeScenarioConfirm() {
+    scenarioConfirmAction = null;
+    const bar = document.getElementById('ret-scen-confirm-bar');
+    if (bar) bar.hidden = true;
+  }
+
+  async function executeScenarioConfirm() {
+    if (!scenarioConfirmAction) return;
+    const { action, customId } = scenarioConfirmAction;
+    closeScenarioConfirm();
+    try {
+      if (action === 'delete') {
+        await apiFetch(`${API}/retirement/scenarios/${customId}`, { method: 'DELETE' });
+        if (selectedScenarioIds) selectedScenarioIds.delete(`custom_${customId}`);
+        await loadRetirementScenarios();
+      } else if (action === 'promote') {
+        const data = await apiFetch(`${API}/retirement/scenarios/${customId}/promote`, { method: 'POST' });
+        if (!retirementHasLinkedAccounts) {
+          document.getElementById('ret-balance').value = data.current_balance;
+        }
+        document.getElementById('ret-spending').value = data.retirement_spending_monthly ?? '';
+        document.getElementById('ret-other-income').value = data.other_income_monthly;
+        for (const [id, key] of HOUSEHOLD_INPUTS) document.getElementById(id).value = data[key];
+        document.getElementById('ret-conv-strategy').value = data.roth_conversion_strategy;
+        document.getElementById('ret-withdrawal-order').value = data.withdrawal_order;
+        document.getElementById('ret-spending-pattern').value = data.spending_pattern;
+        document.getElementById('ret-conv-bracket').value = String(data.roth_conversion_bracket_pct);
+        document.getElementById('ret-conv-stop').value = data.roth_conversion_stop_age ?? '';
+        renderPeopleForm(data.people);
+        updateConversionInputs();
+        renderRetirementProjection(data);
+        loadRetirementStressTests();
+        loadRetirementScenarios();
+        const accountsData = await apiFetch(`${API}/retirement/accounts`);
+        renderRetirementAccounts(accountsData, data);
+      }
+    } catch (e) { /* toast already shown */ }
+  }
+
   async function loadRetirementStressTests() {
     const seq = ++stressFetchSeq;
     setRetirementStressEmpty('Running stress tests…');
@@ -9672,6 +10454,7 @@
       renderPeopleForm(data.people);
       renderRetirementProjection(data);
       loadRetirementStressTests();
+      loadRetirementScenarios();
       const accountsData = await apiFetch(`${API}/retirement/accounts`);
       renderRetirementAccounts(accountsData, data);
     } catch (e) {

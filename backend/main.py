@@ -762,6 +762,106 @@ class RetirementStressTestsOut(BaseModel):
     scenarios: list[StressTestScenarioOut]
 
 
+class ScenarioPersonLeverIn(BaseModel):
+    name: str
+    retirement_age: int
+    ss_claim_age: Optional[int] = None
+    ss_monthly_benefit: Optional[float] = None
+
+
+class ScenarioPersonLeverOut(BaseModel):
+    name: str
+    retirement_age: int
+    ss_claim_age: Optional[int] = None
+    ss_monthly_benefit: Optional[float] = None
+    effective_ss_monthly_benefit: Optional[float] = None
+    ss_benefit_auto_scaled: bool
+
+
+class ScenarioTrajectoryPoint(BaseModel):
+    year: int
+    ages: dict[str, int]
+    balance_real: float
+    balance: float
+    shortfall: float
+
+
+class ScenarioCompareItemOut(BaseModel):
+    id: str
+    custom_id: Optional[int] = None
+    kind: str
+    is_base_plan: bool
+    name: str
+    notes: str
+    annual_return_pct: float
+    inflation_pct: float
+    retirement_spending_monthly: Optional[float] = None
+    retirement_spending_annual: Optional[float] = None
+    roth_conversion_strategy: str
+    roth_conversion_bracket_pct: float
+    roth_conversion_annual: float
+    roth_conversion_stop_age: Optional[int] = None
+    people: list[ScenarioPersonLeverOut]
+    drawdown_configured: bool
+    retirement_ages: dict[str, int]
+    ss_claim_ages: dict[str, Optional[int]]
+    first_retirement_year: Optional[int] = None
+    plan_end_year: int
+    status: str
+    depletion_year: Optional[int] = None
+    depletion_ages: Optional[dict[str, int]] = None
+    mc_success_pct: Optional[float] = None
+    mc_runs: Optional[int] = None
+    balance_at_age_90_real: Optional[float] = None
+    balance_at_age_90: Optional[float] = None
+    ending_balance_real: float
+    ending_balance: float
+    after_tax_ending_balance_real: float
+    lifetime_taxes_real: float
+    total_roth_conversions_real: float
+    ending_balance_delta_real: float
+    lifetime_taxes_delta_real: float
+    mc_success_delta_pct: Optional[float] = None
+    trajectory: list[ScenarioTrajectoryPoint]
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class RetirementScenariosOut(BaseModel):
+    people_names: list[str]
+    primary_person: str
+    base_drawdown_configured: bool
+    base_annual_return_pct: float
+    base_inflation_pct: float
+    scenarios: list[ScenarioCompareItemOut]
+
+
+class RetirementScenarioCreateIn(BaseModel):
+    name: str
+    notes: str = ""
+    annual_return_pct: Optional[float] = None
+    inflation_pct: Optional[float] = None
+    retirement_spending_monthly: Optional[float] = None
+    roth_conversion_strategy: Optional[str] = None
+    roth_conversion_bracket_pct: Optional[float] = None
+    roth_conversion_annual: Optional[float] = None
+    roth_conversion_stop_age: Optional[int] = None
+    people: Optional[list[ScenarioPersonLeverIn]] = None
+
+
+class RetirementScenarioUpdateIn(BaseModel):
+    name: Optional[str] = None
+    notes: Optional[str] = None
+    annual_return_pct: Optional[float] = None
+    inflation_pct: Optional[float] = None
+    retirement_spending_monthly: Optional[float] = None
+    roth_conversion_strategy: Optional[str] = None
+    roth_conversion_bracket_pct: Optional[float] = None
+    roth_conversion_annual: Optional[float] = None
+    roth_conversion_stop_age: Optional[int] = None
+    people: Optional[list[ScenarioPersonLeverIn]] = None
+
+
 class EquityGrantEntry(BaseModel):
     id: int
     award_year: int
@@ -6025,6 +6125,779 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
         ),
         scenarios=scenarios,
     )
+
+
+_RESERVED_SCENARIO_NAMES = {"optimistic", "average", "average (base plan)", "pessimistic"}
+MAX_CUSTOM_SCENARIOS = 20
+SSA_FRA67_FACTORS: dict[int, float] = {
+    62: 0.70,
+    63: 0.75,
+    64: 0.80,
+    65: 13 / 15,
+    66: 14 / 15,
+    67: 1.0,
+    68: 1.08,
+    69: 1.16,
+    70: 1.24,
+}
+
+
+def _resolve_scenario_person(
+    base_p: dict, ov: Optional[dict], *, clamp_retirement_age: bool
+) -> tuple[dict, ScenarioPersonLeverOut]:
+    if ov is None:
+        ret_age = base_p["retirement_age"]
+        ss_claim_age = base_p["ss_claim_age"]
+        raw_benefit = None
+    else:
+        ret_age = ov["retirement_age"]
+        ss_claim_age = ov.get("ss_claim_age")
+        raw_benefit = ov.get("ss_monthly_benefit")
+    if clamp_retirement_age:
+        ret_age = min(ret_age, base_p["life_expectancy"])
+
+    base_benefit = base_p["ss_monthly_benefit"]
+    base_claim_age = base_p["ss_claim_age"]
+    if raw_benefit is not None:
+        eff_benefit = raw_benefit
+        auto_scaled = False
+    elif (
+        ss_claim_age is None
+        or base_benefit is None
+        or base_benefit <= 0
+        or base_claim_age is None
+        or ss_claim_age == base_claim_age
+    ):
+        eff_benefit = base_benefit if ss_claim_age is not None else None
+        auto_scaled = False
+    else:
+        eff_benefit = round(
+            base_benefit * (SSA_FRA67_FACTORS[ss_claim_age] / SSA_FRA67_FACTORS[base_claim_age]),
+            2,
+        )
+        auto_scaled = True
+
+    proj_p = {
+        **{f: base_p[f] for f in _PERSON_FIELDS},
+        "retirement_age": ret_age,
+        "ss_claim_age": ss_claim_age,
+        "ss_monthly_benefit": eff_benefit,
+    }
+    lever_out = ScenarioPersonLeverOut(
+        name=base_p["name"],
+        retirement_age=ret_age,
+        ss_claim_age=ss_claim_age,
+        ss_monthly_benefit=raw_benefit,
+        effective_ss_monthly_benefit=eff_benefit,
+        ss_benefit_auto_scaled=auto_scaled,
+    )
+    return proj_p, lever_out
+
+
+def _validate_scenario_name(
+    conn: sqlite3.Connection, name: Optional[str], *, exclude_id: Optional[int] = None
+) -> str:
+    stripped = (name or "").strip()
+    if not 1 <= len(stripped) <= 80:
+        raise HTTPException(status_code=400, detail="Scenario name must be 1–80 characters.")
+    if stripped.lower() in _RESERVED_SCENARIO_NAMES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"'{stripped}' is reserved for a built-in preset.",
+        )
+    if exclude_id is None:
+        dup = conn.execute(
+            "SELECT id FROM retirement_scenarios WHERE LOWER(name) = LOWER(?)",
+            (stripped,),
+        ).fetchone()
+    else:
+        dup = conn.execute(
+            "SELECT id FROM retirement_scenarios WHERE LOWER(name) = LOWER(?) AND id != ?",
+            (stripped, exclude_id),
+        ).fetchone()
+    if dup is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"A scenario named '{stripped}' already exists.",
+        )
+    return stripped
+
+
+def _validate_scenario_levers(
+    *,
+    notes: str,
+    annual_return_pct: Optional[float],
+    inflation_pct: Optional[float],
+    retirement_spending_monthly: Optional[float],
+    roth_conversion_strategy: Optional[str],
+    roth_conversion_bracket_pct: Optional[float],
+    roth_conversion_annual: Optional[float],
+    roth_conversion_stop_age: Optional[int],
+    people_overrides: list[dict],
+    base_people: list[dict],
+) -> None:
+    def bad(detail: str) -> None:
+        raise HTTPException(status_code=400, detail=detail)
+
+    if len(notes) > 300:
+        bad("notes must be 300 characters or fewer.")
+    if (
+        annual_return_pct is None
+        or not math.isfinite(annual_return_pct)
+        or not -50.0 <= annual_return_pct <= 50.0
+    ):
+        bad("annual_return_pct must be between -50 and 50.")
+    if (
+        inflation_pct is None
+        or not math.isfinite(inflation_pct)
+        or not -10.0 <= inflation_pct <= 30.0
+    ):
+        bad("inflation_pct must be between -10 and 30.")
+    if retirement_spending_monthly is not None and (
+        not math.isfinite(retirement_spending_monthly) or retirement_spending_monthly < 0
+    ):
+        bad("retirement_spending_monthly must be >= 0.")
+    if roth_conversion_strategy not in ROTH_CONVERSION_STRATEGIES:
+        bad(f"roth_conversion_strategy must be one of {sorted(ROTH_CONVERSION_STRATEGIES)}.")
+    if roth_conversion_bracket_pct not in {10, 12, 22, 24, 32, 35}:
+        bad("roth_conversion_bracket_pct must be 10, 12, 22, 24, 32, or 35.")
+    if (
+        roth_conversion_annual is None
+        or not math.isfinite(roth_conversion_annual)
+        or roth_conversion_annual < 0
+    ):
+        bad("roth_conversion_annual must be >= 0.")
+    if roth_conversion_stop_age is not None and not 1 <= roth_conversion_stop_age <= 120:
+        bad("roth_conversion_stop_age must be between 1 and 120.")
+
+    base_by_lower = {p["name"].lower(): p for p in base_people}
+    seen: set[str] = set()
+    for ov in people_overrides:
+        key = ov["name"].strip().lower()
+        if key not in base_by_lower:
+            bad(f"Unknown person '{ov['name']}'.")
+        if key in seen:
+            bad(f"Duplicate person '{ov['name']}'.")
+        seen.add(key)
+        base_p = base_by_lower[key]
+        if not 0 <= ov["retirement_age"] <= base_p["life_expectancy"]:
+            bad(f"{base_p['name']}: retirement_age must be 0–{base_p['life_expectancy']}.")
+        ss_age = ov.get("ss_claim_age")
+        if ss_age is not None and not 62 <= ss_age <= 70:
+            bad(f"{base_p['name']}: ss_claim_age must be 62–70.")
+        ss_ben = ov.get("ss_monthly_benefit")
+        if ss_ben is not None and (not math.isfinite(ss_ben) or ss_ben < 0):
+            bad(f"{base_p['name']}: ss_monthly_benefit must be >= 0.")
+
+
+def _merge_people_overrides(
+    base_people: list[dict],
+    existing_overrides: list[dict],
+    incoming: Optional[list[ScenarioPersonLeverIn]],
+) -> list[dict]:
+    if incoming is None:
+        return existing_overrides
+    base_by_lower = {p["name"].lower(): p for p in base_people}
+    seen: set[str] = set()
+    for p_in in incoming:
+        key = p_in.name.strip().lower()
+        if key not in base_by_lower:
+            raise HTTPException(status_code=400, detail=f"Unknown person '{p_in.name}'.")
+        if key in seen:
+            raise HTTPException(status_code=400, detail=f"Duplicate person '{p_in.name}'.")
+        seen.add(key)
+    by_lower = {
+        ov["name"].lower(): ov for ov in existing_overrides if ov["name"].lower() in base_by_lower
+    }
+    for p_in in incoming:
+        key = p_in.name.strip().lower()
+        by_lower[key] = {
+            "name": base_by_lower[key]["name"],
+            "retirement_age": p_in.retirement_age,
+            "ss_claim_age": p_in.ss_claim_age,
+            "ss_monthly_benefit": p_in.ss_monthly_benefit,
+        }
+    return [by_lower[p["name"].lower()] for p in base_people if p["name"].lower() in by_lower]
+
+
+def _default_people_overrides(base_people: list[dict]) -> list[dict]:
+    return [
+        {
+            "name": p["name"],
+            "retirement_age": p["retirement_age"],
+            "ss_claim_age": p["ss_claim_age"],
+            "ss_monthly_benefit": None,
+        }
+        for p in base_people
+    ]
+
+
+def _evaluate_scenario(
+    *,
+    scenario_id: str,
+    custom_id: Optional[int],
+    kind: str,
+    is_base_plan: bool,
+    name: str,
+    notes: str,
+    annual_return_pct: float,
+    inflation_pct: float,
+    retirement_spending_monthly: Optional[float],
+    roth_conversion_strategy: str,
+    roth_conversion_bracket_pct: float,
+    roth_conversion_annual: float,
+    roth_conversion_stop_age: Optional[int],
+    people_overrides: list[dict],
+    base_people: list[dict],
+    inputs: dict,
+    created_at: Optional[str] = None,
+    updated_at: Optional[str] = None,
+    base_eval: Optional[ScenarioCompareItemOut] = None,
+) -> ScenarioCompareItemOut:
+    ov_by_lower = {ov["name"].lower(): ov for ov in people_overrides}
+    proj_people: list[dict] = []
+    lever_people: list[ScenarioPersonLeverOut] = []
+    for base_p in base_people:
+        proj_p, lever_p = _resolve_scenario_person(
+            base_p, ov_by_lower.get(base_p["name"].lower()), clamp_retirement_age=True
+        )
+        proj_people.append(proj_p)
+        lever_people.append(lever_p)
+
+    household = inputs["household"]
+    kwargs = {
+        **inputs["projection_kwargs"],
+        "people": proj_people,
+        "annual_return_pct": annual_return_pct,
+        "inflation_pct": inflation_pct,
+        "retirement_spending_monthly": retirement_spending_monthly,
+        "roth_conversion_strategy": roth_conversion_strategy,
+        "roth_conversion_bracket_pct": roth_conversion_bracket_pct,
+        "roth_conversion_annual": roth_conversion_annual,
+        "roth_conversion_stop_age": roth_conversion_stop_age,
+    }
+    drawdown_configured = retirement_spending_monthly is not None
+    rows = compute_projection(**kwargs)
+    summary = summarize_projection(
+        rows,
+        drawdown_configured,
+        inflation_pct,
+        household["capital_gains_tax_rate_pct"],
+        household["heir_tax_rate_pct"],
+    )
+    mc = (
+        run_monte_carlo(
+            kwargs,
+            years=len(rows) - 1,
+            mean_return_pct=annual_return_pct,
+            volatility_pct=household["return_volatility_pct"],
+        )
+        if drawdown_configured
+        else None
+    )
+    primary_name = base_people[0]["name"]
+    age_90_row = next((r for r in rows if r["ages"].get(primary_name) == 90), None)
+    mc_success = mc["success_pct"] if mc is not None else None
+    ending_real = summary["balance_at_plan_end_real"]
+    taxes_real = summary["lifetime_taxes_real"]
+
+    if base_eval is None:
+        end_delta = 0.0
+        tax_delta = 0.0
+        mc_delta = 0.0 if mc_success is not None else None
+    else:
+        end_delta = round(ending_real - base_eval.ending_balance_real, 2)
+        tax_delta = round(taxes_real - base_eval.lifetime_taxes_real, 2)
+        mc_delta = (
+            round(mc_success - base_eval.mc_success_pct, 1)
+            if mc_success is not None and base_eval.mc_success_pct is not None
+            else None
+        )
+
+    return ScenarioCompareItemOut(
+        id=scenario_id,
+        custom_id=custom_id,
+        kind=kind,
+        is_base_plan=is_base_plan,
+        name=name,
+        notes=notes,
+        annual_return_pct=annual_return_pct,
+        inflation_pct=inflation_pct,
+        retirement_spending_monthly=retirement_spending_monthly,
+        retirement_spending_annual=round(retirement_spending_monthly * 12, 2)
+        if retirement_spending_monthly is not None
+        else None,
+        roth_conversion_strategy=roth_conversion_strategy,
+        roth_conversion_bracket_pct=roth_conversion_bracket_pct,
+        roth_conversion_annual=roth_conversion_annual,
+        roth_conversion_stop_age=roth_conversion_stop_age,
+        people=lever_people,
+        drawdown_configured=drawdown_configured,
+        retirement_ages={p.name: p.retirement_age for p in lever_people},
+        ss_claim_ages={p.name: p.ss_claim_age for p in lever_people},
+        first_retirement_year=summary["first_retirement_year"],
+        plan_end_year=summary["plan_end_year"],
+        status="shortfall" if summary["depletion_year"] is not None else "funded",
+        depletion_year=summary["depletion_year"],
+        depletion_ages=summary["depletion_ages"],
+        mc_success_pct=mc_success,
+        mc_runs=mc["runs"] if mc is not None else None,
+        balance_at_age_90_real=age_90_row["balance_real"] if age_90_row else None,
+        balance_at_age_90=age_90_row["balance"] if age_90_row else None,
+        ending_balance_real=ending_real,
+        ending_balance=summary["balance_at_plan_end"],
+        after_tax_ending_balance_real=summary["after_tax_wealth_at_plan_end_real"],
+        lifetime_taxes_real=taxes_real,
+        total_roth_conversions_real=summary["total_roth_conversions_real"],
+        ending_balance_delta_real=end_delta,
+        lifetime_taxes_delta_real=tax_delta,
+        mc_success_delta_pct=mc_delta,
+        trajectory=[
+            ScenarioTrajectoryPoint(
+                year=r["year"],
+                ages=r["ages"],
+                balance_real=r["balance_real"],
+                balance=r["balance"],
+                shortfall=r["shortfall"],
+            )
+            for r in rows
+        ],
+        created_at=created_at,
+        updated_at=updated_at,
+    )
+
+
+def _load_base_plan(conn: sqlite3.Connection) -> tuple[Optional[dict], list[dict]]:
+    row = conn.execute("SELECT * FROM retirement_assumptions ORDER BY id DESC LIMIT 1").fetchone()
+    people = _load_people(conn)
+    if row is None or not people:
+        return None, []
+    return row_to_dict(row), people
+
+
+def _eval_base_average(
+    base_data: dict, base_people: list[dict], inputs: dict
+) -> ScenarioCompareItemOut:
+    household = inputs["household"]
+    return _evaluate_scenario(
+        scenario_id="preset_average",
+        custom_id=None,
+        kind="builtin",
+        is_base_plan=True,
+        name="Average (Base Plan)",
+        notes="Current saved Base Plan assumptions",
+        annual_return_pct=household["annual_return_pct"],
+        inflation_pct=household["inflation_pct"],
+        retirement_spending_monthly=household["retirement_spending_monthly"],
+        roth_conversion_strategy=household["roth_conversion_strategy"],
+        roth_conversion_bracket_pct=household["roth_conversion_bracket_pct"],
+        roth_conversion_annual=household["roth_conversion_annual"],
+        roth_conversion_stop_age=household["roth_conversion_stop_age"],
+        people_overrides=[],
+        base_people=base_people,
+        inputs=inputs,
+    )
+
+
+def _eval_custom_row(
+    scen_row: dict,
+    base_people: list[dict],
+    inputs: dict,
+    base_eval: ScenarioCompareItemOut,
+) -> ScenarioCompareItemOut:
+    overrides = json.loads(scen_row["people_overrides_json"] or "[]")
+    return _evaluate_scenario(
+        scenario_id=f"custom_{scen_row['id']}",
+        custom_id=scen_row["id"],
+        kind="custom",
+        is_base_plan=False,
+        name=scen_row["name"],
+        notes=scen_row["notes"],
+        annual_return_pct=scen_row["annual_return_pct"],
+        inflation_pct=scen_row["inflation_pct"],
+        retirement_spending_monthly=scen_row["retirement_spending_monthly"],
+        roth_conversion_strategy=scen_row["roth_conversion_strategy"],
+        roth_conversion_bracket_pct=scen_row["roth_conversion_bracket_pct"],
+        roth_conversion_annual=scen_row["roth_conversion_annual"],
+        roth_conversion_stop_age=scen_row["roth_conversion_stop_age"],
+        people_overrides=overrides,
+        base_people=base_people,
+        inputs=inputs,
+        created_at=scen_row["created_at"],
+        updated_at=scen_row["updated_at"],
+        base_eval=base_eval,
+    )
+
+
+@app.get("/api/retirement/scenarios", response_model=Optional[RetirementScenariosOut])
+def get_retirement_scenarios(conn: sqlite3.Connection = Depends(get_db)):
+    base_data, base_people = _load_base_plan(conn)
+    if base_data is None:
+        return None
+    inputs = _prepare_retirement_projection_inputs(base_data, base_people, conn)
+    household = inputs["household"]
+    base_ret = household["annual_return_pct"]
+    base_infl = household["inflation_pct"]
+
+    avg = _eval_base_average(base_data, base_people, inputs)
+    opt = _evaluate_scenario(
+        scenario_id="preset_optimistic",
+        custom_id=None,
+        kind="builtin",
+        is_base_plan=False,
+        name="Optimistic",
+        notes="+1.5% return, -0.5% inflation vs. Base Plan",
+        annual_return_pct=round(base_ret + 1.5, 4),
+        inflation_pct=round(max(0.0, base_infl - 0.5), 4),
+        retirement_spending_monthly=household["retirement_spending_monthly"],
+        roth_conversion_strategy=household["roth_conversion_strategy"],
+        roth_conversion_bracket_pct=household["roth_conversion_bracket_pct"],
+        roth_conversion_annual=household["roth_conversion_annual"],
+        roth_conversion_stop_age=household["roth_conversion_stop_age"],
+        people_overrides=[],
+        base_people=base_people,
+        inputs=inputs,
+        base_eval=avg,
+    )
+    pess = _evaluate_scenario(
+        scenario_id="preset_pessimistic",
+        custom_id=None,
+        kind="builtin",
+        is_base_plan=False,
+        name="Pessimistic",
+        notes="-1.5% return, +1.0% inflation vs. Base Plan",
+        annual_return_pct=round(base_ret - 1.5, 4),
+        inflation_pct=round(base_infl + 1.0, 4),
+        retirement_spending_monthly=household["retirement_spending_monthly"],
+        roth_conversion_strategy=household["roth_conversion_strategy"],
+        roth_conversion_bracket_pct=household["roth_conversion_bracket_pct"],
+        roth_conversion_annual=household["roth_conversion_annual"],
+        roth_conversion_stop_age=household["roth_conversion_stop_age"],
+        people_overrides=[],
+        base_people=base_people,
+        inputs=inputs,
+        base_eval=avg,
+    )
+
+    custom_rows = [
+        row_to_dict(r)
+        for r in conn.execute("SELECT * FROM retirement_scenarios ORDER BY id ASC").fetchall()
+    ]
+    scenarios = [opt, avg, pess] + [
+        _eval_custom_row(r, base_people, inputs, avg) for r in custom_rows
+    ]
+    return RetirementScenariosOut(
+        people_names=[p["name"] for p in base_people],
+        primary_person=base_people[0]["name"],
+        base_drawdown_configured=household["retirement_spending_monthly"] is not None,
+        base_annual_return_pct=base_ret,
+        base_inflation_pct=base_infl,
+        scenarios=scenarios,
+    )
+
+
+@app.post("/api/retirement/scenarios", response_model=ScenarioCompareItemOut)
+def create_retirement_scenario(
+    payload: RetirementScenarioCreateIn, conn: sqlite3.Connection = Depends(get_db)
+):
+    base_data, base_people = _load_base_plan(conn)
+    if base_data is None:
+        raise HTTPException(
+            status_code=400, detail="Save a retirement plan before creating scenarios."
+        )
+    count = conn.execute("SELECT COUNT(*) FROM retirement_scenarios").fetchone()[0]
+    if count >= MAX_CUSTOM_SCENARIOS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"You can save at most {MAX_CUSTOM_SCENARIOS} custom scenarios.",
+        )
+
+    name = _validate_scenario_name(conn, payload.name)
+    notes = (payload.notes or "").strip()
+    fs = payload.model_fields_set
+
+    annual_return_pct = (
+        payload.annual_return_pct if "annual_return_pct" in fs else base_data["annual_return_pct"]
+    )
+    inflation_pct = payload.inflation_pct if "inflation_pct" in fs else base_data["inflation_pct"]
+    retirement_spending_monthly = (
+        payload.retirement_spending_monthly
+        if "retirement_spending_monthly" in fs
+        else base_data["retirement_spending_monthly"]
+    )
+    roth_conversion_strategy = (
+        payload.roth_conversion_strategy
+        if "roth_conversion_strategy" in fs
+        else base_data["roth_conversion_strategy"]
+    )
+    roth_conversion_bracket_pct = (
+        payload.roth_conversion_bracket_pct
+        if "roth_conversion_bracket_pct" in fs
+        else base_data["roth_conversion_bracket_pct"]
+    )
+    roth_conversion_annual = (
+        payload.roth_conversion_annual
+        if "roth_conversion_annual" in fs
+        else base_data["roth_conversion_annual"]
+    )
+    roth_conversion_stop_age = (
+        payload.roth_conversion_stop_age
+        if "roth_conversion_stop_age" in fs
+        else base_data["roth_conversion_stop_age"]
+    )
+    default_ov = _default_people_overrides(base_people)
+    people_overrides = _merge_people_overrides(
+        base_people, default_ov, payload.people if "people" in fs else None
+    )
+
+    _validate_scenario_levers(
+        notes=notes,
+        annual_return_pct=annual_return_pct,
+        inflation_pct=inflation_pct,
+        retirement_spending_monthly=retirement_spending_monthly,
+        roth_conversion_strategy=roth_conversion_strategy,
+        roth_conversion_bracket_pct=roth_conversion_bracket_pct,
+        roth_conversion_annual=roth_conversion_annual,
+        roth_conversion_stop_age=roth_conversion_stop_age,
+        people_overrides=people_overrides,
+        base_people=base_people,
+    )
+
+    now = datetime.now(timezone.utc).isoformat()
+    cur = conn.execute(
+        """
+        INSERT INTO retirement_scenarios (
+            name, notes, annual_return_pct, inflation_pct,
+            retirement_spending_monthly, roth_conversion_strategy,
+            roth_conversion_bracket_pct, roth_conversion_annual,
+            roth_conversion_stop_age, people_overrides_json,
+            created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            name,
+            notes,
+            annual_return_pct,
+            inflation_pct,
+            retirement_spending_monthly,
+            roth_conversion_strategy,
+            roth_conversion_bracket_pct,
+            roth_conversion_annual,
+            roth_conversion_stop_age,
+            json.dumps(people_overrides),
+            now,
+            now,
+        ),
+    )
+    scen_row = row_to_dict(
+        conn.execute("SELECT * FROM retirement_scenarios WHERE id = ?", (cur.lastrowid,)).fetchone()
+    )
+    inputs = _prepare_retirement_projection_inputs(base_data, base_people, conn)
+    avg = _eval_base_average(base_data, base_people, inputs)
+    return _eval_custom_row(scen_row, base_people, inputs, avg)
+
+
+@app.patch("/api/retirement/scenarios/{scenario_id}", response_model=ScenarioCompareItemOut)
+def update_retirement_scenario(
+    scenario_id: int,
+    payload: RetirementScenarioUpdateIn,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    existing = conn.execute(
+        "SELECT * FROM retirement_scenarios WHERE id = ?", (scenario_id,)
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Scenario not found.")
+    base_data, base_people = _load_base_plan(conn)
+    if base_data is None:
+        raise HTTPException(
+            status_code=400, detail="Save a retirement plan before updating scenarios."
+        )
+    cur_d = row_to_dict(existing)
+    fs = payload.model_fields_set
+
+    name = (
+        _validate_scenario_name(conn, payload.name, exclude_id=scenario_id)
+        if "name" in fs
+        else cur_d["name"]
+    )
+    notes = (payload.notes or "").strip() if "notes" in fs else cur_d["notes"]
+    annual_return_pct = (
+        payload.annual_return_pct if "annual_return_pct" in fs else cur_d["annual_return_pct"]
+    )
+    inflation_pct = payload.inflation_pct if "inflation_pct" in fs else cur_d["inflation_pct"]
+    retirement_spending_monthly = (
+        payload.retirement_spending_monthly
+        if "retirement_spending_monthly" in fs
+        else cur_d["retirement_spending_monthly"]
+    )
+    roth_conversion_strategy = (
+        payload.roth_conversion_strategy
+        if "roth_conversion_strategy" in fs
+        else cur_d["roth_conversion_strategy"]
+    )
+    roth_conversion_bracket_pct = (
+        payload.roth_conversion_bracket_pct
+        if "roth_conversion_bracket_pct" in fs
+        else cur_d["roth_conversion_bracket_pct"]
+    )
+    roth_conversion_annual = (
+        payload.roth_conversion_annual
+        if "roth_conversion_annual" in fs
+        else cur_d["roth_conversion_annual"]
+    )
+    roth_conversion_stop_age = (
+        payload.roth_conversion_stop_age
+        if "roth_conversion_stop_age" in fs
+        else cur_d["roth_conversion_stop_age"]
+    )
+    existing_ov = json.loads(cur_d["people_overrides_json"] or "[]")
+    people_overrides = _merge_people_overrides(
+        base_people, existing_ov, payload.people if "people" in fs else None
+    )
+
+    _validate_scenario_levers(
+        notes=notes,
+        annual_return_pct=annual_return_pct,
+        inflation_pct=inflation_pct,
+        retirement_spending_monthly=retirement_spending_monthly,
+        roth_conversion_strategy=roth_conversion_strategy,
+        roth_conversion_bracket_pct=roth_conversion_bracket_pct,
+        roth_conversion_annual=roth_conversion_annual,
+        roth_conversion_stop_age=roth_conversion_stop_age,
+        people_overrides=people_overrides,
+        base_people=base_people,
+    )
+
+    updated_at = datetime.now(timezone.utc).isoformat()
+    conn.execute(
+        """
+        UPDATE retirement_scenarios SET
+            name = ?, notes = ?, annual_return_pct = ?, inflation_pct = ?,
+            retirement_spending_monthly = ?, roth_conversion_strategy = ?,
+            roth_conversion_bracket_pct = ?, roth_conversion_annual = ?,
+            roth_conversion_stop_age = ?, people_overrides_json = ?,
+            updated_at = ?
+        WHERE id = ?
+        """,
+        (
+            name,
+            notes,
+            annual_return_pct,
+            inflation_pct,
+            retirement_spending_monthly,
+            roth_conversion_strategy,
+            roth_conversion_bracket_pct,
+            roth_conversion_annual,
+            roth_conversion_stop_age,
+            json.dumps(people_overrides),
+            updated_at,
+            scenario_id,
+        ),
+    )
+    scen_row = row_to_dict(
+        conn.execute("SELECT * FROM retirement_scenarios WHERE id = ?", (scenario_id,)).fetchone()
+    )
+    inputs = _prepare_retirement_projection_inputs(base_data, base_people, conn)
+    avg = _eval_base_average(base_data, base_people, inputs)
+    return _eval_custom_row(scen_row, base_people, inputs, avg)
+
+
+@app.delete("/api/retirement/scenarios/{scenario_id}")
+def delete_retirement_scenario(scenario_id: int, conn: sqlite3.Connection = Depends(get_db)):
+    cur = conn.execute("DELETE FROM retirement_scenarios WHERE id = ?", (scenario_id,))
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Scenario not found.")
+    return {"deleted": True, "id": scenario_id}
+
+
+@app.post(
+    "/api/retirement/scenarios/{scenario_id}/promote", response_model=RetirementAssumptionsOut
+)
+def promote_retirement_scenario(scenario_id: int, conn: sqlite3.Connection = Depends(get_db)):
+    existing = conn.execute(
+        "SELECT * FROM retirement_scenarios WHERE id = ?", (scenario_id,)
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Scenario not found.")
+    base_data, base_people = _load_base_plan(conn)
+    if base_data is None:
+        raise HTTPException(
+            status_code=400, detail="Save a retirement plan before promoting a scenario."
+        )
+    scen = row_to_dict(existing)
+    overrides = json.loads(scen["people_overrides_json"] or "[]")
+    _validate_scenario_levers(
+        notes=scen["notes"],
+        annual_return_pct=scen["annual_return_pct"],
+        inflation_pct=scen["inflation_pct"],
+        retirement_spending_monthly=scen["retirement_spending_monthly"],
+        roth_conversion_strategy=scen["roth_conversion_strategy"],
+        roth_conversion_bracket_pct=scen["roth_conversion_bracket_pct"],
+        roth_conversion_annual=scen["roth_conversion_annual"],
+        roth_conversion_stop_age=scen["roth_conversion_stop_age"],
+        people_overrides=overrides,
+        base_people=base_people,
+    )
+
+    ov_by_lower = {ov["name"].lower(): ov for ov in overrides}
+    promoted_people: list[RetirementPersonIn] = []
+    for base_p in base_people:
+        proj_p, _ = _resolve_scenario_person(
+            base_p, ov_by_lower.get(base_p["name"].lower()), clamp_retirement_age=False
+        )
+        promoted_people.append(RetirementPersonIn(**proj_p))
+
+    household_payload = {f: base_data[f] for f in _HOUSEHOLD_FIELDS}
+    household_payload.update(
+        {
+            "annual_return_pct": scen["annual_return_pct"],
+            "inflation_pct": scen["inflation_pct"],
+            "retirement_spending_monthly": scen["retirement_spending_monthly"],
+            "roth_conversion_strategy": scen["roth_conversion_strategy"],
+            "roth_conversion_bracket_pct": scen["roth_conversion_bracket_pct"],
+            "roth_conversion_annual": scen["roth_conversion_annual"],
+            "roth_conversion_stop_age": scen["roth_conversion_stop_age"],
+        }
+    )
+    assumptions = RetirementAssumptionsIn(
+        current_balance=base_data["current_balance"],
+        people=promoted_people,
+        **household_payload,
+    )
+    _validate_retirement(assumptions)
+
+    now_utc = datetime.now(timezone.utc)
+    updated_at = now_utc.replace(tzinfo=None).isoformat()
+    for p in assumptions.people:
+        conn.execute(
+            """
+            UPDATE retirement_people
+            SET retirement_age = ?, ss_claim_age = ?, ss_monthly_benefit = ?, updated_at = ?
+            WHERE name = ?
+            """,
+            (p.retirement_age, p.ss_claim_age, p.ss_monthly_benefit, updated_at, p.name),
+        )
+    first = assumptions.people[0]
+    columns = {
+        "current_balance": assumptions.current_balance or 0.0,
+        "monthly_contribution": first.contrib_pretax_monthly
+        + first.contrib_roth_monthly
+        + first.contrib_taxable_monthly,
+        "current_age": now_utc.year - first.birth_year,
+        "retirement_age": first.retirement_age,
+        **{f: getattr(assumptions, f) for f in _HOUSEHOLD_FIELDS},
+        "updated_at": updated_at,
+    }
+    cur = conn.execute(
+        f"INSERT INTO retirement_assumptions ({', '.join(columns)}) "
+        f"VALUES ({', '.join('?' * len(columns))})",
+        list(columns.values()),
+    )
+    row = conn.execute(
+        "SELECT * FROM retirement_assumptions WHERE id = ?", (cur.lastrowid,)
+    ).fetchone()
+    return _build_retirement_out(row_to_dict(row), _load_people(conn), conn)
 
 
 def _validate_retirement(assumptions: RetirementAssumptionsIn) -> None:
