@@ -1415,11 +1415,13 @@
       print-color-adjust: exact;
     }
     .dash-header, .pin-overlay, .rules-modal-overlay, .tx-similar-banner, .toast, .idle-warning, .no-print, .tab-page:not(#tab-backup),
+    #accounts-sidebar, #sidebar-toggle-btn,
     #mobile-bottom-nav, #mobile-more-sheet, #mobile-more-backdrop,
     .mobile-bottom-nav, .mobile-more-sheet, .mobile-more-backdrop {
       display: none !important;
     }
     #tab-backup { display: block !important; }
+    .app-shell { display: block !important; }
     .dash-body { padding: 0 !important; max-width: none !important; margin: 0 !important; }
     #plan-report-card {
       background: #ffffff !important;
@@ -1569,6 +1571,388 @@
     #manage-categories-card .acct-edit-input { min-width: 120px; }
     .tx-actions { width: 100%; }
   }
+
+  /* ── Spec 021: Tabular numerals ── */
+  .tabular-nums,
+  table td,
+  table th,
+  .stat-box .value,
+  .nw-stat-change,
+  .home-big,
+  .home-amount,
+  .cf-figure .value,
+  .rec-figure .value,
+  .nw-tracker-kpi-value,
+  .nw-debt-total,
+  .nw-section-total,
+  .nw-group-total,
+  .report-metric .value,
+  .sidebar-nw-value,
+  .sidebar-nw-sub,
+  .sidebar-group-total,
+  .sidebar-acct-bal,
+  .tx-summary,
+  input[type="number"] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── Spec 021: Collapsible desktop accounts sidebar ── */
+  .dash-header-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+  }
+  #sidebar-toggle-btn,
+  #accounts-sidebar {
+    display: none;
+  }
+  .app-shell {
+    display: block;
+    width: 100%;
+  }
+  .dash-body {
+    min-width: 0;
+  }
+  .sidebar-toggle-btn {
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-soft, var(--surface));
+    color: var(--text);
+    cursor: pointer;
+    font-size: 1rem;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+  .sidebar-toggle-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .accounts-sidebar {
+    background: var(--card);
+    border-right: 1px solid var(--border);
+    padding: 0.9rem 0.75rem 1.25rem;
+    min-width: 0;
+  }
+  .sidebar-nw-card {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 0.75rem 0.85rem;
+    color: var(--text);
+    cursor: pointer;
+    margin-bottom: 0.9rem;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .sidebar-nw-card:hover {
+    border-color: var(--accent);
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .sidebar-nw-label {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .sidebar-nw-value {
+    font-size: 1.45rem;
+    font-weight: 700;
+    margin-top: 0.15rem;
+    line-height: 1.2;
+  }
+  .sidebar-nw-value.pos { color: var(--green); }
+  .sidebar-nw-value.neg { color: var(--red); }
+  .sidebar-nw-sub {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.76rem;
+    color: var(--muted);
+    margin-top: 0.4rem;
+  }
+  .sidebar-nw-asof {
+    font-size: 0.72rem;
+    color: var(--muted);
+    margin-top: 0.3rem;
+  }
+  .sidebar-group {
+    margin-bottom: 0.65rem;
+  }
+  .sidebar-group-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 0.4rem 0.35rem;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    cursor: pointer;
+    border-radius: 6px;
+  }
+  .sidebar-group-toggle:hover {
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text);
+  }
+  .sidebar-group-label {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+  }
+  .sidebar-group-total {
+    color: var(--text);
+    font-weight: 600;
+    font-size: 0.8rem;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  .sidebar-group-total.debt {
+    color: var(--red);
+  }
+  .sidebar-group-items {
+    display: flex;
+    flex-direction: column;
+    gap: 0.12rem;
+    margin-top: 0.15rem;
+  }
+  .sidebar-group.collapsed .sidebar-group-items {
+    display: none;
+  }
+  .sidebar-acct-btn {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.45rem;
+    width: 100%;
+    padding: 0.4rem 0.45rem;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+    font-size: 0.82rem;
+    line-height: 1.25;
+  }
+  .sidebar-acct-btn:hover {
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .sidebar-acct-btn.active {
+    background: rgba(79, 140, 255, 0.14);
+    border-color: rgba(79, 140, 255, 0.45);
+  }
+  .sidebar-acct-name {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    min-width: 0;
+    word-break: break-word;
+  }
+  .sidebar-stale-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #f59e0b;
+    flex-shrink: 0;
+  }
+  .sidebar-acct-bal-wrap {
+    text-align: right;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .sidebar-acct-bal {
+    font-weight: 600;
+    font-size: 0.82rem;
+  }
+  .sidebar-acct-bal.muted {
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .sidebar-acct-bal.debt {
+    color: var(--red);
+  }
+  .sidebar-acct-native {
+    display: block;
+    font-size: 0.69rem;
+    color: var(--muted);
+  }
+  .sidebar-footer-btn {
+    display: block;
+    width: 100%;
+    margin-top: 0.9rem;
+    padding: 0.5rem 0.65rem;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--accent);
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+  }
+  .sidebar-footer-btn:hover {
+    background: rgba(79, 140, 255, 0.1);
+  }
+
+  @media (max-width: 1023px) {
+    #accounts-sidebar,
+    #sidebar-toggle-btn {
+      display: none;
+    }
+  }
+  @media (min-width: 1024px) {
+    #sidebar-toggle-btn {
+      display: inline-flex;
+    }
+    .app-shell {
+      display: grid;
+      grid-template-columns: 280px minmax(0, 1fr);
+      align-items: start;
+    }
+    .app-shell > * {
+      min-width: 0;
+    }
+    #accounts-sidebar {
+      display: block;
+      position: sticky;
+      top: 68px;
+      max-height: calc(100vh - 68px);
+      overflow-y: auto;
+    }
+    .app-shell.sidebar-collapsed {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .app-shell.sidebar-collapsed #accounts-sidebar {
+      display: none;
+    }
+    .dash-body {
+      width: 100%;
+      max-width: 1140px;
+      margin: 0 auto;
+      min-width: 0;
+    }
+  }
+
+  /* ── Spec 021: Data & Settings jump bar & bulk balance table ── */
+  .data-settings-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-bottom: 1rem;
+    padding: 0.55rem 0.7rem;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .data-settings-pill {
+    padding: 0.35rem 0.75rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text);
+    font-size: 0.82rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .data-settings-pill:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .bulk-bal-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-bottom: 0.5rem;
+  }
+  .bulk-bal-month-wrap label {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin-bottom: 0.25rem;
+  }
+  .bulk-bal-group-row td {
+    background: rgba(255, 255, 255, 0.03);
+    font-size: 0.76rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    padding: 0.45rem 0.6rem;
+  }
+  .bulk-bal-input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    max-width: 240px;
+  }
+  .bulk-bal-ccy {
+    font-size: 0.78rem;
+    color: var(--muted);
+    font-weight: 600;
+    min-width: 34px;
+  }
+  .bulk-bal-input-wrap input {
+    width: 100%;
+    max-width: 180px;
+  }
+  .sidebar-row-highlight {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    background: rgba(79, 140, 255, 0.14) !important;
+  }
+  .inv-acct-row {
+    cursor: pointer;
+  }
+  .inv-acct-row:hover {
+    background: rgba(255, 255, 255, 0.04);
+  }
+  .mobile-sheet-item-text {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+    line-height: 1.2;
+  }
+  .mobile-sheet-sub {
+    font-size: 0.72rem;
+    font-weight: 400;
+    color: var(--muted);
+    margin-top: 0.12rem;
+  }
+  .ds-add-account-form {
+    padding: 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.02);
+    margin-bottom: 0.9rem;
+  }
+  .ds-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .ds-card-header h2 {
+    margin-bottom: 0;
+  }
 </style>
 </head>
 <body>
@@ -1623,7 +2007,10 @@
 <!-- ═══════════════ APP ═══════════════ -->
 <div id="app">
   <div class="dash-header">
-    <h1>💰 Hinds Finance</h1>
+    <div class="dash-header-brand">
+      <button type="button" id="sidebar-toggle-btn" class="sidebar-toggle-btn" aria-controls="accounts-sidebar" aria-expanded="true" aria-label="Toggle accounts sidebar" title="Toggle accounts sidebar" onclick="toggleAccountsSidebar()">☰</button>
+      <h1>💰 Hinds Finance</h1>
+    </div>
     <nav class="tabs">
       <button class="tab-btn active" data-tab="home" onclick="showTab('home')">Home</button>
       <button class="tab-btn" data-tab="spending" onclick="showTab('spending')">Spending</button>
@@ -1632,11 +2019,26 @@
       <button class="tab-btn" data-tab="investments" onclick="showTab('investments')">Investments</button>
       <button class="tab-btn" data-tab="rental" onclick="showTab('rental')">Rental</button>
       <button class="tab-btn" data-tab="retirement" onclick="showTab('retirement')">Retirement</button>
-      <button class="tab-btn" data-tab="backup" onclick="showTab('backup')">Backup &amp; Report</button>
+      <button class="tab-btn" data-tab="backup" onclick="showTab('backup')">Data &amp; Settings</button>
     </nav>
   </div>
 
-  <div class="dash-body">
+  <div id="app-shell" class="app-shell">
+    <aside id="accounts-sidebar" class="accounts-sidebar" aria-label="Accounts summary">
+      <div id="sidebar-networth">
+        <button type="button" class="sidebar-nw-card" onclick="showTab('networth')">
+          <div class="sidebar-nw-label">Net Worth</div>
+          <div class="sidebar-nw-value">—</div>
+          <div class="sidebar-nw-sub"><span>Assets —</span><span>Debts —</span></div>
+        </button>
+      </div>
+      <div id="sidebar-accounts-list">
+        <p class="empty-state" style="font-size:0.82rem; padding:0.75rem 0;">Loading accounts…</p>
+      </div>
+      <button type="button" class="sidebar-footer-btn" onclick="openDataSettingsSection('manage-accounts-card')">Manage Data &amp; Accounts →</button>
+    </aside>
+
+    <div class="dash-body">
 
     <!-- ═══════════ HOME TAB ═══════════ -->
     <section id="tab-home" class="tab-page active">
@@ -1656,107 +2058,6 @@
 
     <!-- ═══════════ SPENDING TAB ═══════════ -->
     <section id="tab-spending" class="tab-page">
-
-      <div class="card">
-        <h2>📂 Import Transactions (CSV / XLSX / PDF)</h2>
-        <form id="csv-import-form" onsubmit="submitCsvImport(event)">
-          <p class="file-hint" style="margin-top:0;">Each file is matched to an account automatically — you'll confirm (or change) the account per file before anything is imported.</p>
-          <button type="button" class="btn-link" onclick="toggleInline('csv-new-account')">+ Create a new account</button>
-          <div class="inline-fields" id="csv-new-account">
-            <div class="form-row">
-              <div>
-                <label>New account name</label>
-                <input type="text" id="csv-new-account-name" placeholder="e.g. Metro Checking">
-              </div>
-              <div>
-                <label>Type</label>
-                <select id="csv-new-account-type">
-                  <option value="checking">Checking</option>
-                  <option value="savings">Savings</option>
-                  <option value="credit">Credit</option>
-                  <option value="investment">Investment</option>
-                  <option value="retirement">Retirement</option>
-                  <option value="loan">Loan</option>
-                  <option value="real_estate">Real Estate</option>
-                  <option value="insurance">Insurance</option>
-                  <option value="529">529 College Savings</option>
-                </select>
-              </div>
-              <div>
-                <label for="csv-new-account-currency">Currency</label>
-                <select id="csv-new-account-currency" onchange="onCurrencySelectChange('csv-new-account-currency', 'csv-new-account-custom')">
-                  <option value="USD">USD</option>
-                </select>
-              </div>
-            </div>
-            <div class="ccy-custom-fields" id="csv-new-account-custom">
-              <div>
-                <label for="csv-new-account-custom-code">Custom code (3 letters)</label>
-                <input type="text" id="csv-new-account-custom-code" maxlength="3" placeholder="e.g. TWD" style="width:110px; text-transform:uppercase;">
-              </div>
-              <div>
-                <label for="csv-new-account-custom-rate">Rate to USD</label>
-                <input type="number" id="csv-new-account-custom-rate" step="any" min="0" placeholder="e.g. 0.031" style="width:120px;">
-              </div>
-            </div>
-            <button type="button" class="btn secondary" onclick="createAccountInline('csv')">Create Account</button>
-          </div>
-
-          <div class="form-row">
-            <div>
-              <label for="csv-file">Select files (.csv, .xlsx, .pdf)</label>
-              <input type="file" id="csv-file" multiple accept=".csv,.xlsx,.pdf"
-                     onchange="clearOtherFileInput('csv-folder')">
-            </div>
-            <div>
-              <label for="csv-folder">…or select a folder</label>
-              <input type="file" id="csv-folder" multiple webkitdirectory accept=".csv,.xlsx,.pdf"
-                     onchange="clearOtherFileInput('csv-file')">
-            </div>
-          </div>
-          <div class="file-hint" id="csv-file-hint"></div>
-
-          <div class="form-row">
-            <div>
-              <label for="csv-date-col">Date column name</label>
-              <input type="text" id="csv-date-col" value="date">
-            </div>
-            <div>
-              <label for="csv-desc-col">Description column name</label>
-              <input type="text" id="csv-desc-col" value="description">
-            </div>
-          </div>
-          <div class="form-row">
-            <div>
-              <label for="csv-amount-col">Amount column name</label>
-              <input type="text" id="csv-amount-col" value="amount">
-            </div>
-            <div>
-              <label for="csv-category-col">Category column name (optional)</label>
-              <input type="text" id="csv-category-col" placeholder="e.g. category">
-            </div>
-          </div>
-          <p class="file-hint">Column names apply to .csv/.xlsx files only — PDFs are parsed automatically.</p>
-
-          <button type="submit" class="btn" id="csv-detect-btn">Detect Accounts</button>
-
-          <div class="import-review" id="csv-review">
-            <h3>Review detected accounts — confirm each file before importing</h3>
-            <div class="mobile-scroll-wrap">
-              <table>
-                <thead>
-                  <tr><th>File</th><th>Preview</th><th style="width:30%;">Account</th></tr>
-                </thead>
-                <tbody id="csv-review-tbody"></tbody>
-              </table>
-            </div>
-            <button type="button" class="btn" id="csv-import-all-btn" disabled onclick="runConfirmedImport('csv')">Import All</button>
-          </div>
-
-          <div class="status-msg" id="csv-status"></div>
-          <div class="import-summary" id="csv-summary"></div>
-        </form>
-      </div>
 
       <div class="card" id="cashflow-card">
         <div class="cf-header">
@@ -1963,37 +2264,6 @@
           </div>
         </div>
       </div>
-      <div class="card" id="manage-categories-card">
-        <h2>🏷️ Manage Categories</h2>
-        <p class="file-hint" style="margin-top:0;">Create custom income or expense categories. Built-in defaults stay read-only.</p>
-        <form id="add-category-form" novalidate>
-          <div class="cat-add-form">
-            <div class="cat-add-field cat-add-field-name">
-              <label for="new-category-name">Category name</label>
-              <input type="text" id="new-category-name" maxlength="80" placeholder="e.g. Rental Income">
-            </div>
-            <div class="cat-add-field cat-add-field-type">
-              <label for="new-category-type">Type</label>
-              <select id="new-category-type">
-                <option value="expense">Expense</option>
-                <option value="income">Income</option>
-              </select>
-            </div>
-            <button type="submit" class="btn" id="add-category-btn">Add Category</button>
-          </div>
-          <div class="cat-inline-error" id="new-category-error" role="alert" hidden></div>
-        </form>
-        <div class="table-scroll" style="margin-top:0.85rem;">
-          <table id="manage-categories-table">
-            <thead>
-              <tr><th>Category</th><th>Type</th><th>Actions</th></tr>
-            </thead>
-            <tbody id="manage-categories-tbody">
-              <tr><td colspan="3" class="empty-state">Loading…</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
     </section>
 
     <!-- ═══════════ BUDGET TAB ═══════════ -->
@@ -2157,119 +2427,6 @@
         </div>
         <div id="insurance-summary" style="margin-top:0.75rem; font-size:0.95rem;"></div>
       </div>
-
-      <div class="card">
-        <h2>🏦 Update Account Balance</h2>
-        <form id="networth-form" onsubmit="submitNetWorth(event)">
-          <label for="nw-account">Account</label>
-          <select id="nw-account" required onchange="updateBalanceCurrencyLabel('nw-account', 'nw-balance-label', 'Balance')"></select>
-          <button type="button" class="btn-link" onclick="toggleInline('nw-new-account')">+ Create a new account</button>
-          <div class="inline-fields" id="nw-new-account">
-            <div class="form-row">
-              <div>
-                <label>New account name</label>
-                <input type="text" id="nw-new-account-name" placeholder="e.g. Keystone 401k">
-              </div>
-              <div>
-                <label>Type</label>
-                <select id="nw-new-account-type">
-                  <option value="checking">Checking</option>
-                  <option value="savings">Savings</option>
-                  <option value="credit">Credit</option>
-                  <option value="investment">Investment</option>
-                  <option value="retirement">Retirement</option>
-                  <option value="loan">Loan</option>
-                  <option value="real_estate">Real Estate</option>
-                  <option value="insurance">Insurance</option>
-                  <option value="529">529 College Savings</option>
-                </select>
-              </div>
-              <div>
-                <label for="nw-new-account-currency">Currency</label>
-                <select id="nw-new-account-currency" onchange="onCurrencySelectChange('nw-new-account-currency', 'nw-new-account-custom')">
-                  <option value="USD">USD</option>
-                </select>
-              </div>
-            </div>
-            <div class="ccy-custom-fields" id="nw-new-account-custom">
-              <div>
-                <label for="nw-new-account-custom-code">Custom code (3 letters)</label>
-                <input type="text" id="nw-new-account-custom-code" maxlength="3" placeholder="e.g. TWD" style="width:110px; text-transform:uppercase;">
-              </div>
-              <div>
-                <label for="nw-new-account-custom-rate">Rate to USD</label>
-                <input type="number" id="nw-new-account-custom-rate" step="any" min="0" placeholder="e.g. 0.031" style="width:120px;">
-              </div>
-            </div>
-            <button type="button" class="btn secondary" onclick="createAccountInline('nw')">Create Account</button>
-          </div>
-
-          <div class="form-row">
-            <div>
-              <label for="nw-month">Month</label>
-              <input type="month" id="nw-month" required>
-            </div>
-            <div>
-              <label for="nw-balance" id="nw-balance-label">Balance (USD)</label>
-              <input type="number" id="nw-balance" step="0.01" required>
-            </div>
-          </div>
-          <button type="submit" class="btn">Save Balance</button>
-          <div class="status-msg" id="nw-status"></div>
-        </form>
-      </div>
-
-      <div class="card">
-        <h2>🛠️ Manage Accounts</h2>
-        <p class="file-hint" style="margin-top:0;">Aliases are comma-separated strings (bank name, last-4 digits, …) used to auto-detect which account an imported statement belongs to.</p>
-        <div class="table-scroll mobile-cards-scroll" style="margin-top:0.75rem;">
-          <table id="manage-accounts-table" class="mobile-cards-table">
-            <thead>
-              <tr><th>Name</th><th>Type</th><th>Currency</th><th>Owner</th><th>Aliases</th><th></th></tr>
-            </thead>
-            <tbody id="manage-accounts-tbody">
-              <tr><td colspan="6" class="empty-state">Loading…</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="card" id="fx-rates-card">
-        <div class="fx-header">
-          <h2>💱 Exchange Rates (to USD)</h2>
-          <button type="button" class="btn secondary" id="fx-fetch-btn" onclick="fetchLatestFxRates()">Fetch latest rates</button>
-        </div>
-        <p class="file-hint" style="margin-top:0;">All portfolio totals roll up to USD using these rates. USD is fixed at 1.0.</p>
-        <div class="status-msg" id="fx-status"></div>
-        <div class="table-scroll" style="margin-top:0.75rem;">
-          <table id="fx-rates-table">
-            <thead>
-              <tr>
-                <th>Currency</th>
-                <th class="nw-num">Rate to USD</th>
-                <th class="nw-num">Inverse</th>
-                <th class="nw-num">Accounts</th>
-                <th>Source / Updated</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="fx-rates-tbody">
-              <tr><td colspan="6" class="empty-state">Loading…</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <form class="fx-add-form" id="fx-add-form" onsubmit="addCustomFxRate(event)">
-          <div>
-            <label for="fx-add-code">3-letter code</label>
-            <input type="text" id="fx-add-code" maxlength="3" placeholder="e.g. TWD" style="text-transform:uppercase;" required>
-          </div>
-          <div>
-            <label for="fx-add-rate">Rate to USD</label>
-            <input type="number" id="fx-add-rate" step="any" min="0" placeholder="e.g. 0.031" required>
-          </div>
-          <button type="submit" class="btn secondary">Add Rate</button>
-        </form>
-      </div>
     </section>
 
     <!-- ═══════════ INVESTMENTS TAB ═══════════ -->
@@ -2287,80 +2444,8 @@
         </table>
       </div>
 
-      <div class="card" id="equity-comp-card" style="display:none;">
-        <h2>📈 Equity Compensation (RSUs)</h2>
-        <div class="mobile-scroll-wrap">
-          <table>
-            <thead>
-              <tr><th>Award</th><th>Grant Price</th><th>Vested Qty</th><th>Unvested Qty</th><th>Total Qty</th><th>Current Value</th><th>Next Vest</th></tr>
-            </thead>
-            <tbody id="equity-grants-tbody"></tbody>
-          </table>
-        </div>
-        <div id="equity-summary" style="margin-top:0.75rem; font-size:0.95rem;"></div>
-      </div>
-
-      <div class="card">
-        <h2>📥 Import Brokerage Holdings (CSV / XLSX / PDF)</h2>
-        <form id="holdings-import-form" onsubmit="submitHoldingsImport(event)">
-          <p class="file-hint" style="margin-top:0;">Each file is matched to an investment/retirement account automatically — you'll confirm (or change) the account per file before anything is imported.</p>
-          <div class="form-row">
-            <div>
-              <label for="hold-file">Select files (.csv, .xlsx, .pdf)</label>
-              <input type="file" id="hold-file" multiple accept=".csv,.xlsx,.pdf"
-                     onchange="clearOtherHoldingsInput('hold-folder')">
-            </div>
-            <div>
-              <label for="hold-folder">…or select a folder</label>
-              <input type="file" id="hold-folder" multiple webkitdirectory accept=".csv,.xlsx,.pdf"
-                     onchange="clearOtherHoldingsInput('hold-file')">
-            </div>
-          </div>
-          <div class="file-hint" id="hold-file-hint"></div>
-
-          <div class="form-row">
-            <div>
-              <label for="hold-symbol-col">Symbol column name</label>
-              <input type="text" id="hold-symbol-col" value="Symbol">
-            </div>
-            <div>
-              <label for="hold-shares-col">Shares column name</label>
-              <input type="text" id="hold-shares-col" value="Shares">
-            </div>
-          </div>
-          <div class="form-row">
-            <div>
-              <label for="hold-price-col">Price column name</label>
-              <input type="text" id="hold-price-col" value="Price">
-            </div>
-            <div>
-              <label for="hold-desc-col">Description column name (optional)</label>
-              <input type="text" id="hold-desc-col" placeholder="e.g. Description">
-            </div>
-          </div>
-
-          <p class="file-hint">Column names apply to .csv/.xlsx files only — PDFs are parsed automatically.</p>
-
-          <button type="submit" class="btn" id="hold-detect-btn">Detect Accounts</button>
-
-          <div class="import-review" id="hold-review">
-            <h3>Review detected accounts — confirm each file before importing</h3>
-            <div class="mobile-scroll-wrap">
-              <table>
-                <thead>
-                  <tr><th>File</th><th>Preview</th><th style="width:30%;">Account</th></tr>
-                </thead>
-                <tbody id="hold-review-tbody"></tbody>
-              </table>
-            </div>
-            <button type="button" class="btn" id="hold-import-all-btn" disabled onclick="runConfirmedImport('hold')">Import All</button>
-          </div>
-
-          <div class="status-msg" id="hold-status"></div>
-          <div class="import-summary" id="hold-summary"></div>
-        </form>
-
-        <div id="holdings-table-wrap" style="display:none; margin-top:1.5rem;">
+      <div class="card" id="holdings-card" style="display:none;">
+        <div id="holdings-table-wrap" style="display:none;">
           <h3 id="holdings-table-title">Holdings</h3>
           <div class="table-scroll">
             <table>
@@ -2373,47 +2458,17 @@
         </div>
       </div>
 
-      <div class="card">
-        <h2>🏠 Real Estate</h2>
-        <form id="realestate-form" onsubmit="submitRealEstate(event)">
-          <label for="re-account">Real estate account</label>
-          <select id="re-account" required onchange="updateBalanceCurrencyLabel('re-account', 're-value-label', 'Zestimate value')"></select>
-          <button type="button" class="btn-link" onclick="toggleInline('re-new-account')">+ Create a new real estate account</button>
-          <div class="inline-fields" id="re-new-account">
-            <div class="form-row">
-              <div>
-                <label>New account name</label>
-                <input type="text" id="re-new-account-name" placeholder="e.g. 123 Main St">
-              </div>
-              <div>
-                <label for="re-new-account-currency">Currency</label>
-                <select id="re-new-account-currency" onchange="onCurrencySelectChange('re-new-account-currency', 're-new-account-custom')">
-                  <option value="USD">USD</option>
-                </select>
-              </div>
-            </div>
-            <div class="ccy-custom-fields" id="re-new-account-custom">
-              <div>
-                <label for="re-new-account-custom-code">Custom code (3 letters)</label>
-                <input type="text" id="re-new-account-custom-code" maxlength="3" placeholder="e.g. TWD" style="width:110px; text-transform:uppercase;">
-              </div>
-              <div>
-                <label for="re-new-account-custom-rate">Rate to USD</label>
-                <input type="number" id="re-new-account-custom-rate" step="any" min="0" placeholder="e.g. 0.031" style="width:120px;">
-              </div>
-            </div>
-            <button type="button" class="btn secondary" onclick="createRealEstateAccount()">Create Account</button>
-          </div>
-
-          <label for="re-value" id="re-value-label">Zestimate value (USD) (enter manually from zillow.com)</label>
-          <input type="number" id="re-value" step="0.01" required style="max-width:260px;">
-          <p style="font-size:0.8rem; color:var(--muted); margin-top:0.5rem;">
-            (No live Zillow integration available — Zillow does not offer a public API;
-            update this manually whenever you check your Zestimate.)
-          </p>
-          <button type="submit" class="btn">Save Current Value</button>
-          <div class="status-msg" id="re-status"></div>
-        </form>
+      <div class="card" id="equity-comp-card" style="display:none;">
+        <h2>📈 Equity Compensation (RSUs)</h2>
+        <div class="mobile-scroll-wrap">
+          <table>
+            <thead>
+              <tr><th>Award</th><th>Grant Price</th><th>Vested Qty</th><th>Unvested Qty</th><th>Total Qty</th><th>Current Value</th><th>Next Vest</th></tr>
+            </thead>
+            <tbody id="equity-grants-tbody"></tbody>
+          </table>
+        </div>
+        <div id="equity-summary" style="margin-top:0.75rem; font-size:0.95rem;"></div>
       </div>
     </section>
 
@@ -2515,7 +2570,7 @@
     <section id="tab-retirement" class="tab-page">
 
       <div class="ret-top-actions no-print">
-        <button type="button" class="btn secondary" onclick="showTab('backup')">🖨️ Print Plan Report</button>
+        <button type="button" class="btn secondary" onclick="openDataSettingsSection('plan-report-card')">🖨️ Print Plan Report</button>
       </div>
 
       <div class="card">
@@ -2773,8 +2828,353 @@
       </div>
     </section>
 
-    <!-- ═══════════ BACKUP & REPORT TAB ═══════════ -->
+    <!-- ═══════════ DATA & SETTINGS TAB ═══════════ -->
     <section id="tab-backup" class="tab-page">
+
+      <nav id="data-settings-nav" class="data-settings-nav no-print" aria-label="Data and Settings sections">
+        <button type="button" class="data-settings-pill" onclick="openDataSettingsSection('import-transactions-card')">Imports</button>
+        <button type="button" class="data-settings-pill" onclick="openDataSettingsSection('bulk-balance-card')">Balances</button>
+        <button type="button" class="data-settings-pill" onclick="openDataSettingsSection('manage-accounts-card')">Accounts</button>
+        <button type="button" class="data-settings-pill" onclick="openDataSettingsSection('fx-rates-card')">FX Rates</button>
+        <button type="button" class="data-settings-pill" onclick="openDataSettingsSection('manage-categories-card')">Categories</button>
+        <button type="button" class="data-settings-pill" onclick="openDataSettingsSection('plan-report-card')">Backup &amp; Report</button>
+      </nav>
+
+      <div class="card no-print" id="import-transactions-card">
+        <h2>📂 Import Transactions (CSV / XLSX / PDF)</h2>
+        <form id="csv-import-form" onsubmit="submitCsvImport(event)">
+          <p class="file-hint" style="margin-top:0;">Each file is matched to an account automatically — you'll confirm (or change) the account per file before anything is imported.</p>
+          <button type="button" class="btn-link" onclick="toggleInline('csv-new-account')">+ Create a new account</button>
+          <div class="inline-fields" id="csv-new-account">
+            <div class="form-row">
+              <div>
+                <label>New account name</label>
+                <input type="text" id="csv-new-account-name" placeholder="e.g. Metro Checking">
+              </div>
+              <div>
+                <label>Type</label>
+                <select id="csv-new-account-type">
+                  <option value="checking">Checking</option>
+                  <option value="savings">Savings</option>
+                  <option value="credit">Credit</option>
+                  <option value="investment">Investment</option>
+                  <option value="retirement">Retirement</option>
+                  <option value="loan">Loan</option>
+                  <option value="real_estate">Real Estate</option>
+                  <option value="insurance">Insurance</option>
+                  <option value="529">529 College Savings</option>
+                </select>
+              </div>
+              <div>
+                <label for="csv-new-account-currency">Currency</label>
+                <select id="csv-new-account-currency" onchange="onCurrencySelectChange('csv-new-account-currency', 'csv-new-account-custom')">
+                  <option value="USD">USD</option>
+                </select>
+              </div>
+            </div>
+            <div class="ccy-custom-fields" id="csv-new-account-custom">
+              <div>
+                <label for="csv-new-account-custom-code">Custom code (3 letters)</label>
+                <input type="text" id="csv-new-account-custom-code" maxlength="3" placeholder="e.g. TWD" style="width:110px; text-transform:uppercase;">
+              </div>
+              <div>
+                <label for="csv-new-account-custom-rate">Rate to USD</label>
+                <input type="number" id="csv-new-account-custom-rate" step="any" min="0" placeholder="e.g. 0.031" style="width:120px;">
+              </div>
+            </div>
+            <button type="button" class="btn secondary" onclick="createAccountInline('csv')">Create Account</button>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label for="csv-file">Select files (.csv, .xlsx, .pdf)</label>
+              <input type="file" id="csv-file" multiple accept=".csv,.xlsx,.pdf"
+                     onchange="clearOtherFileInput('csv-folder')">
+            </div>
+            <div>
+              <label for="csv-folder">…or select a folder</label>
+              <input type="file" id="csv-folder" multiple webkitdirectory accept=".csv,.xlsx,.pdf"
+                     onchange="clearOtherFileInput('csv-file')">
+            </div>
+          </div>
+          <div class="file-hint" id="csv-file-hint"></div>
+
+          <div class="form-row">
+            <div>
+              <label for="csv-date-col">Date column name</label>
+              <input type="text" id="csv-date-col" value="date">
+            </div>
+            <div>
+              <label for="csv-desc-col">Description column name</label>
+              <input type="text" id="csv-desc-col" value="description">
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
+              <label for="csv-amount-col">Amount column name</label>
+              <input type="text" id="csv-amount-col" value="amount">
+            </div>
+            <div>
+              <label for="csv-category-col">Category column name (optional)</label>
+              <input type="text" id="csv-category-col" placeholder="e.g. category">
+            </div>
+          </div>
+          <p class="file-hint">Column names apply to .csv/.xlsx files only — PDFs are parsed automatically.</p>
+
+          <button type="submit" class="btn" id="csv-detect-btn">Detect Accounts</button>
+
+          <div class="import-review" id="csv-review">
+            <h3>Review detected accounts — confirm each file before importing</h3>
+            <div class="mobile-scroll-wrap">
+              <table>
+                <thead>
+                  <tr><th>File</th><th>Preview</th><th style="width:30%;">Account</th></tr>
+                </thead>
+                <tbody id="csv-review-tbody"></tbody>
+              </table>
+            </div>
+            <button type="button" class="btn" id="csv-import-all-btn" disabled onclick="runConfirmedImport('csv')">Import All</button>
+          </div>
+
+          <div class="status-msg" id="csv-status"></div>
+          <div class="import-summary" id="csv-summary"></div>
+        </form>
+      </div>
+
+      <div class="card no-print" id="import-holdings-card">
+        <h2>📥 Import Brokerage Holdings (CSV / XLSX / PDF)</h2>
+        <form id="holdings-import-form" onsubmit="submitHoldingsImport(event)">
+          <p class="file-hint" style="margin-top:0;">Each file is matched to an investment/retirement account automatically — you'll confirm (or change) the account per file before anything is imported.</p>
+          <div class="form-row">
+            <div>
+              <label for="hold-file">Select files (.csv, .xlsx, .pdf)</label>
+              <input type="file" id="hold-file" multiple accept=".csv,.xlsx,.pdf"
+                     onchange="clearOtherHoldingsInput('hold-folder')">
+            </div>
+            <div>
+              <label for="hold-folder">…or select a folder</label>
+              <input type="file" id="hold-folder" multiple webkitdirectory accept=".csv,.xlsx,.pdf"
+                     onchange="clearOtherHoldingsInput('hold-file')">
+            </div>
+          </div>
+          <div class="file-hint" id="hold-file-hint"></div>
+
+          <div class="form-row">
+            <div>
+              <label for="hold-symbol-col">Symbol column name</label>
+              <input type="text" id="hold-symbol-col" value="Symbol">
+            </div>
+            <div>
+              <label for="hold-shares-col">Shares column name</label>
+              <input type="text" id="hold-shares-col" value="Shares">
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
+              <label for="hold-price-col">Price column name</label>
+              <input type="text" id="hold-price-col" value="Price">
+            </div>
+            <div>
+              <label for="hold-desc-col">Description column name (optional)</label>
+              <input type="text" id="hold-desc-col" placeholder="e.g. Description">
+            </div>
+          </div>
+
+          <p class="file-hint">Column names apply to .csv/.xlsx files only — PDFs are parsed automatically.</p>
+
+          <button type="submit" class="btn" id="hold-detect-btn">Detect Accounts</button>
+
+          <div class="import-review" id="hold-review">
+            <h3>Review detected accounts — confirm each file before importing</h3>
+            <div class="mobile-scroll-wrap">
+              <table>
+                <thead>
+                  <tr><th>File</th><th>Preview</th><th style="width:30%;">Account</th></tr>
+                </thead>
+                <tbody id="hold-review-tbody"></tbody>
+              </table>
+            </div>
+            <button type="button" class="btn" id="hold-import-all-btn" disabled onclick="runConfirmedImport('hold')">Import All</button>
+          </div>
+
+          <div class="status-msg" id="hold-status"></div>
+          <div class="import-summary" id="hold-summary"></div>
+        </form>
+      </div>
+
+      <div class="card no-print" id="bulk-balance-card">
+        <div class="bulk-bal-header">
+          <div>
+            <h2>🏦 Bulk Monthly Balance Entry</h2>
+            <p class="file-hint" style="margin:0.2rem 0 0;">Enter balances for any accounts you want to update. Blank rows are skipped and existing entries for the chosen month are updated.</p>
+          </div>
+          <div class="bulk-bal-month-wrap">
+            <label for="bulk-balance-month">Month</label>
+            <input type="month" id="bulk-balance-month" onchange="loadBulkBalanceEntry()">
+          </div>
+        </div>
+        <form id="bulk-balance-form" onsubmit="submitBulkBalances(event)">
+          <div class="table-scroll" style="margin-top:0.75rem;">
+            <table id="bulk-balance-table">
+              <thead>
+                <tr>
+                  <th>Account</th>
+                  <th>Current / Prior Balance</th>
+                  <th>New Balance</th>
+                </tr>
+              </thead>
+              <tbody id="bulk-balance-tbody">
+                <tr><td colspan="3" class="empty-state">Loading accounts…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div style="margin-top:0.85rem; display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+            <button type="submit" class="btn" id="bulk-balance-save-btn">Save Balances</button>
+            <div class="status-msg" id="bulk-balance-status" style="margin-top:0;"></div>
+          </div>
+        </form>
+      </div>
+
+      <div class="card no-print" id="manage-accounts-card">
+        <h2>🛠️ Manage Accounts</h2>
+        <p class="file-hint" style="margin-top:0;">Create accounts or edit names, currencies, owners, and statement-matching aliases.</p>
+        <form id="add-account-form" class="ds-add-account-form" onsubmit="submitAddAccountForm(event)">
+          <div class="form-row">
+            <div>
+              <label for="add-account-name">Account name</label>
+              <input type="text" id="add-account-name" placeholder="e.g. Keystone 401k" required>
+            </div>
+            <div>
+              <label for="add-account-type">Type</label>
+              <select id="add-account-type" onchange="onAddAccountTypeChange()">
+                <option value="checking">Checking</option>
+                <option value="savings">Savings</option>
+                <option value="credit">Credit</option>
+                <option value="investment">Investment</option>
+                <option value="retirement">Retirement</option>
+                <option value="loan">Loan</option>
+                <option value="real_estate">Real Estate</option>
+                <option value="insurance">Insurance</option>
+                <option value="529">529 College Savings</option>
+              </select>
+            </div>
+            <div>
+              <label for="add-account-owner">Owner (optional)</label>
+              <input type="text" id="add-account-owner" placeholder="e.g. Joint">
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
+              <label for="add-account-currency">Currency</label>
+              <select id="add-account-currency" onchange="onCurrencySelectChange('add-account-currency', 'add-account-custom')">
+                <option value="USD">USD</option>
+              </select>
+            </div>
+            <div id="add-account-beneficiary-wrap" style="display:none;">
+              <label for="add-account-beneficiary">Beneficiary (for 529)</label>
+              <input type="text" id="add-account-beneficiary" placeholder="e.g. Caylee">
+            </div>
+            <div>
+              <label for="add-account-aliases">Aliases (comma-separated, optional)</label>
+              <input type="text" id="add-account-aliases" placeholder="e.g. chase, 1234">
+            </div>
+          </div>
+          <div class="ccy-custom-fields" id="add-account-custom">
+            <div>
+              <label for="add-account-custom-code">Custom code (3 letters)</label>
+              <input type="text" id="add-account-custom-code" maxlength="3" placeholder="e.g. TWD" style="width:110px; text-transform:uppercase;">
+            </div>
+            <div>
+              <label for="add-account-custom-rate">Rate to USD</label>
+              <input type="number" id="add-account-custom-rate" step="any" min="0" placeholder="e.g. 0.031" style="width:120px;">
+            </div>
+          </div>
+          <button type="submit" class="btn secondary">Add Account</button>
+          <div class="status-msg" id="add-account-status"></div>
+        </form>
+        <div class="table-scroll mobile-cards-scroll" style="margin-top:0.75rem;">
+          <table id="manage-accounts-table" class="mobile-cards-table">
+            <thead>
+              <tr><th>Name</th><th>Type</th><th>Currency</th><th>Owner</th><th>Aliases</th><th></th></tr>
+            </thead>
+            <tbody id="manage-accounts-tbody">
+              <tr><td colspan="6" class="empty-state">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card no-print" id="fx-rates-card">
+        <div class="fx-header">
+          <h2>💱 Exchange Rates (to USD)</h2>
+          <button type="button" class="btn secondary" id="fx-fetch-btn" onclick="fetchLatestFxRates()">Fetch latest rates</button>
+        </div>
+        <p class="file-hint" style="margin-top:0;">All portfolio totals roll up to USD using these rates. USD is fixed at 1.0.</p>
+        <div class="status-msg" id="fx-status"></div>
+        <div class="table-scroll" style="margin-top:0.75rem;">
+          <table id="fx-rates-table">
+            <thead>
+              <tr>
+                <th>Currency</th>
+                <th class="nw-num">Rate to USD</th>
+                <th class="nw-num">Inverse</th>
+                <th class="nw-num">Accounts</th>
+                <th>Source / Updated</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="fx-rates-tbody">
+              <tr><td colspan="6" class="empty-state">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <form class="fx-add-form" id="fx-add-form" onsubmit="addCustomFxRate(event)">
+          <div>
+            <label for="fx-add-code">3-letter code</label>
+            <input type="text" id="fx-add-code" maxlength="3" placeholder="e.g. TWD" style="text-transform:uppercase;" required>
+          </div>
+          <div>
+            <label for="fx-add-rate">Rate to USD</label>
+            <input type="number" id="fx-add-rate" step="any" min="0" placeholder="e.g. 0.031" required>
+          </div>
+          <button type="submit" class="btn secondary">Add Rate</button>
+        </form>
+      </div>
+
+      <div class="card no-print" id="manage-categories-card">
+        <div class="ds-card-header">
+          <h2>🏷️ Manage Categories</h2>
+          <button type="button" class="btn secondary" onclick="openCategoryRulesModal()">Category Rules</button>
+        </div>
+        <p class="file-hint" style="margin-top:0.35rem;">Create custom income or expense categories. Built-in defaults stay read-only.</p>
+        <form id="add-category-form" novalidate>
+          <div class="cat-add-form">
+            <div class="cat-add-field cat-add-field-name">
+              <label for="new-category-name">Category name</label>
+              <input type="text" id="new-category-name" maxlength="80" placeholder="e.g. Rental Income">
+            </div>
+            <div class="cat-add-field cat-add-field-type">
+              <label for="new-category-type">Type</label>
+              <select id="new-category-type">
+                <option value="expense">Expense</option>
+                <option value="income">Income</option>
+              </select>
+            </div>
+            <button type="submit" class="btn" id="add-category-btn">Add Category</button>
+          </div>
+          <div class="cat-inline-error" id="new-category-error" role="alert" hidden></div>
+        </form>
+        <div class="table-scroll" style="margin-top:0.85rem;">
+          <table id="manage-categories-table">
+            <thead>
+              <tr><th>Category</th><th>Type</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="manage-categories-tbody">
+              <tr><td colspan="3" class="empty-state">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       <div class="card" id="plan-report-card">
         <div class="report-card-header no-print">
@@ -2818,6 +3218,7 @@
 
     </section>
 
+    </div>
   </div>
 
   <!-- ═══════════════ MOBILE BOTTOM NAV ═══════════════ -->
@@ -2866,7 +3267,7 @@
       </button>
       <button type="button" class="mobile-sheet-item" data-mobile-tab="backup" onclick="showTab('backup')">
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>
-        <span>Backup &amp; Report</span>
+        <span class="mobile-sheet-item-text"><span>Data &amp; Settings</span><span class="mobile-sheet-sub">Imports, Accounts, Backup &amp; Report</span></span>
       </button>
     </div>
   </div>
@@ -2967,14 +3368,32 @@
     return `<span class="ccy-badge">${escapeHtml(c)}</span>`;
   }
 
-  function formatNativeMoney(amount, currency, opts = {}) {
+  function formatWholeMoney(amount, currency = 'USD', opts = {}) {
+    const num = Number(amount);
+    if (amount == null || !Number.isFinite(num)) return '—';
+    const c = normalizeCurrencyCode(currency);
+    const sym = currencySymbol(c);
+    const clean = Math.abs(num) < 0.5 ? 0 : Math.round(num);
+    const sign = clean < 0 ? '-' : (opts.showPlus && clean > 0 ? '+' : '');
+    const formatted = Math.abs(clean).toLocaleString('en-US', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    });
+    return `${sign}${sym}${formatted}`;
+  }
+
+  function formatWholeUsd(amount, opts = {}) {
+    return formatWholeMoney(amount, 'USD', opts);
+  }
+
+  function formatExactMoney(amount, currency = 'USD', opts = {}) {
     const num = Number(amount);
     if (amount == null || !Number.isFinite(num)) return '—';
     const c = normalizeCurrencyCode(currency);
     const sym = currencySymbol(c);
     const isJpy = c === 'JPY';
     const minDigits = opts.decimals != null ? opts.decimals : (isJpy ? 0 : 2);
-    const maxDigits = opts.maxDecimals != null ? opts.maxDecimals : (opts.decimals != null ? opts.decimals : 2);
+    const maxDigits = opts.maxDecimals != null ? opts.maxDecimals : (opts.decimals != null ? opts.decimals : (isJpy ? 0 : 2));
     const threshold = maxDigits === 0 ? 0.5 : 0.005;
     const clean = Math.abs(num) < threshold ? 0 : num;
     const sign = clean < 0 ? '-' : (opts.showPlus && clean > 0 ? '+' : '');
@@ -2983,6 +3402,34 @@
       maximumFractionDigits: maxDigits,
     });
     return `${sign}${sym}${formatted}`;
+  }
+
+  function formatExactUsd(amount, opts = {}) {
+    return formatExactMoney(amount, 'USD', opts);
+  }
+
+  function formatCompactMoney(amount, currency = 'USD', opts = {}) {
+    const num = Number(amount);
+    if (amount == null || !Number.isFinite(num)) return '—';
+    const c = normalizeCurrencyCode(currency);
+    const sym = currencySymbol(c);
+    const abs = Math.abs(num);
+    if (abs < 0.5) return `${sym}0`;
+    const sign = num < 0 ? '-' : (opts.showPlus && num > 0 ? '+' : '');
+    if (abs >= 1e6) return `${sign}${sym}${(abs / 1e6).toFixed(2)}M`;
+    if (abs >= 1e3) return `${sign}${sym}${(abs / 1e3).toFixed(1)}K`;
+    return `${sign}${sym}${Math.round(abs).toLocaleString('en-US')}`;
+  }
+
+  function formatCompactUsd(amount, opts = {}) {
+    return formatCompactMoney(amount, 'USD', opts);
+  }
+
+  function formatNativeMoney(amount, currency, opts = {}) {
+    if (opts.decimals === 0 && (opts.maxDecimals == null || opts.maxDecimals === 0)) {
+      return formatWholeMoney(amount, currency, opts);
+    }
+    return formatExactMoney(amount, currency, opts);
   }
 
   function formatUsdMoney(amount, opts = {}) {
@@ -3098,7 +3545,7 @@
   }
 
   function refreshCurrencyDropdowns() {
-    ['csv-new-account-currency', 'nw-new-account-currency', 're-new-account-currency'].forEach(id => {
+    ['csv-new-account-currency', 'add-account-currency', 'nw-new-account-currency', 're-new-account-currency'].forEach(id => {
       const el = document.getElementById(id);
       if (!el) return;
       const prev = el.value;
@@ -3202,6 +3649,7 @@
       await loadFxRates({ silent: true });
       await loadNetWorthData();
       await loadNetWorthTrackers();
+      loadAccountsSidebar();
     } catch (e) {
       setFxStatus(`⚠️ Failed to save ${code}: ${e.message || 'error'}`, 'error');
     }
@@ -3232,6 +3680,7 @@
       await loadFxRates({ silent: true });
       await loadNetWorthData();
       await loadNetWorthTrackers();
+      loadAccountsSidebar();
     } catch (e) {
       setFxStatus(`⚠️ Failed to add ${code}: ${e.message || 'error'}`, 'error');
     }
@@ -3246,6 +3695,7 @@
       await loadFxRates({ silent: true });
       await loadNetWorthData();
       await loadNetWorthTrackers();
+      loadAccountsSidebar();
     } catch (e) {
       setFxStatus(`⚠️ Could not delete ${code}: ${e.message || 'error'}`, 'error');
     }
@@ -3279,6 +3729,7 @@
       await loadFxRates({ silent: true });
       await loadNetWorthData();
       await loadNetWorthTrackers();
+      loadAccountsSidebar();
     } catch (e) {
       setFxStatus('⚠️ Could not reach server to fetch rates. Existing rates were kept.', 'error');
     } finally {
@@ -3467,8 +3918,11 @@
     }
   }
 
-  function showTab(name) {
+  function showTab(name, opts = {}) {
     closeMobileMoreSheet();
+    if (!opts.keepSidebarActive && typeof clearSidebarActiveHighlight === 'function') {
+      clearSidebarActiveHighlight();
+    }
     document.querySelectorAll('.tab-page').forEach(p => p.classList.remove('active'));
     document.querySelectorAll('.tab-btn').forEach(b => {
       const active = b.getAttribute('data-tab') === name;
@@ -3587,6 +4041,8 @@
       loadFxRates({ silent: true });
       loadNetWorthData();
       loadNetWorthTrackers();
+      loadBulkBalanceEntry();
+      loadAccountsSidebar();
       showToast(`✅ Account "${updated.name}" updated`);
     } catch (e) { /* toast already shown (includes backend error message) */ }
   }
@@ -3602,6 +4058,8 @@
       renderAccountSelects();
       renderManageAccounts();
       loadNetWorthTrackers();
+      loadBulkBalanceEntry();
+      loadAccountsSidebar();
       showToast('✅ Account deleted');
     } catch (e) { /* toast already shown */ }
   }
@@ -3617,6 +4075,7 @@
 
     const fill = (id, list, emptyMsg) => {
       const el = document.getElementById(id);
+      if (!el) return;
       const prev = el.value;
       el.innerHTML = optionsFor(list, emptyMsg);
       if (list.some(a => String(a.id) === prev)) el.value = prev;
@@ -3935,8 +4394,11 @@
       renderAccountSelects();
       renderManageAccounts();
       loadFxRates({ silent: true });
+      loadBulkBalanceEntry();
+      loadAccountsSidebar();
       if (prefix === 'nw') {
-        document.getElementById('nw-account').value = account.id;
+        const nwAcctEl = document.getElementById('nw-account');
+        if (nwAcctEl) nwAcctEl.value = account.id;
         updateBalanceCurrencyLabel('nw-account', 'nw-balance-label', 'Balance');
         loadNetWorthTrackers();
       }
@@ -4071,8 +4533,8 @@
       return;
     }
 
-    document.getElementById('rec-total-monthly').textContent = cfMoney(data.total_monthly_equivalent);
-    document.getElementById('rec-total-yearly').textContent = cfMoney(data.total_yearly_cost);
+    document.getElementById('rec-total-monthly').textContent = formatWholeMoney(data.total_monthly_equivalent, 'USD');
+    document.getElementById('rec-total-yearly').textContent = formatWholeMoney(data.total_yearly_cost, 'USD');
     document.getElementById('rec-active-count').textContent = String(data.active_count);
     document.getElementById('rec-active-sub').textContent =
       `${data.fixed_count} fixed · ${data.variable_count} variable`;
@@ -4182,12 +4644,19 @@
               callbacks: {
                 label: ctx => {
                   const a = byAccount[ctx.dataIndex];
-                  const usdStr = cfMoney(Math.abs(a ? a.total : ctx.parsed.y));
+                  const usdStr = formatWholeMoney(Math.abs(a ? a.total : ctx.parsed.y), 'USD');
                   if (a && isForeignCurrency(a.currency) && a.native_total != null) {
-                    return `${usdStr} (${formatNativeMoney(Math.abs(a.native_total), a.currency)})`;
+                    return `${usdStr} (${formatNativeMoney(Math.abs(a.native_total), a.currency, { decimals: 0 })})`;
                   }
                   return usdStr;
                 },
+              },
+            },
+          },
+          scales: {
+            y: {
+              ticks: {
+                callback: v => formatWholeMoney(v, 'USD'),
               },
             },
           },
@@ -4282,9 +4751,9 @@
     const figure = (label, value, cls = '') =>
       `<div class="cf-figure"><div class="label">${label}</div><div class="value ${cls}">${value}</div></div>`;
     document.getElementById('cf-figures').innerHTML =
-      figure('Income', cfMoney(chosen.income)) +
-      figure('Spending', cfMoney(chosen.spending)) +
-      figure('Net', cfMoney(chosen.net), chosen.net >= 0 ? 'cf-good' : 'cf-bad') +
+      figure('Income', formatWholeMoney(chosen.income, 'USD')) +
+      figure('Spending', formatWholeMoney(chosen.spending, 'USD')) +
+      figure('Net', formatWholeMoney(chosen.net, 'USD'), chosen.net >= 0 ? 'cf-good' : 'cf-bad') +
       figure('Savings rate', cfRate(chosen.savings_rate));
 
     const row = (label, m, cls) => {
@@ -4319,9 +4788,9 @@
           responsive: true,
           plugins: {
             legend: { display: true, position: 'bottom' },
-            tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${cfMoney(ctx.parsed.y)}` } },
+            tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${formatWholeMoney(ctx.parsed.y, 'USD')}` } },
           },
-          scales: { y: { ticks: { callback: v => cfMoney(v) } } },
+          scales: { y: { ticks: { callback: v => formatWholeMoney(v, 'USD') } } },
         },
       });
     } catch (e) { console.error('Cash flow chart:', e); }
@@ -4573,6 +5042,7 @@
   function clearTransactionFilters() {
     clearTimeout(txDebounceTimer);
     txDebounceTimer = null;
+    if (typeof clearSidebarActiveHighlight === 'function') clearSidebarActiveHighlight();
     resetTransactionFilterControls();
     loadTransactions();
   }
@@ -5923,12 +6393,11 @@
   };
 
   function homeMoney(v) {
-    const dollars = Math.round(v);
-    return `${dollars < 0 ? '-' : ''}$${Math.abs(dollars).toLocaleString('en-US')}`;
+    return formatWholeMoney(v, 'USD');
   }
 
   function homeChange(v) {
-    return `${Math.round(v) >= 0 ? '+' : ''}${homeMoney(v)}`;
+    return formatWholeMoney(v, 'USD', { showPlus: true });
   }
 
   function homeMonth(ym, withYear = true) {
@@ -6081,37 +6550,30 @@
     const acct = (checkinLastData && checkinLastData.accounts || [])
       .find(a => a.account_id === accountId);
     const label = acct ? accountDisplayName({ name: acct.account_name, beneficiary: acct.beneficiary }) : 'account';
-    resetTransactionFilterControls();
-    document.getElementById('spending-month').value = month;
-    await showTab('spending');
+    await showTab('backup');
     await new Promise(resolve => requestAnimationFrame(() => resolve()));
-    const form = document.getElementById('csv-import-form');
-    const target = (form && form.closest('.card')) || form;
-    if (target) target.scrollIntoView({ behavior: 'auto', block: 'start' });
+    const card = document.getElementById('import-transactions-card');
+    if (card) card.scrollIntoView({ behavior: 'auto', block: 'start' });
     const fileInput = document.getElementById('csv-file');
     if (fileInput) fileInput.focus({ preventScroll: true });
     showToast(`Import ${homeMonth(month)} statement for ${label}`);
   }
 
   async function checkinUpdateBalance(accountId, month) {
-    document.getElementById('nw-month').value = month;
-    const acctSelect = document.getElementById('nw-account');
-    if (acctSelect) {
-      acctSelect.value = String(accountId);
-      updateBalanceCurrencyLabel('nw-account', 'nw-balance-label', 'Balance');
-    }
-    await showTab('networth');
-    // Re-apply in case async loads updated controls while rendering.
-    document.getElementById('nw-month').value = month;
-    if (acctSelect) {
-      acctSelect.value = String(accountId);
-      updateBalanceCurrencyLabel('nw-account', 'nw-balance-label', 'Balance');
-    }
+    await showTab('backup');
+    const monthEl = document.getElementById('bulk-balance-month');
+    if (monthEl && month) monthEl.value = month;
+    await loadBulkBalanceEntry();
     await new Promise(resolve => requestAnimationFrame(() => resolve()));
-    const form = document.getElementById('networth-form');
-    const target = (form && form.closest('.card')) || form;
-    if (target) target.scrollIntoView({ behavior: 'auto', block: 'start' });
-    const balInput = document.getElementById('nw-balance');
+    const card = document.getElementById('bulk-balance-card');
+    const row = document.getElementById(`bulk-bal-row-${accountId}`);
+    if (card) card.scrollIntoView({ behavior: 'auto', block: 'start' });
+    if (row) {
+      document.querySelectorAll('.sidebar-row-highlight').forEach(el => el.classList.remove('sidebar-row-highlight'));
+      row.classList.add('sidebar-row-highlight');
+      row.scrollIntoView({ behavior: 'auto', block: 'center' });
+    }
+    const balInput = document.getElementById(`bulk-bal-input-${accountId}`);
     if (balInput) balInput.focus({ preventScroll: true });
   }
 
@@ -6132,7 +6594,7 @@
         `<div class="checkin-heading"><h2>Monthly Check-In</h2>` +
         `<span class="checkin-month-label">${escapeHtml(monthLabel)}</span></div>` +
         `<div class="checkin-controls">${toggleHtml}</div></div>` +
-        `<div class="home-line home-muted">Add accounts on Net Worth or Spending to start tracking your monthly check-in.</div>`;
+        `<div class="home-line home-muted">Add accounts on Data &amp; Settings to start tracking your monthly check-in.</div>`;
       return;
     }
 
@@ -6452,9 +6914,12 @@
       return `${item.count} ${one ? 'transaction' : 'transactions'} in ${homeMonth(item.month)} ${one ? 'has' : 'have'} no category`;
     };
     const target = item => item.kind === 'uncategorized_transactions'
-      ? ['spending', item.month] : ['networth', null];
+      ? ['spending', item.month] : ['backup', null];
     setHomeBlock('attention',
       `<ul class="home-attention">${items.map(item => {
+        if (item.kind === 'accounts_without_balance' || item.kind === 'stale_balances') {
+          return `<li class="home-line"><button type="button" class="home-link" onclick="openDataSettingsSection('bulk-balance-card')">${escapeHtml(text(item))}</button></li>`;
+        }
         const [tab, month] = target(item);
         return `<li class="home-line">${homeLink(text(item), tab, month)}</li>`;
       }).join('')}</ul>`);
@@ -6464,17 +6929,6 @@
   //  BUDGET TAB
   // ═══════════════════════════════════════════
   let budgetLastSummary = null;
-
-  function fmtBudgetUsd(val, signed = false) {
-    const num = Number(val) || 0;
-    const abs = Math.abs(num).toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-    if (num < 0) return `-$${abs}`;
-    if (signed && num > 0) return `+$${abs}`;
-    return `$${abs}`;
-  }
 
   async function loadBudgetTab() {
     const month = document.getElementById('budget-month').value || currentMonthStr();
@@ -6521,7 +6975,7 @@
           ? 'budget-val-muted'
           : (row.rollover > 0 ? 'budget-val-pos' : 'budget-val-neg');
         const rolloverLabel = row.rollover_enabled
-          ? fmtBudgetUsd(row.rollover, true)
+          ? formatExactMoney(row.rollover, 'USD', { showPlus: true })
           : 'Off';
         const resetControl = row.rollover_enabled && row.rollover !== 0
           ? `<button type="button" class="btn-link budget-reset-btn" onclick="resetBudgetRollover(${row.category_id}, '${month}')">Reset</button>`
@@ -6553,9 +7007,9 @@
                 ${resetControl}
               </div>
             </td>
-            <td data-label="Available" class="${availClass}">${fmtBudgetUsd(row.available)}</td>
-            <td data-label="Actual">${fmtBudgetUsd(row.actual)}</td>
-            <td data-label="Remaining" class="${remClass}">${fmtBudgetUsd(row.remaining)}</td>
+            <td data-label="Available" class="${availClass}">${formatExactMoney(row.available, 'USD')}</td>
+            <td data-label="Actual">${formatExactMoney(row.actual, 'USD')}</td>
+            <td data-label="Remaining" class="${remClass}">${formatExactMoney(row.remaining, 'USD')}</td>
             <td data-label="Progress" class="budget-progress-cell">
               <div class="progress-track">
                 <div class="progress-fill ${row.over ? 'over' : ''}" style="width:${row.progress_pct}%;"></div>
@@ -6577,11 +7031,11 @@
       tfoot.innerHTML = `
         <tr id="budget-totals-row" class="budget-totals-row${totals.over ? ' over' : ''}">
           <td data-label="Category">Total</td>
-          <td data-label="Budgeted">${fmtBudgetUsd(totals.budgeted)}</td>
-          <td data-label="Rollover" class="${totRollClass}">${fmtBudgetUsd(totals.rollover, true)}</td>
-          <td data-label="Available" class="${totAvailClass}">${fmtBudgetUsd(totals.available)}</td>
-          <td data-label="Actual">${fmtBudgetUsd(totals.actual)}</td>
-          <td data-label="Remaining" class="${totRemClass}">${fmtBudgetUsd(totals.remaining)}</td>
+          <td data-label="Budgeted">${formatExactMoney(totals.budgeted, 'USD')}</td>
+          <td data-label="Rollover" class="${totRollClass}">${formatExactMoney(totals.rollover, 'USD', { showPlus: true })}</td>
+          <td data-label="Available" class="${totAvailClass}">${formatExactMoney(totals.available, 'USD')}</td>
+          <td data-label="Actual">${formatExactMoney(totals.actual, 'USD')}</td>
+          <td data-label="Remaining" class="${totRemClass}">${formatExactMoney(totals.remaining, 'USD')}</td>
           <td data-label="Progress" class="budget-progress-cell">
             <div class="progress-track">
               <div class="progress-fill ${totals.over ? 'over' : ''}" style="width:${totals.progress_pct}%;"></div>
@@ -6775,8 +7229,9 @@
   }
 
   async function loadNetWorthTab() {
-    if (!document.getElementById('nw-month').value) {
-      document.getElementById('nw-month').value = currentMonthStr();
+    const nwMonthEl = document.getElementById('nw-month');
+    if (nwMonthEl && !nwMonthEl.value) {
+      nwMonthEl.value = currentMonthStr();
     }
     await Promise.allSettled([
       loadFxRates(),
@@ -6874,10 +7329,10 @@
     }
     clearNetWorthSummaryError();
     const change = (data && data.change && typeof data.change === 'object') ? data.change : {};
-    document.getElementById('nw-total-assets').textContent = nwMoney(totals.assets);
-    document.getElementById('nw-total-liabilities').textContent = nwMoney(totals.liabilities);
+    document.getElementById('nw-total-assets').textContent = formatWholeMoney(totals.assets, 'USD');
+    document.getElementById('nw-total-liabilities').textContent = formatWholeMoney(totals.liabilities, 'USD');
     const netEl = document.getElementById('nw-total-net');
-    netEl.textContent = nwMoney(totals.net_worth);
+    netEl.textContent = formatWholeMoney(totals.net_worth, 'USD');
     netEl.style.color = totals.net_worth >= 0 ? 'var(--good)' : 'var(--bad)';
 
     const setStatChange = (id, amount, pct, isLiability = false) => {
@@ -6922,7 +7377,7 @@
       card.style.display = hasPolicies ? 'block' : 'none';
       if (!hasPolicies) return;
 
-      const fmt0 = v => `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+      const fmt0 = v => formatWholeMoney(v, 'USD');
       const tbody = document.getElementById('insurance-policies-tbody');
       // Disability policies replace income monthly rather than paying a lump
       // sum: show their monthly_benefit in the coverage column (face_amount is
@@ -7014,7 +7469,7 @@
       changeHtml = `<span class="${nwChangeClass(acct.change_amount, isLiability)}">${escapeHtml(nwFormatChange(acct.change_amount, acct.change_pct))}</span>${nativeChangeSub}`;
     }
 
-    return `<tr>
+    return `<tr data-nw-account-id="${acct.account_id}">
       <td data-label="Account"><span class="nw-acct-name">${escapeHtml(acct.account_name)}</span>${currencyBadgeHtml(cur)}${metaHtml}</td>
       <td data-label="Balance" class="nw-num">${balanceHtml}</td>
       <td data-label="Updated" class="nw-num">${updatedHtml}</td>
@@ -7154,7 +7609,7 @@
             legend: { display: false },
             tooltip: {
               callbacks: {
-                label: ctx => `Net Worth: ${nwMoney(ctx.parsed.y)}`,
+                label: ctx => `Net Worth: ${formatWholeMoney(ctx.parsed.y, 'USD')}`,
               },
             },
           },
@@ -7211,11 +7666,11 @@
 
   function nwSignedGapText(gap) {
     if (gap == null || !Number.isFinite(Number(gap))) return '';
-    const num = Math.abs(Number(gap)) < 0.005 ? 0 : Number(gap);
+    const num = Math.abs(Number(gap)) < 0.5 ? 0 : Number(gap);
     if (num >= 0) {
-      return `<div class="nw-tracker-kpi-sub nw-good">+${nwMoney(num)} surplus</div>`;
+      return `<div class="nw-tracker-kpi-sub nw-good">${formatWholeMoney(num, 'USD', { showPlus: true })} surplus</div>`;
     }
-    return `<div class="nw-tracker-kpi-sub nw-bad">${nwMoney(num)} needed</div>`;
+    return `<div class="nw-tracker-kpi-sub nw-bad">${formatWholeMoney(num, 'USD')} needed</div>`;
   }
 
   function nwEfStatusBadge(status) {
@@ -7276,7 +7731,7 @@
     kpiGrid.innerHTML = `
       <div class="nw-tracker-kpi">
         <div class="nw-tracker-kpi-label">Emergency Cash</div>
-        <div class="nw-tracker-kpi-value">${nwMoney(ef.cash_balance)}</div>
+        <div class="nw-tracker-kpi-value">${formatWholeMoney(ef.cash_balance, 'USD')}</div>
         ${nwEfStatusBadge(ef.status)}
       </div>
       <div class="nw-tracker-kpi">
@@ -7286,17 +7741,17 @@
       </div>
       <div class="nw-tracker-kpi">
         <div class="nw-tracker-kpi-label">Baseline Monthly Spending</div>
-        <div class="nw-tracker-kpi-value">${hasBaseline ? `${nwMoney(ef.effective_monthly_spending)}/mo` : '—'}</div>
+        <div class="nw-tracker-kpi-value">${hasBaseline ? `${formatWholeMoney(ef.effective_monthly_spending, 'USD')}/mo` : '—'}</div>
         <div class="nw-tracker-kpi-sub">${escapeHtml(sourceLabel)}</div>
       </div>
       <div class="nw-tracker-kpi">
         <div class="nw-tracker-kpi-label">3-Month Target</div>
-        <div class="nw-tracker-kpi-value">${ef.target_3m != null ? nwMoney(ef.target_3m) : '—'}</div>
+        <div class="nw-tracker-kpi-value">${ef.target_3m != null ? formatWholeMoney(ef.target_3m, 'USD') : '—'}</div>
         ${nwSignedGapText(ef.gap_3m)}
       </div>
       <div class="nw-tracker-kpi">
         <div class="nw-tracker-kpi-label">6-Month Target</div>
-        <div class="nw-tracker-kpi-value">${ef.target_6m != null ? nwMoney(ef.target_6m) : '—'}</div>
+        <div class="nw-tracker-kpi-value">${ef.target_6m != null ? formatWholeMoney(ef.target_6m, 'USD') : '—'}</div>
         ${nwSignedGapText(ef.gap_6m)}
       </div>
     `;
@@ -7374,7 +7829,7 @@
               },
               tooltip: {
                 callbacks: {
-                  label: ctx => `${ctx.dataset.label}: ${nwMoney(ctx.parsed.y)}`,
+                  label: ctx => `${ctx.dataset.label}: ${formatWholeMoney(ctx.parsed.y, 'USD')}`,
                 },
               },
             },
@@ -7523,7 +7978,7 @@
     activeDebtChartIds = [];
 
     const totalEl = document.getElementById('debt-total-value');
-    if (totalEl) totalEl.textContent = nwMoney(dp.total_debt);
+    if (totalEl) totalEl.textContent = formatWholeMoney(dp.total_debt, 'USD');
 
     const ccToggle = document.getElementById('debt-include-credit');
     const ccLabel = document.getElementById('debt-include-credit-label');
@@ -7641,7 +8096,7 @@
               legend: { display: false },
               tooltip: {
                 callbacks: {
-                  label: ctx => `${nwMoney(ctx.parsed.y)}`,
+                  label: ctx => `${formatWholeMoney(ctx.parsed.y, 'USD')}`,
                 },
               },
             },
@@ -7745,7 +8200,7 @@
   // ═══════════════════════════════════════════
   //  INVESTMENTS TAB
   // ═══════════════════════════════════════════
-  const INVESTMENT_TYPES = ['investment', 'retirement', 'real_estate'];
+  const INVESTMENT_TYPES = ['investment', 'retirement', '529', 'real_estate'];
 
   async function loadInvestmentsTab() {
     await loadAccounts(); // refresh account list + selects
@@ -7757,7 +8212,7 @@
       return;
     }
     tbody.innerHTML = invAccounts.map(a =>
-      `<tr><td data-label="Account">${escapeHtml(a.name)}${currencyBadgeHtml(a.currency)}</td><td data-label="Type">${TYPE_LABELS[a.type] || a.type}</td><td data-label="Owner">${escapeHtml(a.owner || '—')}</td>
+      `<tr class="inv-acct-row" data-inv-account-id="${a.id}" onclick="selectInvestmentAccountRow(${a.id})"><td data-label="Account">${escapeHtml(accountDisplayName(a))}${currencyBadgeHtml(a.currency)}</td><td data-label="Type">${TYPE_LABELS[a.type] || a.type}</td><td data-label="Owner">${escapeHtml(a.owner || '—')}</td>
        <td data-label="Latest Balance" id="inv-balance-${a.id}">…</td><td data-label="As of" id="inv-asof-${a.id}">—</td></tr>`
     ).join('');
 
@@ -7800,7 +8255,7 @@
       card.style.display = hasGrants ? 'block' : 'none';
       if (!hasGrants) return;
 
-      const fmt0 = v => `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+      const fmt0 = v => formatWholeMoney(v, 'USD');
       const qty = v => v.toLocaleString(undefined, { maximumFractionDigits: 3 });
       const tbody = document.getElementById('equity-grants-tbody');
       tbody.innerHTML = data.accounts.map(acct => {
@@ -7809,7 +8264,7 @@
         return acct.grants.map(g => {
           const grantPriceCell = isForeignCurrency(cur)
             ? formatDualNativePrimary(g.grant_price, g.grant_price * fx, cur)
-            : `$${g.grant_price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            : formatExactMoney(g.grant_price, 'USD');
           const valueCell = isForeignCurrency(cur) && g.current_value_usd != null
             ? formatDualNativePrimary(g.current_value, g.current_value_usd, cur, { decimals: 0 })
             : fmt0(g.current_value);
@@ -7843,12 +8298,14 @@
   async function loadHoldings(accountId) {
     try {
       const holdings = await apiFetch(`${API}/holdings?account_id=${accountId}`);
+      const card = document.getElementById('holdings-card');
       const wrap = document.getElementById('holdings-table-wrap');
       const tbody = document.getElementById('holdings-tbody');
       const account = accounts.find(a => String(a.id) === String(accountId));
       const acctCur = normalizeCurrencyCode(account && account.currency);
       document.getElementById('holdings-table-title').innerHTML =
-        `Holdings${account ? ` — ${escapeHtml(account.name)}${currencyBadgeHtml(acctCur)}` : ''}`;
+        `Holdings${account ? ` — ${escapeHtml(accountDisplayName(account))}${currencyBadgeHtml(acctCur)}` : ''}`;
+      if (card) card.style.display = 'block';
       wrap.style.display = 'block';
       if (holdings.length === 0) {
         tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No holdings for this account.</td></tr>';
@@ -7939,7 +8396,7 @@
   // ═══════════════════════════════════════════
   //  RENTAL TAB
   // ═══════════════════════════════════════════
-  const fmtMoney = v => `$${(v ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const fmtMoney = v => formatExactMoney(v ?? 0, 'USD');
 
   async function loadRentalTab() {
     await loadAccounts();
@@ -7949,7 +8406,7 @@
     const accountId = document.getElementById('rental-account').value;
     if (!accountId) {
       document.getElementById('rental-txn-tbody').innerHTML =
-        '<tr><td colspan="5" class="empty-state">Create a real estate account in the Investments tab first.</td></tr>';
+        '<tr><td colspan="5" class="empty-state">Create a real estate account in Data &amp; Settings first.</td></tr>';
       return;
     }
     await Promise.all([loadRentalConfig(accountId), loadRentalSummary(accountId)]);
@@ -7996,8 +8453,8 @@
       const cur = normalizeCurrencyCode(data.currency);
       const fx = Number(data.fx_rate_to_usd || 1);
       const dualRental = (nativeVal, usdVal) => isForeignCurrency(cur)
-        ? formatDualNativePrimary(nativeVal, usdVal != null ? usdVal : (nativeVal * fx), cur)
-        : escapeHtml(fmtMoney(nativeVal));
+        ? formatDualNativePrimary(nativeVal, usdVal != null ? usdVal : (nativeVal * fx), cur, { decimals: 0 })
+        : escapeHtml(formatWholeMoney(nativeVal, 'USD'));
       document.getElementById('rental-income').innerHTML = dualRental(data.annualized_income, data.annualized_income_usd);
       document.getElementById('rental-expenses').innerHTML = dualRental(data.annualized_expenses, data.annualized_expenses_usd);
       document.getElementById('rental-profit').innerHTML = dualRental(data.annualized_net_profit, data.annualized_net_profit_usd);
@@ -8025,7 +8482,24 @@
             { label: 'Expenses', data: data.monthly_cashflow.map(m => -m.expenses), backgroundColor: '#ff453a' },
           ],
         },
-        options: { responsive: true, plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: true }, y: { stacked: true } } },
+        options: {
+          responsive: true,
+          plugins: {
+            legend: { position: 'bottom' },
+            tooltip: {
+              callbacks: {
+                label: ctx => `${ctx.dataset.label}: ${formatWholeMoney(ctx.parsed.y, cur)}`,
+              },
+            },
+          },
+          scales: {
+            x: { stacked: true },
+            y: {
+              stacked: true,
+              ticks: { callback: v => formatWholeMoney(v, cur) },
+            },
+          },
+        },
       });
 
       renderRentalTransactions(data.transactions, cur, fx);
@@ -8108,18 +8582,13 @@
   let selectedStressScenarioId = 'year1_crash';
   let stressFetchSeq = 0;
   const RET_DEFAULT_PEOPLE = [{ name: 'Shaka' }, { name: 'Candy' }];
-  const fmt0 = v => `$${Math.round(v).toLocaleString()}`;
+  const fmt0 = v => formatWholeMoney(v, 'USD');
   // Ages in a projection row, '—' once a person is past their plan-to age.
   const rowAges = (data, row) => data.people.map(p => {
     const age = row.ages[p.name];
     return age <= p.life_expectancy ? age : '—';
   });
-  const fmtShort = v => {
-    const a = Math.abs(v);
-    if (a >= 1e6) return `$${(v / 1e6).toFixed(a >= 1e7 ? 1 : 2)}M`;
-    if (a >= 1e3) return `$${Math.round(v / 1e3)}K`;
-    return fmt0(v);
-  };
+  const fmtShort = v => formatCompactMoney(v, 'USD');
 
   async function loadRetirementTab() {
     try {
@@ -8795,7 +9264,7 @@
       const d = a - b;
       if (Math.abs(d) < 0.5) return '<span style="color:var(--muted);">—</span>';
       const good = goodWhenHigher ? d > 0 : d < 0;
-      return `<span style="color:${good ? 'var(--good)' : 'var(--bad)'};">${d > 0 ? '+' : '−'}${fmt0(Math.abs(d))}</span>`;
+      return `<span style="color:${good ? 'var(--good)' : 'var(--bad)'};">${d > 0 ? '+' : '-'}${fmt0(Math.abs(d))}</span>`;
     };
     const pct = v => v == null ? '—' : `${Math.round(v)}%`;
     const lasts = x => x.depletion_year ? `until ${x.depletion_year}` : 'through the plan';
@@ -8879,10 +9348,7 @@
 
   function renderRetirementYearTable(data) {
     // Compact amounts so all columns fit; hover shows the exact figure.
-    const compact = v => {
-      const a = Math.abs(v);
-      return a >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : a >= 1e3 ? `$${(v / 1e3).toFixed(1)}K` : fmt0(v);
-    };
+    const compact = v => formatCompactMoney(v, 'USD');
     const cell = v => v ? `<span title="${fmt0(v)}">${compact(v)}</span>` : '<span style="color:var(--muted);">—</span>';
     let drawdownSeen = false;
     document.getElementById('ret-year-tbody').innerHTML = data.projection.slice(1).map(p => {
@@ -8892,7 +9358,7 @@
       if (p.phase === 'drawdown' && !drawdownSeen) { classes.push('drawdown-start'); drawdownSeen = true; }
       const note = f => f === 'shortfall' ? `<span style="color:var(--bad);">⚠️ short ${compact(p.shortfall)}</span>`
         : f.startsWith('RSUs vest') ? `<span style="color:var(--muted);">RSUs vest ${compact(p.rsu_vest)}</span>`
-        : f.startsWith('Guardrail') ? `<span style="color:#f39c12;">${f.replace('Guardrail: spending cut', 'Guardrail −')}</span>`
+        : f.startsWith('Guardrail') ? `<span style="color:#f39c12;">${f.replace('Guardrail: spending cut', 'Guardrail -')}</span>`
         : `<span style="color:var(--bad);">${f.replace(': 10% early-withdrawal penalty', ': 10% penalty')}</span>`;
       const notes = p.flags.map(note).join('; ');
       return `<tr class="${classes.join(' ')}">
@@ -8969,12 +9435,12 @@
   function formatStressDelta(dollarDelta, mcDelta) {
     const dollarHtml = Math.abs(dollarDelta) < 0.5
       ? '<span style="color:var(--muted);">—</span>'
-      : `<span style="color:${dollarDelta > 0 ? 'var(--good)' : 'var(--bad)'};">${dollarDelta > 0 ? '+' : '−'}${fmt0(Math.abs(dollarDelta))}</span>`;
+      : `<span style="color:${dollarDelta > 0 ? 'var(--good)' : 'var(--bad)'};">${dollarDelta > 0 ? '+' : '-'}${fmt0(Math.abs(dollarDelta))}</span>`;
     let mcHtml = '';
     if (mcDelta != null) {
       mcHtml = Math.abs(mcDelta) < 0.05
         ? '<div class="ret-stress-sub">0.0 pp</div>'
-        : `<div class="ret-stress-sub">${mcDelta > 0 ? '+' : '−'}${Math.abs(mcDelta).toFixed(1)} pp</div>`;
+        : `<div class="ret-stress-sub">${mcDelta > 0 ? '+' : '-'}${Math.abs(mcDelta).toFixed(1)} pp</div>`;
     }
     return `${dollarHtml}${mcHtml}`;
   }
@@ -9147,7 +9613,7 @@
                 const lines = [];
                 if (bPt && sPt) {
                   const diff = sPt.balance_real - bPt.balance_real;
-                  const sign = diff > 0 ? '+' : diff < 0 ? '−' : '';
+                  const sign = diff > 0 ? '+' : diff < 0 ? '-' : '';
                   lines.push(`Difference: ${sign}${fmt0(Math.abs(diff))} (today's $)`);
                 }
                 if (sPt && sPt.guardrail_triggered) lines.push('Guardrail active');
@@ -9235,17 +9701,11 @@
   };
 
   function reportMoneyCents(v) {
-    if (v == null || Number.isNaN(Number(v))) return '—';
-    const n = Number(v);
-    const abs = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return `${n < 0 ? '-' : ''}$${abs}`;
+    return formatExactMoney(v, 'USD');
   }
 
   function reportMoneyWhole(v) {
-    if (v == null || Number.isNaN(Number(v))) return '—';
-    const n = Math.round(Number(v));
-    const abs = Math.abs(n).toLocaleString('en-US');
-    return `${n < 0 ? '-' : ''}$${abs}`;
+    return formatWholeMoney(v, 'USD');
   }
 
   function reportPct(v, digits = 1) {
@@ -9272,7 +9732,448 @@
   let planReportLoad = 0;
 
   function loadBackupTab() {
-    loadPlanReport();
+    const bulkMonth = document.getElementById('bulk-balance-month');
+    if (bulkMonth && !bulkMonth.value) bulkMonth.value = currentMonthStr();
+    Promise.allSettled([
+      loadAccounts(),
+      loadFxRates({ silent: true }),
+      loadCategories(),
+      loadBulkBalanceEntry(),
+      loadPlanReport(),
+    ]);
+  }
+
+  // ═══════════════════════════════════════════
+  //  DESKTOP ACCOUNTS SIDEBAR & BULK BALANCES
+  // ═══════════════════════════════════════════
+  const SIDEBAR_COLLAPSE_KEY = 'hfd_sidebar_collapsed';
+  const SIDEBAR_GROUP_DEFS = [
+    { key: 'cash', label: 'Cash', types: ['checking', 'savings'], isDebt: false },
+    { key: 'investments', label: 'Investments', types: ['investment', 'retirement', '529', 'insurance'], isDebt: false },
+    { key: 'property', label: 'Property', types: ['real_estate'], isDebt: false },
+    { key: 'debts', label: 'Debts', types: ['credit', 'loan'], isDebt: true },
+  ];
+  let sidebarLoadSeq = 0;
+  let sidebarLastData = null;
+  let activeSidebarAccountId = null;
+  const sidebarCollapsedGroups = new Set();
+
+  function applySidebarCollapsedState(collapsed) {
+    const shell = document.getElementById('app-shell');
+    const toggleBtn = document.getElementById('sidebar-toggle-btn');
+    if (shell) shell.classList.toggle('sidebar-collapsed', Boolean(collapsed));
+    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  }
+
+  function initSidebarCollapsedState() {
+    let collapsed = false;
+    try {
+      collapsed = localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === 'true';
+    } catch (_) { /* restricted storage */ }
+    applySidebarCollapsedState(collapsed);
+  }
+
+  function toggleAccountsSidebar() {
+    const shell = document.getElementById('app-shell');
+    if (!shell) return;
+    const next = !shell.classList.contains('sidebar-collapsed');
+    applySidebarCollapsedState(next);
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSE_KEY, next ? 'true' : 'false');
+    } catch (_) { /* restricted storage */ }
+  }
+
+  function clearSidebarActiveHighlight() {
+    activeSidebarAccountId = null;
+    document.querySelectorAll('.sidebar-acct-btn.active').forEach(btn => {
+      btn.classList.remove('active');
+      btn.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('.sidebar-row-highlight').forEach(el => {
+      el.classList.remove('sidebar-row-highlight');
+    });
+  }
+
+  function toggleSidebarGroup(groupKey) {
+    if (sidebarCollapsedGroups.has(groupKey)) sidebarCollapsedGroups.delete(groupKey);
+    else sidebarCollapsedGroups.add(groupKey);
+    if (sidebarLastData) renderAccountsSidebar(sidebarLastData);
+  }
+
+  async function loadAccountsSidebar() {
+    const seq = ++sidebarLoadSeq;
+    try {
+      const data = await apiFetch(`${API}/networth`);
+      if (seq !== sidebarLoadSeq) return;
+      sidebarLastData = data;
+      renderAccountsSidebar(data);
+    } catch (e) {
+      if (seq !== sidebarLoadSeq) return;
+      const listEl = document.getElementById('sidebar-accounts-list');
+      if (listEl && !sidebarLastData) {
+        listEl.innerHTML = '<p class="empty-state" style="font-size:0.8rem; padding:0.5rem 0;">Could not load accounts.</p>';
+      }
+    }
+  }
+
+  function renderAccountsSidebar(data) {
+    const nwEl = document.getElementById('sidebar-networth');
+    const listEl = document.getElementById('sidebar-accounts-list');
+    if (!nwEl || !listEl) return;
+
+    const totals = data.totals || {};
+    const assets = Number(totals.assets || 0);
+    const liabilities = Number(totals.liabilities || 0);
+    const netWorth = Number(totals.net_worth || 0);
+    const allAccts = data.accounts || [];
+    const hasAnyBalance = allAccts.some(a => !a.needs_snapshot);
+    const asOfMonth = (data.change && data.change.as_of_month) || null;
+    const nwClass = netWorth < 0 ? 'neg' : 'pos';
+
+    nwEl.innerHTML = `
+      <button type="button" class="sidebar-nw-card" onclick="showTab('networth')">
+        <div class="sidebar-nw-label">Net Worth</div>
+        <div class="sidebar-nw-value ${hasAnyBalance ? nwClass : ''}">${hasAnyBalance ? formatWholeMoney(netWorth, 'USD') : '—'}</div>
+        <div class="sidebar-nw-sub">
+          <span>Assets ${hasAnyBalance ? formatWholeMoney(assets, 'USD') : '—'}</span>
+          <span>Debts ${hasAnyBalance ? formatWholeMoney(liabilities, 'USD') : '—'}</span>
+        </div>
+        <div class="sidebar-nw-asof">${asOfMonth ? `as of ${escapeHtml(homeMonth(asOfMonth))}` : 'No balances recorded yet'}</div>
+      </button>
+    `;
+
+    if (allAccts.length === 0) {
+      listEl.innerHTML = `
+        <div class="empty-state" style="font-size:0.82rem; padding:0.65rem 0;">
+          <p style="margin:0 0 0.5rem;">No accounts yet.</p>
+          <button type="button" class="btn secondary" style="font-size:0.78rem;" onclick="openDataSettingsSection('manage-accounts-card')">Add an account</button>
+        </div>`;
+      return;
+    }
+
+    listEl.innerHTML = SIDEBAR_GROUP_DEFS.map(group => {
+      const items = allAccts.filter(a => group.types.includes(a.account_type));
+      if (items.length === 0) return '';
+      const subtotal = items.reduce((sum, a) => {
+        if (a.needs_snapshot || a.balance == null) return sum;
+        const val = Number(a.balance);
+        return sum + (group.isDebt ? Math.abs(val) : val);
+      }, 0);
+      const isCollapsed = sidebarCollapsedGroups.has(group.key);
+      const rowsHtml = items.map(a => {
+        const displayName = accountDisplayName({ name: a.account_name, beneficiary: a.beneficiary });
+        const cur = normalizeCurrencyCode(a.currency);
+        const isActive = String(activeSidebarAccountId) === String(a.account_id);
+        const staleHtml = a.is_stale ? '<span class="sidebar-stale-dot" title="Balance is older than 60 days"></span>' : '';
+        let balHtml = '<span class="sidebar-acct-bal muted">—</span>';
+        let nativeTitle = '';
+        if (!a.needs_snapshot && a.balance != null) {
+          const usdVal = group.isDebt ? Math.abs(Number(a.balance)) : Number(a.balance);
+          const balCls = group.isDebt ? 'sidebar-acct-bal debt' : 'sidebar-acct-bal';
+          const nativeVal = a.native_balance != null
+            ? (group.isDebt ? Math.abs(Number(a.native_balance)) : Number(a.native_balance))
+            : usdVal;
+          const nativeSub = isForeignCurrency(cur)
+            ? `<span class="sidebar-acct-native">${escapeHtml(formatWholeMoney(nativeVal, cur))}</span>`
+            : '';
+          if (isForeignCurrency(cur)) {
+            nativeTitle = ` title="${escapeHtml(formatExactMoney(nativeVal, cur))}"`;
+          }
+          balHtml = `<span class="${balCls}">${escapeHtml(formatWholeMoney(usdVal, 'USD'))}</span>${nativeSub}`;
+        }
+        return `
+          <button type="button" class="sidebar-acct-btn${isActive ? ' active' : ''}"
+                  data-account-id="${a.account_id}"
+                  data-account-type="${escapeHtml(a.account_type)}"
+                  ${isActive ? 'aria-current="true"' : ''}
+                  ${nativeTitle}
+                  onclick="navigateToSidebarAccount(${a.account_id}, '${escapeHtml(a.account_type)}')">
+            <span class="sidebar-acct-name">${escapeHtml(displayName)}${currencyBadgeHtml(cur)}${staleHtml}</span>
+            <span class="sidebar-acct-bal-wrap">${balHtml}</span>
+          </button>`;
+      }).join('');
+
+      return `
+        <div class="sidebar-group${isCollapsed ? ' collapsed' : ''}" data-sidebar-group="${group.key}">
+          <button type="button" class="sidebar-group-toggle"
+                  aria-expanded="${isCollapsed ? 'false' : 'true'}"
+                  onclick="toggleSidebarGroup('${group.key}')">
+            <span class="sidebar-group-label">${isCollapsed ? '▸' : '▾'} ${group.label}</span>
+            <span class="sidebar-group-total${group.isDebt ? ' debt' : ''}">${escapeHtml(formatWholeMoney(subtotal, 'USD'))}</span>
+          </button>
+          <div class="sidebar-group-items">${rowsHtml}</div>
+        </div>`;
+    }).join('');
+  }
+
+  async function selectInvestmentAccountRow(accountId) {
+    document.querySelectorAll('#inv-accounts-tbody .sidebar-row-highlight').forEach(el => {
+      el.classList.remove('sidebar-row-highlight');
+    });
+    const row = document.querySelector(`#inv-accounts-tbody tr[data-inv-account-id="${accountId}"]`);
+    if (row) row.classList.add('sidebar-row-highlight');
+    await loadHoldings(accountId);
+  }
+
+  async function navigateToSidebarAccount(accountId, accountType) {
+    clearSidebarActiveHighlight();
+    activeSidebarAccountId = accountId;
+    if (sidebarLastData) renderAccountsSidebar(sidebarLastData);
+
+    if (['checking', 'savings', 'credit'].includes(accountType)) {
+      resetTransactionFilterControls();
+      const acctEl = document.getElementById('tx-account');
+      if (acctEl) acctEl.value = String(accountId);
+      const allDatesEl = document.getElementById('tx-all-dates');
+      if (allDatesEl) allDatesEl.checked = true;
+      await showTab('spending', { keepSidebarActive: true });
+      if (acctEl) acctEl.value = String(accountId);
+      if (allDatesEl) allDatesEl.checked = true;
+      triggerTransactionsReloadNow();
+      await new Promise(resolve => requestAnimationFrame(() => resolve()));
+      const card = document.getElementById('transactions-card');
+      if (card) card.scrollIntoView({ behavior: 'auto', block: 'start' });
+      return;
+    }
+
+    if (['investment', 'retirement', '529'].includes(accountType)) {
+      await showTab('investments', { keepSidebarActive: true });
+      await selectInvestmentAccountRow(accountId);
+      await new Promise(resolve => requestAnimationFrame(() => resolve()));
+      const wrap = document.getElementById('holdings-card') || document.getElementById('holdings-table-wrap');
+      const row = document.querySelector(`#inv-accounts-tbody tr[data-inv-account-id="${accountId}"]`);
+      if (wrap && wrap.style.display !== 'none') wrap.scrollIntoView({ behavior: 'auto', block: 'start' });
+      else if (row) row.scrollIntoView({ behavior: 'auto', block: 'center' });
+      return;
+    }
+
+    // real_estate, loan, insurance -> Net Worth tab
+    if (accountType === 'real_estate' && typeof nwCollapsedGroups !== 'undefined') {
+      nwCollapsedGroups.delete('property');
+    } else if (accountType === 'insurance' && typeof nwCollapsedGroups !== 'undefined') {
+      nwCollapsedGroups.delete('other');
+    }
+    await showTab('networth', { keepSidebarActive: true });
+    await new Promise(resolve => requestAnimationFrame(() => resolve()));
+    const nwRow = document.querySelector(`#nw-accounts-card [data-nw-account-id="${accountId}"]`)
+      || document.querySelector(`#nw-accounts-card tr[data-account-id="${accountId}"]`);
+    if (nwRow) {
+      nwRow.classList.add('sidebar-row-highlight');
+      nwRow.scrollIntoView({ behavior: 'auto', block: 'center' });
+    } else {
+      const nwCard = document.getElementById('nw-accounts-card');
+      if (nwCard) nwCard.scrollIntoView({ behavior: 'auto', block: 'start' });
+    }
+  }
+
+  async function openDataSettingsSection(sectionId) {
+    await showTab('backup');
+    await new Promise(resolve => requestAnimationFrame(() => resolve()));
+    const el = document.getElementById(sectionId);
+    if (el) el.scrollIntoView({ behavior: 'auto', block: 'start' });
+  }
+
+  let bulkBalSeq = 0;
+
+  async function loadBulkBalanceEntry() {
+    const seq = ++bulkBalSeq;
+    const monthEl = document.getElementById('bulk-balance-month');
+    const tbody = document.getElementById('bulk-balance-tbody');
+    if (!monthEl || !tbody) return;
+    const month = monthEl.value || currentMonthStr();
+    monthEl.value = month;
+    try {
+      const [allData, monthData] = await Promise.all([
+        apiFetch(`${API}/networth`),
+        apiFetch(`${API}/networth?month=${encodeURIComponent(month)}`),
+      ]);
+      if (seq !== bulkBalSeq) return;
+      renderBulkBalanceTable(allData.accounts || [], monthData.accounts || [], month);
+    } catch (e) {
+      if (seq !== bulkBalSeq) return;
+      tbody.innerHTML = '<tr><td colspan="3" class="empty-state">Could not load accounts.</td></tr>';
+    }
+  }
+
+  function renderBulkBalanceTable(allAccounts, monthAccounts, month) {
+    const tbody = document.getElementById('bulk-balance-tbody');
+    if (!tbody) return;
+    if (allAccounts.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="3" class="empty-state">No accounts yet. Add one in Manage Accounts below.</td></tr>';
+      return;
+    }
+    const monthById = {};
+    for (const ma of monthAccounts) monthById[ma.account_id] = ma;
+
+    const rows = [];
+    for (const group of SIDEBAR_GROUP_DEFS) {
+      const items = allAccounts.filter(a => group.types.includes(a.account_type));
+      if (items.length === 0) continue;
+      rows.push(`<tr class="bulk-bal-group-row"><td colspan="3">${group.label}</td></tr>`);
+      for (const a of items) {
+        const displayName = accountDisplayName({ name: a.account_name, beneficiary: a.beneficiary });
+        const cur = normalizeCurrencyCode(a.currency);
+        const typeLabel = TYPE_LABELS[a.account_type] || a.account_type;
+        const exactMatch = monthById[a.account_id];
+        let refHtml = '<span class="muted">No balance yet</span>';
+        let placeholder = '0.00';
+        if (exactMatch && !exactMatch.needs_snapshot && exactMatch.native_balance != null) {
+          const val = Number(exactMatch.native_balance);
+          placeholder = String(Math.abs(val));
+          refHtml = `Saved for ${escapeHtml(month)}: ${formatDualNativePrimary(exactMatch.native_balance, exactMatch.balance, cur)}`;
+        } else if (!a.needs_snapshot && a.native_balance != null) {
+          const val = Number(a.native_balance);
+          placeholder = String(Math.abs(val));
+          refHtml = `Latest (${escapeHtml(a.month || '')}): ${formatDualNativePrimary(a.native_balance, a.balance, cur)}`;
+        }
+        rows.push(`
+          <tr id="bulk-bal-row-${a.account_id}">
+            <td>
+              <strong>${escapeHtml(displayName)}</strong> ${currencyBadgeHtml(cur)}
+              <div style="font-size:0.75rem; color:var(--muted);">${escapeHtml(typeLabel)}</div>
+            </td>
+            <td class="tabular-nums">${refHtml}</td>
+            <td>
+              <div class="bulk-bal-input-wrap">
+                <span class="bulk-bal-ccy">${escapeHtml(cur)}</span>
+                <input type="number" step="0.01" id="bulk-bal-input-${a.account_id}"
+                       data-account-id="${a.account_id}"
+                       aria-label="New balance for ${escapeHtml(displayName)} (${escapeHtml(cur)})"
+                       placeholder="${escapeHtml(placeholder)}">
+              </div>
+            </td>
+          </tr>`);
+      }
+    }
+    tbody.innerHTML = rows.join('');
+  }
+
+  async function submitBulkBalances(e) {
+    e.preventDefault();
+    const statusEl = document.getElementById('bulk-balance-status');
+    const monthEl = document.getElementById('bulk-balance-month');
+    const saveBtn = document.getElementById('bulk-balance-save-btn');
+    const month = monthEl ? monthEl.value : currentMonthStr();
+    if (!month) {
+      if (statusEl) { statusEl.className = 'status-msg error'; statusEl.textContent = 'Select a month first.'; }
+      return;
+    }
+
+    const inputs = Array.from(document.querySelectorAll('#bulk-balance-tbody input[data-account-id]'));
+    const entries = [];
+    for (const inp of inputs) {
+      const raw = inp.value.trim();
+      if (raw === '') continue;
+      const val = Number(raw);
+      if (!Number.isFinite(val)) {
+        if (statusEl) { statusEl.className = 'status-msg error'; statusEl.textContent = 'Enter valid finite numbers for every filled balance.'; }
+        inp.focus();
+        return;
+      }
+      entries.push({ account_id: Number(inp.getAttribute('data-account-id')), balance: val });
+    }
+
+    if (entries.length === 0) {
+      if (statusEl) { statusEl.className = 'status-msg error'; statusEl.textContent = 'Enter at least one balance before saving.'; }
+      return;
+    }
+
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      const res = await apiFetch(`${API}/networth/bulk`, {
+        method: 'POST',
+        body: JSON.stringify({ month, entries }),
+      });
+      inputs.forEach(inp => { inp.value = ''; });
+      const count = res.saved_count != null ? res.saved_count : entries.length;
+      if (statusEl) {
+        statusEl.className = 'status-msg success';
+        statusEl.textContent = `✅ Saved ${count} balance${count === 1 ? '' : 's'} for ${month}.`;
+      }
+      showToast(`✅ Saved ${count} balance${count === 1 ? '' : 's'}`);
+      await Promise.allSettled([
+        loadBulkBalanceEntry(),
+        loadAccountsSidebar(),
+        loadPlanReport(),
+      ]);
+    } catch (err) {
+      if (statusEl) {
+        statusEl.className = 'status-msg error';
+        statusEl.textContent = `Could not save balances: ${err.message || 'Unknown error'}`;
+      }
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  }
+
+  function onAddAccountTypeChange() {
+    const typeEl = document.getElementById('add-account-type');
+    const wrap = document.getElementById('add-account-beneficiary-wrap');
+    if (!typeEl || !wrap) return;
+    wrap.style.display = typeEl.value === '529' ? 'block' : 'none';
+  }
+
+  async function submitAddAccountForm(e) {
+    e.preventDefault();
+    const statusEl = document.getElementById('add-account-status');
+    const nameEl = document.getElementById('add-account-name');
+    const typeEl = document.getElementById('add-account-type');
+    const ownerEl = document.getElementById('add-account-owner');
+    const benEl = document.getElementById('add-account-beneficiary');
+    const aliasEl = document.getElementById('add-account-aliases');
+    const name = (nameEl && nameEl.value || '').trim();
+    if (!name) return;
+
+    let currency = 'USD';
+    try {
+      currency = await resolveCurrencySelection(
+        'add-account-currency',
+        'add-account-custom-code',
+        'add-account-custom-rate'
+      );
+    } catch (err) {
+      if (statusEl) { statusEl.className = 'status-msg error'; statusEl.textContent = err.message || 'Invalid currency'; }
+      return;
+    }
+
+    const type = typeEl ? typeEl.value : 'checking';
+    const owner = (ownerEl && ownerEl.value || '').trim() || null;
+    const beneficiary = type === '529' ? ((benEl && benEl.value || '').trim() || null) : null;
+    const aliasesRaw = (aliasEl && aliasEl.value || '').trim();
+    const payload = { name, type, owner, currency, beneficiary };
+    if (aliasesRaw) payload.aliases = aliasesRaw;
+
+    try {
+      const created = await apiFetch(`${API}/accounts`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (nameEl) nameEl.value = '';
+      if (ownerEl) ownerEl.value = '';
+      if (benEl) benEl.value = '';
+      if (aliasEl) aliasEl.value = '';
+      resetCustomCurrencyFields(
+        'add-account-currency',
+        'add-account-custom',
+        'add-account-custom-code',
+        'add-account-custom-rate'
+      );
+      if (statusEl) {
+        statusEl.className = 'status-msg success';
+        statusEl.textContent = `✅ Added "${created.name}".`;
+      }
+      showToast(`✅ Created account "${created.name}"`);
+      await Promise.allSettled([
+        loadAccounts(),
+        loadBulkBalanceEntry(),
+        loadAccountsSidebar(),
+      ]);
+    } catch (err) {
+      if (statusEl) {
+        statusEl.className = 'status-msg error';
+        statusEl.textContent = `Could not add account: ${err.message || 'Unknown error'}`;
+      }
+    }
   }
 
   async function loadPlanReport() {
@@ -9535,15 +10436,15 @@
         <div class="stat-row">
           <div class="stat-box assets">
             <div class="label">Total Assets</div>
-            <div class="value">${reportMoneyCents(nw.assets)}</div>
+            <div class="value">${formatWholeMoney(nw.assets, 'USD')}</div>
           </div>
           <div class="stat-box liabilities">
             <div class="label">Total Liabilities</div>
-            <div class="value">${reportMoneyCents(nw.liabilities)}</div>
+            <div class="value">${formatWholeMoney(nw.liabilities, 'USD')}</div>
           </div>
           <div class="stat-box">
             <div class="label">Net Worth</div>
-            <div class="value">${reportMoneyCents(nw.net_worth)}</div>
+            <div class="value">${formatWholeMoney(nw.net_worth, 'USD')}</div>
           </div>
         </div>
         ${unvestedHtml}
@@ -9671,7 +10572,7 @@
       statusEl.className = 'status-msg success';
       statusEl.textContent = msg;
       if (payload.session_preserved) {
-        await Promise.all([loadFxRates({ silent: true }), loadAccounts(), loadCategories(), loadPlanReport()]);
+        await Promise.all([loadFxRates({ silent: true }), loadAccounts(), loadCategories(), loadBulkBalanceEntry(), loadAccountsSidebar(), loadPlanReport()]);
       } else {
         showToast('Database restored — please sign in with a restored account');
         showLoginScreen();
@@ -9693,7 +10594,11 @@
     // The Spending tab sets its own month when it opens (see loadSpendingTab).
     document.getElementById('spending-month').value = '';
     document.getElementById('budget-month').value = currentMonthStr();
-    document.getElementById('nw-month').value = currentMonthStr();
+    const nwMonthEl = document.getElementById('nw-month');
+    if (nwMonthEl) nwMonthEl.value = currentMonthStr();
+    const bulkMonthEl = document.getElementById('bulk-balance-month');
+    if (bulkMonthEl) bulkMonthEl.value = currentMonthStr();
+    initSidebarCollapsedState();
     resetTransactionFilterControls();
 
     // initApp runs again after every sign-in; bind the listeners only once.
@@ -9803,6 +10708,7 @@
     }
 
     await Promise.all([loadFxRates({ silent: true }), loadAccounts(), loadCategories()]);
+    loadAccountsSidebar();
     showTab('home');
   }
 
