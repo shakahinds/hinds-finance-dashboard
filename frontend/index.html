@@ -4552,7 +4552,10 @@
       }
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({ detail: 'Request failed' }));
-        throw new Error(err.detail || `HTTP ${resp.status}`);
+        const msg = Array.isArray(err.detail)
+          ? err.detail.map(d => (d && d.msg ? d.msg : String(d))).join('; ')
+          : err.detail;
+        throw new Error(msg || `HTTP ${resp.status}`);
       }
       const text = await resp.text();
       return text ? JSON.parse(text) : null;
@@ -11247,27 +11250,42 @@
       spendingMonthly = Math.round((parseFloat(annualRaw) / 12) * 100) / 100;
     }
     const convStopRaw = document.getElementById('ret-scen-conv-stop').value.trim();
-    const people = scenariosData.people_names.map((nm, idx) => {
+    const annualReturnPct = parseFloat(document.getElementById('ret-scen-return').value);
+    const inflationPct = parseFloat(document.getElementById('ret-scen-inflation').value);
+    const showFormError = msg => { errEl.textContent = msg; errEl.hidden = false; };
+    if (!Number.isFinite(annualReturnPct)) return showFormError('Enter a valid expected annual return (%).');
+    if (!Number.isFinite(inflationPct)) return showFormError('Enter a valid inflation (%).');
+    if (spendingMonthly !== null && !Number.isFinite(spendingMonthly)) {
+      return showFormError('Enter a valid annual retirement spending amount.');
+    }
+    const people = [];
+    for (let idx = 0; idx < scenariosData.people_names.length; idx++) {
+      const nm = scenariosData.people_names[idx];
       const retRaw = document.getElementById(`ret-scen-p${idx}-retire`).value.trim();
       const ssAgeRaw = document.getElementById(`ret-scen-p${idx}-ss-age`).value.trim();
       const ssBenRaw = document.getElementById(`ret-scen-p${idx}-ss-benefit`).value.trim();
-      return {
-        name: nm,
-        retirement_age: parseInt(retRaw, 10),
-        ss_claim_age: ssAgeRaw === '' ? null : parseInt(ssAgeRaw, 10),
-        ss_monthly_benefit: ssBenRaw === '' ? null : parseFloat(ssBenRaw),
-      };
-    });
+      const retAge = parseInt(retRaw, 10);
+      if (!Number.isFinite(retAge)) return showFormError(`Enter a valid retirement age for ${nm}.`);
+      const ssAge = ssAgeRaw === '' ? null : parseInt(ssAgeRaw, 10);
+      if (ssAge !== null && !Number.isFinite(ssAge)) return showFormError(`Enter a valid SS claim age for ${nm}.`);
+      const ssBen = ssBenRaw === '' ? null : parseFloat(ssBenRaw);
+      if (ssBen !== null && !Number.isFinite(ssBen)) return showFormError(`Enter a valid SS benefit override for ${nm}.`);
+      people.push({ name: nm, retirement_age: retAge, ss_claim_age: ssAge, ss_monthly_benefit: ssBen });
+    }
+    const convStopAge = convStopRaw === '' ? null : parseInt(convStopRaw, 10);
+    if (convStopAge !== null && !Number.isFinite(convStopAge)) {
+      return showFormError('Enter a valid Roth conversion stop age.');
+    }
     const payload = {
       name,
       notes,
-      annual_return_pct: parseFloat(document.getElementById('ret-scen-return').value),
-      inflation_pct: parseFloat(document.getElementById('ret-scen-inflation').value),
+      annual_return_pct: annualReturnPct,
+      inflation_pct: inflationPct,
       retirement_spending_monthly: spendingMonthly,
       roth_conversion_strategy: document.getElementById('ret-scen-conv-strategy').value,
       roth_conversion_bracket_pct: parseFloat(document.getElementById('ret-scen-conv-bracket').value),
       roth_conversion_annual: parseFloat(document.getElementById('ret-scen-conv-annual').value) || 0,
-      roth_conversion_stop_age: convStopRaw === '' ? null : parseInt(convStopRaw, 10),
+      roth_conversion_stop_age: convStopAge,
       people,
     };
 

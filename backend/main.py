@@ -8373,9 +8373,9 @@ def _merge_people_overrides(
     existing_overrides: list[dict],
     incoming: Optional[list[ScenarioPersonLeverIn]],
 ) -> list[dict]:
-    if incoming is None:
-        return existing_overrides
     base_by_lower = {p["name"].lower(): p for p in base_people}
+    if incoming is None:
+        return [ov for ov in existing_overrides if ov["name"].lower() in base_by_lower]
     seen: set[str] = set()
     for p_in in incoming:
         key = p_in.name.strip().lower()
@@ -8904,7 +8904,12 @@ def promote_retirement_scenario(scenario_id: int, conn: sqlite3.Connection = Dep
             status_code=400, detail="Save a retirement plan before promoting a scenario."
         )
     scen = row_to_dict(existing)
-    overrides = json.loads(scen["people_overrides_json"] or "[]")
+    base_by_lower = {p["name"].lower(): p for p in base_people}
+    overrides = [
+        ov
+        for ov in json.loads(scen["people_overrides_json"] or "[]")
+        if ov["name"].lower() in base_by_lower
+    ]
     _validate_scenario_levers(
         notes=scen["notes"],
         annual_return_pct=scen["annual_return_pct"],
