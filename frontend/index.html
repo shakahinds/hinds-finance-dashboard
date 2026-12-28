@@ -1977,6 +1977,7 @@
   // Show the login gate and hide the app (used on idle logout and any 401).
   function showLoginScreen() {
     stopIdleTracker();
+    closeCategoryModal();
     document.getElementById('app').style.display = 'none';
     document.getElementById('pin-overlay').classList.add('active');
     document.getElementById('login-password').value = '';
@@ -2305,14 +2306,11 @@
 
   async function syncAfterCategoryChange({ renamedFrom = null, renamedTo = null, deletedName = null } = {}) {
     const txCat = document.getElementById('tx-category');
-    if (txCat) {
-      if (renamedFrom && txCat.value === renamedFrom) txCat.value = renamedTo || '';
-      else if (deletedName && txCat.value === deletedName) txCat.value = '';
-    }
+    const prevFilter = txCat ? txCat.value : '';
     await loadCategories();
     if (txCat) {
-      if (renamedFrom && txCat.value === renamedFrom) txCat.value = renamedTo || '';
-      else if (deletedName && txCat.value === deletedName) txCat.value = '';
+      if (renamedFrom && prevFilter === renamedFrom) txCat.value = renamedTo || '';
+      else if (deletedName && prevFilter === deletedName) txCat.value = '';
     }
 
     const spendingActive = document.getElementById('tab-spending')?.classList.contains('active');
