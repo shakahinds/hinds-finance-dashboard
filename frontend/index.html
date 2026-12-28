@@ -1071,6 +1071,101 @@
   }
   .ret-scen-confirm-actions { display: flex; gap: 0.45rem; flex-wrap: wrap; }
   .ret-scen-confirm-actions .btn { margin-top: 0; }
+  .ret-le-details > summary { list-style: none; cursor: pointer; }
+  .ret-le-details > summary::-webkit-details-marker { display: none; }
+  .ret-le-summary {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+    flex-wrap: wrap; padding: 0.15rem 0; user-select: none;
+  }
+  .ret-le-summary-left { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+  .ret-le-summary-left h2 { margin: 0; font-size: 1.15rem; }
+  .ret-le-chevron { color: var(--muted); font-size: 0.85rem; transition: transform 0.15s; }
+  .ret-le-details[open] .ret-le-chevron { transform: rotate(90deg); }
+  .ret-le-badge, .ret-le-529-badge {
+    display: inline-flex; align-items: center; padding: 0.18rem 0.55rem;
+    border-radius: 999px; font-size: 0.76rem; font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    background: rgba(255, 255, 255, 0.06); border: 1px solid var(--border); color: var(--muted);
+  }
+  .ret-le-529-badge {
+    color: #b4b2ff; border-color: rgba(94, 92, 230, 0.45); background: rgba(94, 92, 230, 0.14);
+  }
+  .ret-le-body { margin-top: 0.85rem; }
+  .ret-le-toolbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+    flex-wrap: wrap; margin-bottom: 0.85rem;
+  }
+  .ret-le-toolbar .btn { margin-top: 0; }
+  .ret-le-presets { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+  .ret-le-preset-btn {
+    padding: 0.35rem 0.7rem; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); font-size: 0.8rem; font-weight: 600;
+    cursor: pointer; transition: border-color 0.15s, background 0.15s;
+  }
+  .ret-le-preset-btn:hover { border-color: var(--accent); background: rgba(52, 152, 219, 0.12); }
+  .ret-le-editor {
+    padding: 0.9rem; margin-bottom: 0.9rem; border-radius: 10px;
+    border: 1px solid var(--border); background: rgba(255, 255, 255, 0.03);
+  }
+  .ret-le-form-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem;
+  }
+  .ret-le-form-actions {
+    display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.85rem;
+  }
+  .ret-le-form-actions .btn { margin-top: 0; }
+  .ret-le-check-label {
+    display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.88rem; cursor: pointer;
+    margin: 0;
+  }
+  .ret-le-check-label input[type="checkbox"] { width: auto; }
+  .ret-le-list { display: flex; flex-direction: column; gap: 0.55rem; }
+  .ret-le-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+    flex-wrap: wrap; padding: 0.65rem 0.8rem; border-radius: 10px;
+    border: 1px solid var(--border); background: rgba(255, 255, 255, 0.02);
+  }
+  .ret-le-item.is-disabled { opacity: 0.52; }
+  .ret-le-item-main { display: flex; align-items: center; gap: 0.65rem; min-width: 0; flex: 1 1 260px; }
+  .ret-le-toggle-wrap { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; margin: 0; flex-shrink: 0; }
+  .ret-le-item-info { min-width: 0; flex: 1; }
+  .ret-le-item-title {
+    display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; font-weight: 600;
+  }
+  .ret-le-item-meta {
+    display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.2rem;
+    font-size: 0.78rem; color: var(--muted);
+  }
+  .ret-le-chip {
+    display: inline-flex; align-items: center; padding: 0.1rem 0.45rem;
+    border-radius: 6px; font-size: 0.72rem; font-weight: 600;
+    border: 1px solid var(--border); color: var(--muted); background: rgba(255, 255, 255, 0.04);
+  }
+  .ret-le-chip-529 {
+    color: #b4b2ff; border-color: rgba(94, 92, 230, 0.45); background: rgba(94, 92, 230, 0.14);
+  }
+  .ret-le-chip-status {
+    color: #ffd60a; border-color: rgba(255, 214, 10, 0.35); background: rgba(255, 214, 10, 0.1);
+  }
+  .ret-le-item-right {
+    display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-left: auto;
+  }
+  .ret-le-amount {
+    font-weight: 700; font-size: 0.95rem; font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .ret-le-amount.is-inflow { color: #ffd60a; }
+  .ret-le-amount.is-outflow { color: #ff9f0a; }
+  .ret-le-item-actions { display: flex; align-items: center; gap: 0.35rem; }
+  .ret-le-item-actions .btn { margin-top: 0; padding: 0.3rem 0.6rem; font-size: 0.8rem; }
+  .ret-le-error { color: var(--bad); font-size: 0.85rem; margin-top: 0.5rem; }
+  .ret-le-confirm-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 0.75rem; flex-wrap: wrap;
+    background: rgba(255, 159, 10, 0.14); border: 1px solid rgba(255, 159, 10, 0.45);
+    border-radius: 10px; padding: 0.65rem 0.85rem; margin: 0.5rem 0 0.85rem;
+    font-size: 0.86rem;
+  }
+  .ret-le-confirm-bar .btn { margin-top: 0; }
   .ret-scen-chart-wrap { position: relative; width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 0.9rem; }
   .ret-scen-chart-wrap canvas { max-width: 100%; display: block; }
   .ret-scen-table-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
@@ -1141,6 +1236,7 @@
   .ret-solver-earliest-empty { grid-column: 1 / -1; background: var(--bg); border: 1px dashed var(--border); border-radius: 10px; padding: 0.9rem 1rem; font-size: 0.88rem; color: var(--muted); margin: 0; }
   .ret-solver-assumptions-note { font-size: 0.82rem; color: var(--muted); line-height: 1.45; margin: 0 0 1rem; padding: 0.65rem 0.85rem; background: var(--bg); border-left: 3px solid var(--border); border-radius: 0 6px 6px 0; }
   .ret-solver-sensitivity-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+  .ret-solver-sensitivity-grid > * { min-width: 0; }
   .ret-solver-subhead { margin: 0 0 0.5rem; font-size: 0.92rem; font-weight: 600; }
   .ret-solver-table-wrap { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
   .ret-solver-table { width: 100%; min-width: 460px; border-collapse: collapse; font-size: 0.84rem; font-variant-numeric: tabular-nums; }
@@ -1150,7 +1246,7 @@
   .ret-solver-table-apply { padding: 0.25rem 0.55rem; font-size: 0.78rem; }
   .ret-apply-highlight { border-color: #2563eb !important; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.28) !important; background: rgba(37, 99, 235, 0.05) !important; transition: box-shadow 0.2s, border-color 0.2s; }
   @media (max-width: 960px) {
-    .ret-solver-sensitivity-grid { grid-template-columns: 1fr; }
+    .ret-solver-sensitivity-grid { grid-template-columns: minmax(0, 1fr); }
   }
   @media (max-width: 639px) {
     .ret-solver-controls { width: 100%; flex-direction: column; align-items: stretch; }
@@ -1178,6 +1274,42 @@
   .ret-stress-chart-title { font-size: 0.95rem; font-weight: 600; margin: 1.1rem 0 0.5rem; }
   .ret-stress-chart-wrap { position: relative; width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .ret-stress-chart-wrap canvas { max-width: 100%; display: block; }
+  .ret-kpi-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  @media (max-width: 899px) { .ret-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 700px) { .ret-kpi-row { grid-template-columns: 1fr; } }
+  .ret-quick-btn { margin-top: 0.5rem; min-height: 44px; padding: 0.45rem 0.85rem; }
+  .ret-ltc-group { margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
+  .ret-ltc-toggle { display: inline-flex; align-items: center; gap: 0.55rem; min-height: 44px; font-weight: 600; cursor: pointer; }
+  .ret-ltc-toggle input { width: auto; min-width: 20px; min-height: 20px; }
+  .ret-ltc-fields-dim { opacity: 0.65; }
+  .ret-stress-ltc-card {
+    margin-top: 0.9rem; padding: 0.85rem 1rem; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--bg);
+    cursor: pointer; transition: background 0.15s, border-color 0.15s;
+  }
+  .ret-stress-ltc-card:hover { background: rgba(52, 152, 219, 0.08); }
+  .ret-stress-ltc-card[aria-selected="true"] {
+    background: rgba(52, 152, 219, 0.16); border-color: var(--accent);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .ret-stress-ltc-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .ret-stress-ltc-header { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+  .ret-stress-ltc-pill {
+    display: inline-block; padding: 0.15rem 0.55rem; border-radius: 999px;
+    font-size: 0.74rem; font-weight: 600;
+    background: rgba(255, 107, 129, 0.16); color: #ff6b81; border: 1px solid rgba(255, 107, 129, 0.4);
+  }
+  .ret-stress-ltc-pill.included {
+    background: rgba(46, 204, 113, 0.16); color: var(--good); border-color: rgba(46, 204, 113, 0.4);
+  }
+  .ret-stress-ltc-metrics {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.65rem; margin-top: 0.7rem;
+  }
+  @media (max-width: 899px) { .ret-stress-ltc-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 639px) { .ret-stress-ltc-metrics { grid-template-columns: 1fr; } }
+  .ret-stress-ltc-metric-label { font-size: 0.74rem; color: var(--muted); }
+  .ret-stress-ltc-metric-val { font-size: 0.92rem; font-weight: 600; margin-top: 0.1rem; font-variant-numeric: tabular-nums; }
 
   /* ── Backup & Printable Plan Report ── */
   .report-card-header {
@@ -1343,6 +1475,19 @@
     .ret-income-controls { width: 100%; }
     .ret-seg-group { flex-wrap: wrap; max-width: 100%; }
     .ret-seg-btn { padding: 0.45rem 0.65rem; font-size: 0.8rem; min-height: 44px; }
+    .ret-le-summary { min-height: 44px; }
+    .ret-le-toolbar { flex-direction: column; align-items: stretch; }
+    .ret-le-presets { gap: 0.4rem; }
+    .ret-le-preset-btn, .ret-le-toolbar .btn, .ret-le-form-actions .btn,
+    .ret-le-item-actions .btn, .ret-le-confirm-bar .btn,
+    .ret-le-editor input:not([type="checkbox"]), .ret-le-editor select,
+    .ret-le-check-label { min-height: 44px; }
+    .ret-le-toggle-wrap { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+    .ret-le-toggle { min-width: 22px; min-height: 22px; }
+    .ret-le-form-grid { grid-template-columns: 1fr; }
+    .ret-le-item { flex-direction: column; align-items: stretch; }
+    .ret-le-item-main { flex: 1 1 auto; }
+    .ret-le-item-right { margin-left: 0; justify-content: space-between; width: 100%; }
 
     /* Bottom tab bar + More sheet */
     .mobile-bottom-nav {
@@ -2415,6 +2560,165 @@
     color: var(--muted);
     margin: 0.25rem 0;
   }
+  /* Portfolio Analysis (#003) */
+  .portfolio-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.75rem;
+  }
+  .portfolio-card-header h2,
+  .portfolio-card-header h3 { margin: 0; }
+  .portfolio-coverage-note {
+    font-size: 0.88rem;
+    color: var(--muted);
+    margin: -0.25rem 0 0.85rem;
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+  }
+  .portfolio-alloc-grid {
+    display: grid;
+    grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+    gap: 1.25rem;
+    align-items: start;
+  }
+  .portfolio-alloc-grid > * { min-width: 0; }
+  .portfolio-card-header .btn,
+  .portfolio-targets-actions .btn,
+  #holdings-tbody .btn { margin-top: 0; }
+  .portfolio-chart-wrap {
+    position: relative;
+    height: 240px;
+    width: 100%;
+    max-width: 300px;
+    margin: 0 auto;
+  }
+  .portfolio-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 0.85rem;
+  }
+  .portfolio-targets-editor {
+    margin-bottom: 1rem;
+    padding: 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg);
+  }
+  .portfolio-targets-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 0.6rem 0.9rem;
+    margin-bottom: 0.75rem;
+  }
+  .portfolio-targets-grid label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .portfolio-targets-grid input {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .portfolio-targets-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+  .portfolio-badge {
+    display: inline-block;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .portfolio-badge-ok { background: rgba(22, 163, 74, 0.15); color: var(--good); }
+  .portfolio-badge-warn { background: rgba(217, 119, 6, 0.16); color: var(--warn); }
+  .portfolio-badge-high { background: rgba(220, 38, 38, 0.15); color: var(--bad); }
+  .portfolio-drift-warn { color: var(--warn); font-weight: 600; }
+  .portfolio-drift-ok { color: var(--good); }
+  .portfolio-drift-muted { color: var(--muted); }
+  .portfolio-conc-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+  .portfolio-conc-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .portfolio-conc-meta {
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .portfolio-conc-right {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .portfolio-toggle-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.86rem;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .portfolio-toggle-label input[type="checkbox"] { width: auto; margin: 0; }
+  .portfolio-inline-select {
+    min-width: 150px;
+    padding: 0.25rem 0.4rem;
+    font-size: 0.84rem;
+  }
+  .portfolio-inline-er {
+    width: 78px;
+    padding: 0.25rem 0.4rem;
+    font-size: 0.84rem;
+    text-align: right;
+  }
+  .portfolio-sub-pct {
+    display: block;
+    font-size: 0.76rem;
+    color: var(--muted);
+  }
+  .portfolio-row-actions {
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .portfolio-form-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.65rem;
+  }
+  @media (max-width: 767px) {
+    .portfolio-alloc-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .portfolio-kpi-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .portfolio-form-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
 </style>
 </head>
 <body>
@@ -2458,6 +2762,71 @@
       <div class="cat-modal-actions">
         <button type="button" class="btn secondary" id="cat-modal-cancel-btn">Cancel</button>
         <button type="submit" class="btn" id="cat-modal-submit-btn">Create Category</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="cat-modal-backdrop" id="add-holding-modal" role="dialog" aria-modal="true" aria-labelledby="add-holding-modal-title" hidden>
+  <div class="cat-modal-dialog" style="max-width:480px;">
+    <h3 id="add-holding-modal-title">Add Holding</h3>
+    <p class="cat-modal-context" id="add-holding-lookup-hint" hidden></p>
+    <form id="add-holding-form" onsubmit="submitAddHolding(event)" novalidate>
+      <div class="cat-modal-field">
+        <label for="add-holding-account">Account</label>
+        <select id="add-holding-account" name="account_id" required></select>
+      </div>
+      <div class="portfolio-form-row">
+        <div class="cat-modal-field">
+          <label for="add-holding-symbol">Symbol</label>
+          <input type="text" id="add-holding-symbol" name="symbol" maxlength="20" placeholder="e.g. VOO, QQQ, AAPL" oninput="scheduleHoldingSymbolLookup()" onblur="lookupHoldingSymbol()" required>
+        </div>
+        <div class="cat-modal-field">
+          <label for="add-holding-asof">As-of Date</label>
+          <input type="date" id="add-holding-asof" name="as_of_date">
+        </div>
+      </div>
+      <div class="cat-modal-field">
+        <label for="add-holding-description">Description</label>
+        <input type="text" id="add-holding-description" name="description" maxlength="120" placeholder="Fund or stock name">
+      </div>
+      <div class="portfolio-form-row">
+        <div class="cat-modal-field">
+          <label for="add-holding-asset-class">Asset Class</label>
+          <select id="add-holding-asset-class" name="asset_class">
+            <option value="">Unclassified</option>
+            <option value="us_stocks">US Stocks</option>
+            <option value="intl_stocks">International Stocks</option>
+            <option value="bonds">Bonds</option>
+            <option value="cash">Cash &amp; Money Market</option>
+            <option value="real_estate">Real Estate / REITs</option>
+            <option value="single_stock">Single Stock</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div class="cat-modal-field">
+          <label for="add-holding-er">Expense Ratio (%)</label>
+          <input type="number" id="add-holding-er" name="expense_ratio" step="0.005" min="0" max="10" placeholder="e.g. 0.03">
+        </div>
+      </div>
+      <div class="portfolio-form-row">
+        <div class="cat-modal-field">
+          <label for="add-holding-shares">Shares (optional)</label>
+          <input type="number" id="add-holding-shares" name="shares" step="any" min="0" oninput="updateAddHoldingValuePreview()" placeholder="e.g. 10">
+        </div>
+        <div class="cat-modal-field">
+          <label for="add-holding-price">Price (optional)</label>
+          <input type="number" id="add-holding-price" name="price" step="any" min="0" oninput="updateAddHoldingValuePreview()" placeholder="e.g. 500.00">
+        </div>
+      </div>
+      <div class="cat-modal-field">
+        <label for="add-holding-value">Market Value (optional if Shares &amp; Price set)</label>
+        <input type="number" id="add-holding-value" name="value" step="0.01" min="0" placeholder="Auto-calculated from Shares × Price">
+      </div>
+      <div class="cat-inline-error" id="add-holding-error" role="alert" hidden></div>
+      <div class="cat-modal-actions">
+        <button type="button" class="btn secondary" onclick="closeAddHoldingModal()">Cancel</button>
+        <button type="submit" class="btn" id="add-holding-submit-btn">Save Holding</button>
       </div>
     </form>
   </div>
@@ -2895,6 +3264,125 @@
     <!-- ═══════════ INVESTMENTS TAB ═══════════ -->
     <section id="tab-investments" class="tab-page">
 
+      <div id="portfolio-analysis-section">
+        <div class="card">
+          <div class="portfolio-card-header">
+            <h2>📊 Portfolio Analysis</h2>
+            <button type="button" class="btn secondary" id="portfolio-import-jump-btn" onclick="jumpToImportHoldings()" style="display:none;">Import Holdings</button>
+          </div>
+          <div class="portfolio-coverage-note" id="portfolio-coverage-note">Loading portfolio analysis…</div>
+          <div id="portfolio-empty-state" style="display:none; padding:0.75rem 0; color:var(--muted);">
+            No holdings have been imported yet. Import a brokerage CSV/PDF/XLSX in <strong>Data &amp; Settings</strong> or add individual holdings from an account below to unlock allocation, fees, concentration, and tax-location analysis.
+          </div>
+        </div>
+
+        <div class="card" id="portfolio-allocation-card">
+          <div class="portfolio-card-header">
+            <h3>Asset Allocation</h3>
+            <button type="button" class="btn secondary" id="portfolio-edit-targets-btn" onclick="togglePortfolioTargetsEditor()">Set Target Mix</button>
+          </div>
+          <div id="portfolio-targets-editor" class="portfolio-targets-editor" style="display:none;">
+            <div id="portfolio-targets-inputs" class="portfolio-targets-grid"></div>
+            <div class="portfolio-targets-actions">
+              <span id="portfolio-targets-sum-badge" class="portfolio-badge portfolio-badge-ok tabular-nums">Total: 0%</span>
+              <button type="button" class="btn" onclick="savePortfolioTargets()">Save Targets</button>
+              <button type="button" class="btn secondary" onclick="clearPortfolioTargets()">Clear Targets</button>
+              <button type="button" class="btn secondary" onclick="togglePortfolioTargetsEditor(false)">Cancel</button>
+            </div>
+          </div>
+          <div class="portfolio-alloc-grid">
+            <div class="portfolio-chart-wrap">
+              <canvas id="portfolio-allocation-chart"></canvas>
+            </div>
+            <div class="table-scroll">
+              <table id="portfolio-allocation-table">
+                <thead>
+                  <tr>
+                    <th>Asset Class</th>
+                    <th style="text-align:right;">Value</th>
+                    <th style="text-align:right;">Actual %</th>
+                    <th id="portfolio-alloc-target-th" style="text-align:right; display:none;">Target %</th>
+                    <th id="portfolio-alloc-drift-th" style="text-align:right; display:none;">Drift</th>
+                  </tr>
+                </thead>
+                <tbody id="portfolio-allocation-tbody">
+                  <tr><td colspan="5" class="empty-state">No holdings data yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="portfolio-fees-card">
+          <h3>Fund Fees &amp; 10-Year Drag</h3>
+          <div class="portfolio-kpi-grid">
+            <div class="stat-box">
+              <div class="label">Weighted Expense Ratio</div>
+              <div class="value tabular-nums" id="portfolio-weighted-er">—</div>
+            </div>
+            <div class="stat-box">
+              <div class="label">Annual Fee Cost</div>
+              <div class="value tabular-nums" id="portfolio-annual-fee">—</div>
+              <div class="sub tabular-nums" id="portfolio-annual-fee-sub" style="font-size:0.78rem; color:var(--muted);"></div>
+            </div>
+            <div class="stat-box">
+              <div class="label">Projected 10-Year Fee Drag</div>
+              <div class="value tabular-nums" id="portfolio-fee-drag-10yr">—</div>
+              <div class="sub" id="portfolio-fee-drag-sub" style="font-size:0.78rem; color:var(--muted);"></div>
+            </div>
+          </div>
+          <div id="portfolio-fees-coverage" style="font-size:0.84rem; color:var(--muted); margin-bottom:0.65rem; display:none;"></div>
+          <div class="table-scroll" id="portfolio-fees-table-wrap" style="display:none;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Account</th>
+                  <th style="text-align:right;">Value</th>
+                  <th style="text-align:right;">ER %</th>
+                  <th style="text-align:right;">Annual Fee</th>
+                </tr>
+              </thead>
+              <tbody id="portfolio-fees-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card" id="portfolio-concentration-card">
+          <div class="portfolio-card-header">
+            <h3>Single-Stock Concentration</h3>
+            <label class="portfolio-toggle-label">
+              <input type="checkbox" id="portfolio-include-rsu" onchange="loadPortfolioAnalysis()">
+              <span id="portfolio-include-rsu-label">Include unvested RSUs</span>
+            </label>
+          </div>
+          <div id="portfolio-concentration-list" class="portfolio-conc-list">
+            <div style="color:var(--muted); font-size:0.9rem;">Loading…</div>
+          </div>
+        </div>
+
+        <div class="card" id="portfolio-location-card">
+          <h3>Asset Location Matrix</h3>
+          <div class="table-scroll">
+            <table id="portfolio-location-table">
+              <thead>
+                <tr>
+                  <th>Asset Class</th>
+                  <th style="text-align:right;">Taxable</th>
+                  <th style="text-align:right;">Tax-Deferred</th>
+                  <th style="text-align:right;">Roth</th>
+                  <th style="text-align:right;">Total</th>
+                </tr>
+              </thead>
+              <tbody id="portfolio-location-tbody">
+                <tr><td colspan="5" class="empty-state">No holdings data yet.</td></tr>
+              </tbody>
+              <tfoot id="portfolio-location-tfoot"></tfoot>
+            </table>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <h2>💼 Investment Accounts</h2>
         <table id="inv-accounts-table" class="mobile-cards-table">
@@ -2909,11 +3397,24 @@
 
       <div class="card" id="holdings-card" style="display:none;">
         <div id="holdings-table-wrap" style="display:none;">
-          <h3 id="holdings-table-title">Holdings</h3>
+          <div class="portfolio-card-header">
+            <h3 id="holdings-table-title">Holdings</h3>
+            <button type="button" class="btn secondary" id="add-holding-btn" onclick="openAddHoldingModal()">+ Add Holding</button>
+          </div>
           <div class="table-scroll">
             <table>
               <thead>
-                <tr><th>Symbol</th><th>Description</th><th>Shares</th><th>Price</th><th>Value</th><th>As of</th></tr>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Description</th>
+                  <th>Asset Class</th>
+                  <th style="text-align:right;">Expense Ratio</th>
+                  <th style="text-align:right;">Shares</th>
+                  <th style="text-align:right;">Price</th>
+                  <th style="text-align:right;">Value</th>
+                  <th>As of</th>
+                  <th></th>
+                </tr>
               </thead>
               <tbody id="holdings-tbody"></tbody>
             </table>
@@ -3151,10 +3652,11 @@
 
       <div id="ret-warnings"></div>
 
-      <div class="stat-row" style="margin-top:1.5rem;">
+      <div class="stat-row ret-kpi-row" style="margin-top:1.5rem;">
         <div class="stat-box"><div class="label">Money lasts</div><div class="value" id="ret-lasts">—</div><div class="label" id="ret-lasts-sub"></div></div>
         <div class="stat-box"><div class="label">Chance of success</div><div class="value" id="ret-success">—</div><div class="label" id="ret-success-sub"></div></div>
         <div class="stat-box"><div class="label">Balance at retirement (today's $)</div><div class="value" id="ret-at-retirement">—</div><div class="label" id="ret-at-retirement-sub"></div></div>
+        <div class="stat-box"><div class="label">Lifetime healthcare (today's $)</div><div class="value" id="ret-lifetime-healthcare">—</div><div class="label" id="ret-lifetime-healthcare-sub"></div></div>
       </div>
 
       <div class="card" id="ret-coach-card" style="margin-top:1.5rem;">
@@ -3377,9 +3879,26 @@
               <input type="number" id="ret-inflation" step="0.1" value="2.5" required>
             </div>
             <div>
-              <label for="ret-health-inflation">Health insurance cost growth (%/yr)</label>
+              <label for="ret-health-inflation">Healthcare inflation (%/yr)</label>
               <input type="number" id="ret-health-inflation" step="0.1" value="5" required>
             </div>
+          </div>
+          <div class="ret-ltc-group">
+            <label class="ret-ltc-toggle" for="ret-ltc-enabled">
+              <input type="checkbox" id="ret-ltc-enabled" onchange="updateLtcInputs()">
+              <span>Include Long-Term Care in Base Plan</span>
+            </label>
+            <div class="form-row ret-ltc-fields-dim" id="ret-ltc-fields-wrap">
+              <div>
+                <label for="ret-ltc-annual-cost">Annual LTC cost ($/yr, today's $)</label>
+                <input type="number" id="ret-ltc-annual-cost" step="1000" min="0" value="85000">
+              </div>
+              <div>
+                <label for="ret-ltc-duration-years">LTC duration (years)</label>
+                <input type="number" id="ret-ltc-duration-years" step="1" min="1" max="10" value="2">
+              </div>
+            </div>
+            <p class="file-hint" style="margin-top:0.25rem;">Applied independently to the final N years of each spouse's plan, inflating at healthcare inflation. Even when off, the LTC Stress Test below evaluates late-life impact.</p>
           </div>
 
           <h3 style="margin:1rem 0 0.25rem;">Taxes</h3>
@@ -3443,6 +3962,115 @@
           <button type="submit" class="btn">Save & Project</button>
           <div class="status-msg" id="ret-status"></div>
         </form>
+      </div>
+
+      <div class="card" id="ret-life-events-card">
+        <details id="ret-life-events-details" class="ret-le-details" open>
+          <summary id="ret-le-summary" class="ret-le-summary">
+            <span class="ret-le-summary-left">
+              <span class="ret-le-chevron" aria-hidden="true">▸</span>
+              <h2>🎯 Life Events</h2>
+              <span id="ret-le-count-badge" class="ret-le-badge">No events</span>
+              <span id="ret-le-529-badge" class="ret-le-529-badge" hidden></span>
+            </span>
+          </summary>
+          <div class="ret-le-body">
+            <div class="ret-le-toolbar">
+              <div id="ret-le-presets" class="ret-le-presets" aria-label="Quick-fill life event presets">
+                <button type="button" class="ret-le-preset-btn" data-preset="college" onclick="openLifeEventEditor('college')">+ College</button>
+                <button type="button" class="ret-le-preset-btn" data-preset="home_sale" onclick="openLifeEventEditor('home_sale')">+ Home Sale</button>
+                <button type="button" class="ret-le-preset-btn" data-preset="inheritance" onclick="openLifeEventEditor('inheritance')">+ Inheritance</button>
+                <button type="button" class="ret-le-preset-btn" data-preset="part_time_work" onclick="openLifeEventEditor('part_time_work')">+ Part-Time Work</button>
+                <button type="button" class="ret-le-preset-btn" data-preset="pension" onclick="openLifeEventEditor('pension')">+ Pension</button>
+                <button type="button" class="ret-le-preset-btn" data-preset="major_expense" onclick="openLifeEventEditor('major_expense')">+ Major Expense</button>
+              </div>
+              <button type="button" class="btn btn-primary" id="ret-le-add-btn" onclick="openLifeEventEditor('new')">+ Add Life Event</button>
+            </div>
+
+            <div id="ret-le-editor" class="ret-le-editor" hidden>
+              <form id="ret-le-form" onsubmit="submitLifeEventForm(event)">
+                <div class="ret-le-form-grid">
+                  <div>
+                    <label for="ret-le-name">Name</label>
+                    <input type="text" id="ret-le-name" maxlength="80" placeholder="e.g. College tuition" required>
+                  </div>
+                  <div>
+                    <label for="ret-le-direction">Type</label>
+                    <select id="ret-le-direction" onchange="updateLifeEventFormVisibility()">
+                      <option value="outflow">Outflow (expense)</option>
+                      <option value="inflow">Inflow (income / windfall)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="ret-le-amount" id="ret-le-amount-label">Amount ($)</label>
+                    <input type="number" id="ret-le-amount" step="any" min="0.01" placeholder="40000" required>
+                  </div>
+                  <div>
+                    <label for="ret-le-shape">Timing</label>
+                    <select id="ret-le-shape" onchange="updateLifeEventFormVisibility()">
+                      <option value="one_time">One-time</option>
+                      <option value="multi_year">Multi-year</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="ret-le-start-year">Start year</label>
+                    <input type="number" id="ret-le-start-year" step="1" min="1900" max="2200" required>
+                  </div>
+                  <div id="ret-le-end-year-wrap" hidden>
+                    <label for="ret-le-end-year">End year</label>
+                    <input type="number" id="ret-le-end-year" step="1" min="1900" max="2200">
+                  </div>
+                  <div>
+                    <label class="ret-le-check-label" style="margin-top:1.45rem;">
+                      <input type="checkbox" id="ret-le-fixed-nominal">
+                      Fixed nominal (no inflation)
+                    </label>
+                  </div>
+                  <div id="ret-le-529-wrap">
+                    <label class="ret-le-check-label" style="margin-top:1.45rem;">
+                      <input type="checkbox" id="ret-le-use-529">
+                      Draw from 529 accounts first
+                    </label>
+                    <p class="file-hint" id="ret-le-529-hint" style="margin:0.2rem 0 0;"></p>
+                  </div>
+                  <div id="ret-le-tax-wrap" hidden>
+                    <label for="ret-le-tax-mode">Tax treatment</label>
+                    <select id="ret-le-tax-mode" onchange="updateLifeEventFormVisibility()">
+                      <option value="tax_free">Tax-free</option>
+                      <option value="ordinary_income">Ordinary income</option>
+                      <option value="capital_gains">Capital gains</option>
+                    </select>
+                  </div>
+                  <div id="ret-le-tax-override-wrap" hidden>
+                    <label for="ret-le-tax-override">Custom tax rate % (optional)</label>
+                    <input type="number" id="ret-le-tax-override" step="any" min="0" max="100" placeholder="Plan default">
+                    <p class="file-hint" style="margin:0.2rem 0 0;">Leave blank to use plan default brackets/rates, or enter an effective rate (e.g. after home-sale exclusion).</p>
+                  </div>
+                  <div style="grid-column: 1 / -1;">
+                    <label for="ret-le-notes">Notes (optional)</label>
+                    <input type="text" id="ret-le-notes" maxlength="300" placeholder="Optional context">
+                  </div>
+                </div>
+                <div id="ret-le-form-error" class="ret-le-error" role="alert" hidden></div>
+                <div class="ret-le-form-actions">
+                  <button type="submit" class="btn btn-primary" id="ret-le-save-btn">Save Event</button>
+                  <button type="button" class="btn" id="ret-le-cancel-btn" onclick="closeLifeEventEditor()">Cancel</button>
+                </div>
+              </form>
+            </div>
+
+            <div id="ret-le-confirm-bar" class="ret-le-confirm-bar" hidden>
+              <span id="ret-le-confirm-text">Delete this life event?</span>
+              <div style="display:flex; gap:0.45rem;">
+                <button type="button" class="btn" style="background:var(--bad); color:#fff; border-color:var(--bad);" onclick="confirmDeleteLifeEvent()">Delete</button>
+                <button type="button" class="btn" onclick="cancelDeleteLifeEvent()">Cancel</button>
+              </div>
+            </div>
+
+            <p class="empty-state" id="ret-le-empty">No life events yet. Use a preset above or click + Add Life Event to model college, a home sale, an inheritance, part-time work, a pension, or a major expense.</p>
+            <div id="ret-le-list" class="ret-le-list"></div>
+          </div>
+        </details>
       </div>
 
       <div class="card" id="ret-compare-card" style="display:none;">
@@ -3629,6 +4257,7 @@
               <tbody id="ret-stress-tbody"></tbody>
             </table>
           </div>
+          <div id="ret-stress-ltc-card" class="ret-stress-ltc-card" hidden></div>
           <div class="ret-stress-chart-title" id="ret-stress-chart-title"></div>
           <div class="ret-stress-chart-wrap chart-scroll-wrap">
             <div class="chart-scroll-inner chart-scroll-wide-lg"><canvas id="retirement-stress-chart" height="280"></canvas></div>
@@ -3642,7 +4271,7 @@
           <div class="ret-table-wrap">
             <table class="ret-year-table">
               <thead><tr>
-                <th>Year</th><th>Ages</th><th>Spending</th><th>Health ins. (in spending)</th><th>SS + other income</th><th>Net rental</th><th>RMD</th>
+                <th>Year</th><th>Ages</th><th>Living spending</th><th>Healthcare</th><th>SS + other income</th><th>Net rental</th><th>RMD</th>
                 <th>Roth conversion</th><th>From taxable</th><th>From pre-tax</th><th>From Roth</th><th>Taxes &amp; penalties</th><th>Federal bracket</th>
                 <th>Balance (today's $)</th><th>Notes</th>
               </tr></thead>
@@ -8519,20 +9148,13 @@
   }
 
   function nwMoney(v) {
-    const num = Number(v);
-    if (!Number.isFinite(num)) return '—';
-    const clean = Math.abs(num) < 0.005 ? 0 : num;
-    return `${clean < 0 ? '-' : ''}$${Math.abs(clean).toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`;
+    if (v == null || !Number.isFinite(Number(v))) return '—';
+    return formatExactMoney(v, 'USD');
   }
 
   function nwAxisTick(v) {
-    const rounded = Math.round(Number(v));
-    if (!Number.isFinite(rounded)) return '';
-    const clean = rounded === 0 ? 0 : rounded;
-    return `${clean < 0 ? '-' : ''}$${Math.abs(clean).toLocaleString('en-US')}`;
+    if (v == null || !Number.isFinite(Number(v))) return '';
+    return formatWholeMoney(v, 'USD');
   }
 
   function nwFormatChange(amount, pct) {
@@ -9591,8 +10213,491 @@
   // ═══════════════════════════════════════════
   const INVESTMENT_TYPES = ['investment', 'retirement', '529', 'real_estate'];
 
+  const PORTFOLIO_ASSET_CLASSES = [
+    { key: 'us_stocks', label: 'US Stocks', color: '#2563eb' },
+    { key: 'intl_stocks', label: 'International Stocks', color: '#0d9488' },
+    { key: 'bonds', label: 'Bonds', color: '#6366f1' },
+    { key: 'cash', label: 'Cash & Money Market', color: '#64748b' },
+    { key: 'real_estate', label: 'Real Estate / REITs', color: '#d97706' },
+    { key: 'single_stock', label: 'Single Stock', color: '#dc2626' },
+    { key: 'other', label: 'Other', color: '#8b5cf6' },
+  ];
+  const PORTFOLIO_UNCLASSIFIED_COLOR = '#94a3b8';
+  let lastPortfolioAnalysis = null;
+  let currentHoldingsAccountId = null;
+  let _holdingLookupTimer = null;
+
+  function portfolioAssetClassColor(key) {
+    const found = PORTFOLIO_ASSET_CLASSES.find(c => c.key === key);
+    return found ? found.color : PORTFOLIO_UNCLASSIFIED_COLOR;
+  }
+
+  function portfolioAssetClassOptionsHtml(selectedKey) {
+    const sel = selectedKey || '';
+    return [
+      `<option value=""${sel === '' ? ' selected' : ''}>Unclassified</option>`,
+      ...PORTFOLIO_ASSET_CLASSES.map(
+        c => `<option value="${c.key}"${sel === c.key ? ' selected' : ''}>${escapeHtml(c.label)}</option>`
+      ),
+    ].join('');
+  }
+
+  function jumpToImportHoldings() {
+    showTab('backup');
+    setTimeout(() => {
+      const card = document.getElementById('import-holdings-card');
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }
+
+  function buildPortfolioTargetsInputs(targets) {
+    const wrap = document.getElementById('portfolio-targets-inputs');
+    if (!wrap) return;
+    wrap.innerHTML = PORTFOLIO_ASSET_CLASSES.map(c => {
+      const val = targets && targets[c.key] != null ? targets[c.key] : '';
+      return `<label>${escapeHtml(c.label)} (%)
+        <input type="number" class="portfolio-target-input tabular-nums" data-asset-class="${c.key}"
+               step="0.5" min="0" max="100" value="${escapeHtml(val)}"
+               oninput="updatePortfolioTargetsTotal()" placeholder="0">
+      </label>`;
+    }).join('');
+    updatePortfolioTargetsTotal();
+  }
+
+  function togglePortfolioTargetsEditor(forceState) {
+    const editor = document.getElementById('portfolio-targets-editor');
+    if (!editor) return;
+    const isHidden = editor.style.display === 'none' || !editor.style.display;
+    const show = typeof forceState === 'boolean' ? forceState : isHidden;
+    editor.style.display = show ? 'block' : 'none';
+    if (show) {
+      buildPortfolioTargetsInputs(lastPortfolioAnalysis ? lastPortfolioAnalysis.targets : {});
+    }
+  }
+
+  function updatePortfolioTargetsTotal() {
+    const badge = document.getElementById('portfolio-targets-sum-badge');
+    if (!badge) return;
+    let total = 0;
+    document.querySelectorAll('.portfolio-target-input').forEach(inp => {
+      const v = Number(inp.value);
+      if (Number.isFinite(v) && v > 0) total += v;
+    });
+    total = Math.round(total * 100) / 100;
+    badge.textContent = `Total: ${total}%`;
+    const ok = total === 0 || Math.abs(total - 100) <= 0.01;
+    badge.className = `portfolio-badge tabular-nums ${ok ? 'portfolio-badge-ok' : 'portfolio-badge-warn'}`;
+  }
+
+  async function savePortfolioTargets() {
+    const targets = {};
+    document.querySelectorAll('.portfolio-target-input').forEach(inp => {
+      const cls = inp.getAttribute('data-asset-class');
+      const raw = inp.value.trim();
+      if (raw === '') return;
+      const v = Number(raw);
+      if (Number.isFinite(v) && v > 0) targets[cls] = v;
+    });
+    try {
+      await apiFetch(`${API}/portfolio/targets`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targets }),
+      });
+      togglePortfolioTargetsEditor(false);
+      showToast('✅ Saved target allocation mix');
+      await loadPortfolioAnalysis();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function clearPortfolioTargets() {
+    try {
+      await apiFetch(`${API}/portfolio/targets`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targets: {} }),
+      });
+      togglePortfolioTargetsEditor(false);
+      showToast('Cleared target allocation mix');
+      await loadPortfolioAnalysis();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function loadPortfolioAnalysis() {
+    const rsuToggle = document.getElementById('portfolio-include-rsu');
+    const includeRsu = !!(rsuToggle && rsuToggle.checked);
+    try {
+      const url = `${API}/portfolio/analysis${includeRsu ? '?include_unvested_rsu=true' : ''}`;
+      const data = await apiFetch(url);
+      lastPortfolioAnalysis = data;
+
+      // Coverage note & empty state
+      const noteEl = document.getElementById('portfolio-coverage-note');
+      const emptyEl = document.getElementById('portfolio-empty-state');
+      const jumpBtn = document.getElementById('portfolio-import-jump-btn');
+      const missing = data.accounts_without_holdings || [];
+      if (data.holdings_count === 0) {
+        if (noteEl) noteEl.textContent = '0 holdings analyzed across 0 accounts.';
+        if (emptyEl) emptyEl.style.display = 'block';
+        if (jumpBtn) jumpBtn.style.display = 'inline-flex';
+      } else {
+        if (emptyEl) emptyEl.style.display = 'none';
+        let text = `Analyzing ${formatWholeMoney(data.total_holdings_value_usd, 'USD')} across ${data.holdings_count} holding${data.holdings_count === 1 ? '' : 's'} in ${data.accounts_with_holdings} account${data.accounts_with_holdings === 1 ? '' : 's'}.`;
+        if (missing.length > 0) {
+          text += ` No holdings imported yet for: ${missing.join(', ')}.`;
+        }
+        if (noteEl) noteEl.textContent = text;
+        if (jumpBtn) jumpBtn.style.display = missing.length > 0 ? 'inline-flex' : 'none';
+      }
+
+      // Edit target button label
+      const editBtn = document.getElementById('portfolio-edit-targets-btn');
+      if (editBtn) editBtn.textContent = data.has_targets ? 'Edit Target Mix' : 'Set Target Mix';
+
+      // Card 1: Asset Allocation
+      const allocRows = data.allocation || [];
+      const hasTargets = !!data.has_targets;
+      const targetTh = document.getElementById('portfolio-alloc-target-th');
+      const driftTh = document.getElementById('portfolio-alloc-drift-th');
+      if (targetTh) targetTh.style.display = hasTargets ? '' : 'none';
+      if (driftTh) driftTh.style.display = hasTargets ? '' : 'none';
+
+      const allocTbody = document.getElementById('portfolio-allocation-tbody');
+      if (allocTbody) {
+        if (allocRows.length === 0) {
+          allocTbody.innerHTML = '<tr><td colspan="5" class="empty-state">No holdings data yet.</td></tr>';
+        } else {
+          allocTbody.innerHTML = allocRows.map(r => {
+            const swatch = `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${portfolioAssetClassColor(r.asset_class)};margin-right:0.45rem;"></span>`;
+            const targetCell = hasTargets
+              ? `<td style="text-align:right;" class="tabular-nums">${r.target_pct != null ? `${r.target_pct.toFixed(1)}%` : '—'}</td>`
+              : '';
+            let driftCell = '';
+            if (hasTargets) {
+              const dp = r.drift_pct || 0;
+              const dd = r.drift_usd || 0;
+              const sign = dp > 0 ? '+' : '';
+              const cls = Math.abs(dp) >= 5 ? 'portfolio-drift-warn' : (Math.abs(dp) < 1 ? 'portfolio-drift-ok' : 'portfolio-drift-muted');
+              driftCell = `<td style="text-align:right;" class="tabular-nums ${cls}">${sign}${dp.toFixed(2)}%<span class="portfolio-sub-pct">${formatWholeMoney(dd, 'USD', { showPlus: true })}</span></td>`;
+            }
+            return `<tr>
+              <td>${swatch}${escapeHtml(r.label)}</td>
+              <td style="text-align:right;" class="tabular-nums">${formatWholeMoney(r.actual_value_usd, 'USD')}</td>
+              <td style="text-align:right;" class="tabular-nums">${r.actual_pct.toFixed(2)}%</td>
+              ${targetCell}
+              ${driftCell}
+            </tr>`;
+          }).join('');
+        }
+      }
+
+      const chartSlices = allocRows.filter(r => r.actual_value_usd > 0);
+      if (chartSlices.length > 0) {
+        renderChart('portfolio-allocation-chart', {
+          type: 'doughnut',
+          data: {
+            labels: chartSlices.map(r => r.label),
+            datasets: [{
+              data: chartSlices.map(r => r.actual_value_usd),
+              backgroundColor: chartSlices.map(r => portfolioAssetClassColor(r.asset_class)),
+              borderWidth: 1,
+            }],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                callbacks: {
+                  label: ctx => {
+                    const row = chartSlices[ctx.dataIndex];
+                    return `${ctx.label}: ${formatWholeMoney(ctx.parsed, 'USD')} (${row ? row.actual_pct.toFixed(1) : '0.0'}%)`;
+                  },
+                },
+              },
+            },
+          },
+        });
+      } else if (charts['portfolio-allocation-chart']) {
+        charts['portfolio-allocation-chart'].destroy();
+        delete charts['portfolio-allocation-chart'];
+      }
+
+      // Card 2: Fund Fees & 10-Year Drag
+      const fees = data.fees || {};
+      const erEl = document.getElementById('portfolio-weighted-er');
+      const annualEl = document.getElementById('portfolio-annual-fee');
+      const annualSubEl = document.getElementById('portfolio-annual-fee-sub');
+      const dragEl = document.getElementById('portfolio-fee-drag-10yr');
+      const dragSubEl = document.getElementById('portfolio-fee-drag-sub');
+      if (erEl) {
+        erEl.textContent = fees.weighted_expense_ratio_pct != null
+          ? `${fees.weighted_expense_ratio_pct.toFixed(2)}%`
+          : '—';
+      }
+      if (annualEl) {
+        annualEl.textContent = `${formatWholeMoney(fees.annual_fee_cost_usd || 0, 'USD')}/yr`;
+      }
+      if (annualSubEl) {
+        annualSubEl.textContent = (fees.annual_fee_cost_usd || 0) > 0 && fees.annual_fee_cost_usd < 100
+          ? `${formatExactMoney(fees.annual_fee_cost_usd, 'USD')}/yr exact`
+          : '';
+      }
+      if (dragEl) {
+        dragEl.textContent = formatWholeMoney(fees.fee_drag_10yr_usd || 0, 'USD');
+      }
+      if (dragSubEl) {
+        dragSubEl.textContent = `At ${(fees.assumed_return_pct ?? 7.0).toFixed(1)}% annual return, compounded`;
+      }
+      const feeCovEl = document.getElementById('portfolio-fees-coverage');
+      if (feeCovEl) {
+        if ((fees.unrated_holdings_count || 0) > 0) {
+          feeCovEl.style.display = 'block';
+          feeCovEl.textContent = `Based on ${formatWholeMoney(fees.rated_value_usd || 0, 'USD')} across ${fees.rated_holdings_count} rated holding${fees.rated_holdings_count === 1 ? '' : 's'}; ${fees.unrated_holdings_count} holding${fees.unrated_holdings_count === 1 ? '' : 's'} missing expense ratio.`;
+        } else {
+          feeCovEl.style.display = 'none';
+        }
+      }
+      const topFees = (fees.holdings || []).filter(h => h.annual_fee_usd > 0).slice(0, 8);
+      const feesWrap = document.getElementById('portfolio-fees-table-wrap');
+      const feesTbody = document.getElementById('portfolio-fees-tbody');
+      if (feesWrap && feesTbody) {
+        if (topFees.length === 0) {
+          feesWrap.style.display = 'none';
+        } else {
+          feesWrap.style.display = 'block';
+          feesTbody.innerHTML = topFees.map(h => `<tr>
+            <td><strong>${escapeHtml(h.symbol)}</strong></td>
+            <td>${escapeHtml(h.account_name)}</td>
+            <td style="text-align:right;" class="tabular-nums">${formatWholeMoney(h.value_usd, 'USD')}</td>
+            <td style="text-align:right;" class="tabular-nums">${Number(h.expense_ratio).toFixed(2)}%</td>
+            <td style="text-align:right;" class="tabular-nums">${formatExactMoney(h.annual_fee_usd, 'USD')}</td>
+          </tr>`).join('');
+        }
+      }
+
+      // Card 3: Single-Stock Concentration
+      const conc = data.concentration || {};
+      const rsuLabelEl = document.getElementById('portfolio-include-rsu-label');
+      if (rsuLabelEl) {
+        const rsuVal = conc.unvested_rsu_value_usd || 0;
+        rsuLabelEl.textContent = rsuVal > 0
+          ? `Include unvested RSUs (${formatWholeMoney(rsuVal, 'USD')})`
+          : 'Include unvested RSUs';
+      }
+      const concListEl = document.getElementById('portfolio-concentration-list');
+      if (concListEl) {
+        const positions = conc.positions || [];
+        if (positions.length === 0) {
+          concListEl.innerHTML = '<div style="color:var(--muted); font-size:0.9rem;">No single-stock positions above threshold — mark individual stocks as Single Stock in Holdings to track concentration.</div>';
+        } else {
+          concListEl.innerHTML = positions.map(p => {
+            let badgeCls = 'portfolio-badge-ok';
+            let badgeText = 'Within Limit';
+            if (p.severity === 'high') {
+              badgeCls = 'portfolio-badge-high';
+              badgeText = 'High Alert (>20%)';
+            } else if (p.severity === 'warning') {
+              badgeCls = 'portfolio-badge-warn';
+              badgeText = 'Warning (>10%)';
+            }
+            const accts = (p.account_names || []).join(', ');
+            return `<div class="portfolio-conc-row">
+              <div>
+                <div><strong>${escapeHtml(p.label)}</strong></div>
+                <div class="portfolio-conc-meta">${escapeHtml(accts)}</div>
+              </div>
+              <div class="portfolio-conc-right">
+                <span class="tabular-nums"><strong>${formatWholeMoney(p.value_usd, 'USD')}</strong> · ${p.pct_of_portfolio.toFixed(2)}%</span>
+                <span class="portfolio-badge ${badgeCls}">${badgeText}</span>
+              </div>
+            </div>`;
+          }).join('');
+        }
+      }
+
+      // Card 4: Asset Location Matrix
+      const loc = data.asset_location || {};
+      const locRows = loc.rows || [];
+      const locTotals = loc.bucket_totals || {};
+      const locTbody = document.getElementById('portfolio-location-tbody');
+      const locTfoot = document.getElementById('portfolio-location-tfoot');
+      const fmtLocCell = (usd, pct) => {
+        if (!usd || usd <= 0) return '<span style="color:var(--muted);">—</span>';
+        return `${formatWholeMoney(usd, 'USD')}<span class="portfolio-sub-pct">${pct.toFixed(1)}%</span>`;
+      };
+      if (locTbody) {
+        if (locRows.length === 0) {
+          locTbody.innerHTML = '<tr><td colspan="5" class="empty-state">No holdings data yet.</td></tr>';
+          if (locTfoot) locTfoot.innerHTML = '';
+        } else {
+          locTbody.innerHTML = locRows.map(r => `<tr>
+            <td>${escapeHtml(r.label)}</td>
+            <td style="text-align:right;" class="tabular-nums">${fmtLocCell(r.taxable_usd, r.taxable_pct)}</td>
+            <td style="text-align:right;" class="tabular-nums">${fmtLocCell(r.tax_deferred_usd, r.tax_deferred_pct)}</td>
+            <td style="text-align:right;" class="tabular-nums">${fmtLocCell(r.roth_usd, r.roth_pct)}</td>
+            <td style="text-align:right;" class="tabular-nums"><strong>${formatWholeMoney(r.total_usd, 'USD')}</strong></td>
+          </tr>`).join('');
+          if (locTfoot) {
+            locTfoot.innerHTML = `<tr style="font-weight:700; border-top:2px solid var(--border);">
+              <td>Total</td>
+              <td style="text-align:right;" class="tabular-nums">${fmtLocCell(locTotals.taxable_usd, locTotals.taxable_pct || 0)}</td>
+              <td style="text-align:right;" class="tabular-nums">${fmtLocCell(locTotals.tax_deferred_usd, locTotals.tax_deferred_pct || 0)}</td>
+              <td style="text-align:right;" class="tabular-nums">${fmtLocCell(locTotals.roth_usd, locTotals.roth_pct || 0)}</td>
+              <td style="text-align:right;" class="tabular-nums">${formatWholeMoney(locTotals.total_usd || 0, 'USD')}</td>
+            </tr>`;
+          }
+        }
+      }
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function updateHoldingMetadata(holdingId, patch) {
+    try {
+      await apiFetch(`${API}/holdings/${holdingId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      await loadPortfolioAnalysis();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function deleteHoldingRow(holdingId, accountId) {
+    try {
+      await apiFetch(`${API}/holdings/${holdingId}`, { method: 'DELETE' });
+      showToast('Deleted holding');
+      if (accountId != null) await loadHoldings(accountId);
+      await loadPortfolioAnalysis();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  function openAddHoldingModal(accountId) {
+    const modal = document.getElementById('add-holding-modal');
+    if (!modal) return;
+    const acctSel = document.getElementById('add-holding-account');
+    const invAccounts = accounts.filter(a => INVESTMENT_TYPES.includes(a.type) && a.type !== 'real_estate');
+    const chosenId = accountId != null ? accountId : currentHoldingsAccountId;
+    if (acctSel) {
+      acctSel.innerHTML = invAccounts.map(
+        a => `<option value="${a.id}"${String(a.id) === String(chosenId) ? ' selected' : ''}>${escapeHtml(accountDisplayName(a))}</option>`
+      ).join('');
+    }
+    const form = document.getElementById('add-holding-form');
+    if (form) form.reset();
+    if (acctSel && chosenId != null) acctSel.value = String(chosenId);
+    const asOfEl = document.getElementById('add-holding-asof');
+    if (asOfEl) asOfEl.value = new Date().toISOString().slice(0, 10);
+    const hint = document.getElementById('add-holding-lookup-hint');
+    if (hint) { hint.hidden = true; hint.textContent = ''; }
+    const err = document.getElementById('add-holding-error');
+    if (err) { err.hidden = true; err.textContent = ''; }
+    modal.hidden = false;
+    const symEl = document.getElementById('add-holding-symbol');
+    if (symEl) symEl.focus();
+  }
+
+  function closeAddHoldingModal() {
+    const modal = document.getElementById('add-holding-modal');
+    if (modal) modal.hidden = true;
+  }
+
+  function scheduleHoldingSymbolLookup() {
+    if (_holdingLookupTimer) clearTimeout(_holdingLookupTimer);
+    _holdingLookupTimer = setTimeout(() => lookupHoldingSymbol(), 250);
+  }
+
+  async function lookupHoldingSymbol() {
+    const symEl = document.getElementById('add-holding-symbol');
+    const hintEl = document.getElementById('add-holding-lookup-hint');
+    if (!symEl) return;
+    const symbol = symEl.value.trim().toUpperCase();
+    if (!symbol) {
+      if (hintEl) { hintEl.hidden = true; hintEl.textContent = ''; }
+      return;
+    }
+    try {
+      const res = await apiFetch(`${API}/holdings/lookup?symbol=${encodeURIComponent(symbol)}`);
+      if (res && res.found) {
+        const descEl = document.getElementById('add-holding-description');
+        const clsEl = document.getElementById('add-holding-asset-class');
+        const erEl = document.getElementById('add-holding-er');
+        if (descEl && !descEl.value.trim()) descEl.value = res.name || '';
+        if (clsEl && !clsEl.value) clsEl.value = res.asset_class || '';
+        if (erEl && erEl.value === '' && res.expense_ratio != null) erEl.value = String(res.expense_ratio);
+        if (hintEl) {
+          hintEl.hidden = false;
+          hintEl.textContent = 'Auto-filled from built-in catalog — editable';
+        }
+      } else if (hintEl) {
+        hintEl.hidden = true;
+        hintEl.textContent = '';
+      }
+    } catch (e) { /* non-fatal */ }
+  }
+
+  function updateAddHoldingValuePreview() {
+    const shEl = document.getElementById('add-holding-shares');
+    const prEl = document.getElementById('add-holding-price');
+    const valEl = document.getElementById('add-holding-value');
+    if (!shEl || !prEl || !valEl) return;
+    const shares = Number(shEl.value);
+    const price = Number(prEl.value);
+    if (shEl.value !== '' && prEl.value !== '' && Number.isFinite(shares) && Number.isFinite(price)) {
+      valEl.placeholder = `Computed: ${(shares * price).toFixed(2)}`;
+    } else {
+      valEl.placeholder = 'Auto-calculated from Shares × Price';
+    }
+  }
+
+  async function submitAddHolding(event) {
+    event.preventDefault();
+    const errEl = document.getElementById('add-holding-error');
+    const showErr = msg => { if (errEl) { errEl.textContent = msg; errEl.hidden = false; } };
+    if (errEl) { errEl.hidden = true; errEl.textContent = ''; }
+
+    const accountId = Number(document.getElementById('add-holding-account').value);
+    const symbol = document.getElementById('add-holding-symbol').value.trim().toUpperCase();
+    if (!accountId || !symbol) {
+      showErr('Select an account and enter a ticker symbol.');
+      return;
+    }
+    const payload = { account_id: accountId, symbol };
+    const desc = document.getElementById('add-holding-description').value.trim();
+    if (desc) payload.description = desc;
+    const cls = document.getElementById('add-holding-asset-class').value;
+    if (cls !== '') payload.asset_class = cls;
+    const erRaw = document.getElementById('add-holding-er').value.trim();
+    if (erRaw !== '') payload.expense_ratio = Number(erRaw);
+    const shRaw = document.getElementById('add-holding-shares').value.trim();
+    if (shRaw !== '') payload.shares = Number(shRaw);
+    const prRaw = document.getElementById('add-holding-price').value.trim();
+    if (prRaw !== '') payload.price = Number(prRaw);
+    const valRaw = document.getElementById('add-holding-value').value.trim();
+    if (valRaw !== '') payload.value = Number(valRaw);
+    const asOfRaw = document.getElementById('add-holding-asof').value.trim();
+    if (asOfRaw) payload.as_of_date = asOfRaw;
+
+    try {
+      await apiFetch(`${API}/holdings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      closeAddHoldingModal();
+      showToast(`✅ Added ${symbol}`);
+      currentHoldingsAccountId = accountId;
+      await loadHoldings(accountId);
+      await loadPortfolioAnalysis();
+    } catch (e) {
+      showErr(e && e.message ? e.message : 'Failed to save holding.');
+    }
+  }
+
   async function loadInvestmentsTab() {
     await loadAccounts(); // refresh account list + selects
+    loadPortfolioAnalysis();
     loadEquityGrants(); // independent of the accounts table — fire and forget
     const tbody = document.getElementById('inv-accounts-tbody');
     const invAccounts = accounts.filter(a => INVESTMENT_TYPES.includes(a.type));
@@ -9685,6 +10790,7 @@
   }
 
   async function loadHoldings(accountId) {
+    currentHoldingsAccountId = accountId;
     try {
       const holdings = await apiFetch(`${API}/holdings?account_id=${accountId}`);
       const card = document.getElementById('holdings-card');
@@ -9697,7 +10803,7 @@
       if (card) card.style.display = 'block';
       wrap.style.display = 'block';
       if (holdings.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No holdings for this account.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-state">No holdings for this account.</td></tr>';
         return;
       }
       tbody.innerHTML = holdings.map(h => {
@@ -9708,14 +10814,28 @@
         const valCell = h.value == null
           ? '—'
           : formatDualNativePrimary(h.value, h.value_usd, cur);
+        const erVal = h.expense_ratio != null ? String(h.expense_ratio) : '';
         return `
         <tr>
-          <td>${escapeHtml(h.symbol)}</td>
+          <td><strong>${escapeHtml(h.symbol)}</strong></td>
           <td>${escapeHtml(h.description || '—')}</td>
-          <td>${h.shares == null ? '—' : h.shares.toLocaleString(undefined, { maximumFractionDigits: 4 })}</td>
-          <td>${priceCell}</td>
-          <td>${valCell}</td>
-          <td>${escapeHtml(h.as_of_date)}</td>
+          <td>
+            <select class="portfolio-inline-select" aria-label="Asset class for ${escapeHtml(h.symbol)}"
+                    onchange="updateHoldingMetadata(${h.id}, { asset_class: this.value || null })">
+              ${portfolioAssetClassOptionsHtml(h.asset_class)}
+            </select>
+          </td>
+          <td style="text-align:right;">
+            <input type="number" class="portfolio-inline-er tabular-nums" step="0.005" min="0" max="10"
+                   aria-label="Expense ratio for ${escapeHtml(h.symbol)}"
+                   value="${escapeHtml(erVal)}" placeholder="—"
+                   onchange="updateHoldingMetadata(${h.id}, { expense_ratio: this.value.trim() === '' ? null : Number(this.value) })">
+          </td>
+          <td style="text-align:right;" class="tabular-nums">${h.shares == null ? '—' : h.shares.toLocaleString(undefined, { maximumFractionDigits: 4 })}</td>
+          <td style="text-align:right;" class="tabular-nums">${priceCell}</td>
+          <td style="text-align:right;" class="tabular-nums">${valCell}</td>
+          <td class="tabular-nums">${escapeHtml(h.as_of_date)}</td>
+          <td><button type="button" class="btn secondary" style="padding:0.15rem 0.45rem;" title="Delete holding" aria-label="Delete ${escapeHtml(h.symbol)}" onclick="deleteHoldingRow(${h.id}, ${accountId})">×</button></td>
         </tr>
       `;
       }).join('');
@@ -10702,20 +11822,352 @@
   const fmtShort = v => formatCompactMoney(v, 'USD');
 
   let retRentalSummary = null;
+  let lifeEventsData = [];
+  let retEducation529Total = 0;
+  let editingLifeEventId = null;
+  let editingLifeEventPreset = null;
+  let pendingDeleteLifeEventId = null;
+
+  const LIFE_EVENT_TAX_LABELS = {
+    tax_free: 'Tax-free',
+    ordinary_income: 'Ordinary income',
+    capital_gains: 'Capital gains',
+  };
+
+  function getLifeEventPresetDefaults(preset) {
+    const curYear = new Date().getUTCFullYear();
+    const firstRetYear = retirementData && retirementData.summary && retirementData.summary.first_retirement_year;
+    const planEndYear = retirementData && retirementData.summary && retirementData.summary.plan_end_year;
+    const firstPerson = retirementData && retirementData.people && retirementData.people[0];
+    const age65Year = firstPerson ? firstPerson.birth_year + 65 : curYear + 10;
+    switch (preset) {
+      case 'college':
+        return {
+          name: 'College', preset: 'college', direction: 'outflow', amount: 40000,
+          shape: 'multi_year', start_year: curYear + 4, end_year: curYear + 7,
+          inflation_adjusted: true, tax_mode: 'tax_free', tax_rate_override_pct: null, use_529_first: true,
+        };
+      case 'home_sale':
+        return {
+          name: 'Home Sale', preset: 'home_sale', direction: 'inflow', amount: 400000,
+          shape: 'one_time', start_year: curYear + 5, end_year: curYear + 5,
+          inflation_adjusted: true, tax_mode: 'capital_gains', tax_rate_override_pct: null, use_529_first: false,
+        };
+      case 'inheritance':
+        return {
+          name: 'Inheritance', preset: 'inheritance', direction: 'inflow', amount: 200000,
+          shape: 'one_time', start_year: curYear + 10, end_year: curYear + 10,
+          inflation_adjusted: true, tax_mode: 'tax_free', tax_rate_override_pct: null, use_529_first: false,
+        };
+      case 'part_time_work': {
+        const start = firstRetYear ? firstRetYear + 1 : curYear + 5;
+        return {
+          name: 'Part-Time Work', preset: 'part_time_work', direction: 'inflow', amount: 30000,
+          shape: 'multi_year', start_year: start, end_year: start + 2,
+          inflation_adjusted: true, tax_mode: 'ordinary_income', tax_rate_override_pct: null, use_529_first: false,
+        };
+      }
+      case 'pension': {
+        const start = age65Year;
+        const end = planEndYear && planEndYear >= start ? planEndYear : Math.max(start, curYear + 30);
+        return {
+          name: 'Pension', preset: 'pension', direction: 'inflow', amount: 24000,
+          shape: 'multi_year', start_year: start, end_year: end,
+          inflation_adjusted: false, tax_mode: 'ordinary_income', tax_rate_override_pct: null, use_529_first: false,
+        };
+      }
+      case 'major_expense':
+        return {
+          name: 'Major Expense', preset: 'major_expense', direction: 'outflow', amount: 50000,
+          shape: 'one_time', start_year: curYear + 3, end_year: curYear + 3,
+          inflation_adjusted: true, tax_mode: 'tax_free', tax_rate_override_pct: null, use_529_first: false,
+        };
+      default:
+        return {
+          name: '', preset: null, direction: 'outflow', amount: '',
+          shape: 'one_time', start_year: curYear + 3, end_year: curYear + 3,
+          inflation_adjusted: true, tax_mode: 'tax_free', tax_rate_override_pct: null, use_529_first: false,
+        };
+    }
+  }
+
+  function updateLifeEventFormVisibility() {
+    const dir = document.getElementById('ret-le-direction').value;
+    const shape = document.getElementById('ret-le-shape').value;
+    const taxMode = document.getElementById('ret-le-tax-mode').value;
+    const isInflow = dir === 'inflow';
+    const isMulti = shape === 'multi_year';
+    document.getElementById('ret-le-amount-label').textContent = isMulti ? 'Annual amount ($/yr)' : 'Amount ($)';
+    document.getElementById('ret-le-end-year-wrap').hidden = !isMulti;
+    document.getElementById('ret-le-tax-wrap').hidden = !isInflow;
+    document.getElementById('ret-le-tax-override-wrap').hidden = !isInflow || taxMode === 'tax_free';
+    document.getElementById('ret-le-529-wrap').hidden = isInflow;
+    const hintEl = document.getElementById('ret-le-529-hint');
+    if (hintEl) {
+      hintEl.textContent = retEducation529Total > 0
+        ? `Current 529 pool: ${formatWholeMoney(retEducation529Total, 'USD')}`
+        : 'No 529 accounts linked yet.';
+    }
+  }
+
+  function openLifeEventEditor(modeOrPreset, existingId = null) {
+    const details = document.getElementById('ret-life-events-details');
+    if (details) details.open = true;
+    const errEl = document.getElementById('ret-le-form-error');
+    errEl.hidden = true;
+    errEl.textContent = '';
+
+    let src;
+    if (modeOrPreset === 'edit' && existingId != null) {
+      const ev = lifeEventsData.find(e => e.id === existingId);
+      if (!ev) return;
+      editingLifeEventId = ev.id;
+      editingLifeEventPreset = ev.preset || null;
+      src = { ...ev, shape: ev.end_year > ev.start_year ? 'multi_year' : 'one_time' };
+    } else {
+      editingLifeEventId = null;
+      src = getLifeEventPresetDefaults(modeOrPreset === 'new' ? null : modeOrPreset);
+      editingLifeEventPreset = src.preset || null;
+    }
+
+    document.getElementById('ret-le-name').value = src.name || '';
+    document.getElementById('ret-le-direction').value = src.direction || 'outflow';
+    document.getElementById('ret-le-amount').value = src.amount !== '' && src.amount != null ? src.amount : '';
+    document.getElementById('ret-le-shape').value = src.shape || 'one_time';
+    document.getElementById('ret-le-start-year').value = src.start_year;
+    document.getElementById('ret-le-end-year').value = src.end_year || src.start_year;
+    document.getElementById('ret-le-fixed-nominal').checked = src.inflation_adjusted === false;
+    document.getElementById('ret-le-tax-mode').value = src.tax_mode || 'tax_free';
+    document.getElementById('ret-le-tax-override').value = src.tax_rate_override_pct != null ? src.tax_rate_override_pct : '';
+    document.getElementById('ret-le-use-529').checked = Boolean(src.use_529_first);
+    document.getElementById('ret-le-notes').value = src.notes || '';
+    document.getElementById('ret-le-save-btn').textContent = editingLifeEventId != null ? 'Update Event' : 'Save Event';
+    document.getElementById('ret-le-editor').hidden = false;
+    updateLifeEventFormVisibility();
+    document.getElementById('ret-le-name').focus();
+  }
+
+  function closeLifeEventEditor() {
+    document.getElementById('ret-le-editor').hidden = true;
+    document.getElementById('ret-le-form-error').hidden = true;
+    editingLifeEventId = null;
+    editingLifeEventPreset = null;
+  }
+
+  function renderLifeEvents() {
+    const countBadge = document.getElementById('ret-le-count-badge');
+    const poolBadge = document.getElementById('ret-le-529-badge');
+    const emptyEl = document.getElementById('ret-le-empty');
+    const listEl = document.getElementById('ret-le-list');
+    if (!countBadge || !listEl || !emptyEl) return;
+
+    const events = Array.isArray(lifeEventsData) ? lifeEventsData : [];
+    const activeCount = events.filter(e => e.enabled).length;
+    const disabledCount = events.length - activeCount;
+    if (events.length === 0) {
+      countBadge.textContent = 'No events';
+    } else if (disabledCount > 0) {
+      countBadge.textContent = `${activeCount} active · ${disabledCount} disabled`;
+    } else {
+      countBadge.textContent = `${activeCount} active`;
+    }
+    if (poolBadge) {
+      if (retEducation529Total > 0) {
+        poolBadge.textContent = `529 pool: ${formatWholeMoney(retEducation529Total, 'USD')}`;
+        poolBadge.hidden = false;
+      } else {
+        poolBadge.hidden = true;
+      }
+    }
+
+    if (events.length === 0) {
+      emptyEl.hidden = false;
+      listEl.innerHTML = '';
+      return;
+    }
+    emptyEl.hidden = true;
+    const curYear = new Date().getUTCFullYear();
+    const planEndYear = retirementData && retirementData.summary ? retirementData.summary.plan_end_year : null;
+
+    listEl.innerHTML = events.map(ev => {
+      const isMulti = ev.end_year > ev.start_year;
+      const yearsLabel = isMulti ? `${ev.start_year}–${ev.end_year}` : `${ev.start_year}`;
+      const signed = ev.direction === 'inflow' ? ev.amount : -ev.amount;
+      const amtText = formatWholeMoney(signed, 'USD', { showPlus: ev.direction === 'inflow' }) + (isMulti ? '/yr' : '');
+      const chips = [];
+      chips.push(`<span class="ret-le-chip">${yearsLabel}</span>`);
+      chips.push(`<span class="ret-le-chip">${ev.inflation_adjusted ? "Today's $" : 'Fixed nominal'}</span>`);
+      if (ev.direction === 'inflow') {
+        const taxLabel = LIFE_EVENT_TAX_LABELS[ev.tax_mode] || ev.tax_mode;
+        const rateSuffix = ev.tax_rate_override_pct != null ? ` ${ev.tax_rate_override_pct}%` : '';
+        chips.push(`<span class="ret-le-chip">${escapeHtml(taxLabel + rateSuffix)}</span>`);
+      } else if (ev.use_529_first) {
+        chips.push('<span class="ret-le-chip ret-le-chip-529">529 first</span>');
+      }
+      if (ev.end_year <= curYear) {
+        chips.push('<span class="ret-le-chip ret-le-chip-status">Past</span>');
+      } else if (planEndYear && ev.start_year > planEndYear) {
+        chips.push('<span class="ret-le-chip ret-le-chip-status">After plan</span>');
+      }
+      const notesHtml = ev.notes ? `<span>${escapeHtml(ev.notes)}</span>` : '';
+      return `<div class="ret-le-item${ev.enabled ? '' : ' is-disabled'}" data-event-id="${ev.id}">
+        <div class="ret-le-item-main">
+          <label class="ret-le-toggle-wrap">
+            <input type="checkbox" class="ret-le-toggle" aria-label="Enable ${escapeHtml(ev.name)}" ${ev.enabled ? 'checked' : ''} onchange="toggleLifeEventEnabled(${ev.id}, this.checked)">
+          </label>
+          <div class="ret-le-item-info">
+            <div class="ret-le-item-title">${escapeHtml(ev.name)}</div>
+            <div class="ret-le-item-meta">${chips.join('')}${notesHtml}</div>
+          </div>
+        </div>
+        <div class="ret-le-item-right">
+          <span class="ret-le-amount ${ev.direction === 'inflow' ? 'is-inflow' : 'is-outflow'}">${escapeHtml(amtText)}</span>
+          <div class="ret-le-item-actions">
+            <button type="button" class="btn" onclick="openLifeEventEditor('edit', ${ev.id})">Edit</button>
+            <button type="button" class="btn" onclick="requestDeleteLifeEvent(${ev.id})">Delete</button>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  async function refreshRetirementAfterLifeEventChange() {
+    try {
+      const [events, data] = await Promise.all([
+        apiFetch('/api/retirement/life-events'),
+        apiFetch(`${API}/retirement`),
+      ]);
+      lifeEventsData = Array.isArray(events) ? events : [];
+      if (data) {
+        retEducation529Total = data.education_529_total || 0;
+        renderRetirementProjection(data);
+        loadRetirementStressTests();
+        loadRetirementScenarios();
+      }
+      renderLifeEvents();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function submitLifeEventForm(event) {
+    event.preventDefault();
+    const errEl = document.getElementById('ret-le-form-error');
+    errEl.hidden = true;
+    const name = document.getElementById('ret-le-name').value.trim();
+    const direction = document.getElementById('ret-le-direction').value;
+    const amount = parseFloat(document.getElementById('ret-le-amount').value);
+    const shape = document.getElementById('ret-le-shape').value;
+    const startYear = parseInt(document.getElementById('ret-le-start-year').value, 10);
+    const endYearRaw = document.getElementById('ret-le-end-year').value;
+    const endYear = shape === 'multi_year' ? parseInt(endYearRaw, 10) : startYear;
+    const inflationAdjusted = !document.getElementById('ret-le-fixed-nominal').checked;
+    const taxMode = direction === 'inflow' ? document.getElementById('ret-le-tax-mode').value : 'tax_free';
+    const overrideRaw = document.getElementById('ret-le-tax-override').value.trim();
+    const taxRateOverride = (direction === 'inflow' && taxMode !== 'tax_free' && overrideRaw !== '')
+      ? parseFloat(overrideRaw) : null;
+    const use529First = direction === 'outflow' ? document.getElementById('ret-le-use-529').checked : false;
+    const notes = document.getElementById('ret-le-notes').value.trim();
+
+    if (!name) {
+      errEl.textContent = 'Enter a name for this life event.';
+      errEl.hidden = false;
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      errEl.textContent = 'Amount must be greater than 0.';
+      errEl.hidden = false;
+      return;
+    }
+    if (shape === 'multi_year' && (!Number.isFinite(endYear) || endYear < startYear)) {
+      errEl.textContent = 'End year must be on or after the start year.';
+      errEl.hidden = false;
+      return;
+    }
+    const payload = {
+      name,
+      preset: editingLifeEventPreset,
+      direction,
+      amount,
+      start_year: startYear,
+      end_year: endYear,
+      inflation_adjusted: inflationAdjusted,
+      tax_mode: taxMode,
+      tax_rate_override_pct: taxRateOverride,
+      use_529_first: use529First,
+      notes,
+    };
+    try {
+      if (editingLifeEventId != null) {
+        await apiFetch(`/api/retirement/life-events/${editingLifeEventId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await apiFetch('/api/retirement/life-events', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      }
+      closeLifeEventEditor();
+      await refreshRetirementAfterLifeEventChange();
+    } catch (e) {
+      errEl.textContent = e && e.message ? e.message : 'Could not save life event.';
+      errEl.hidden = false;
+    }
+  }
+
+  async function toggleLifeEventEnabled(id, enabled) {
+    try {
+      await apiFetch(`/api/retirement/life-events/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled }),
+      });
+      await refreshRetirementAfterLifeEventChange();
+    } catch (e) {
+      await refreshRetirementAfterLifeEventChange();
+    }
+  }
+
+  function requestDeleteLifeEvent(id) {
+    const ev = lifeEventsData.find(e => e.id === id);
+    if (!ev) return;
+    pendingDeleteLifeEventId = id;
+    document.getElementById('ret-le-confirm-text').textContent = `Delete "${ev.name}"?`;
+    document.getElementById('ret-le-confirm-bar').hidden = false;
+  }
+
+  function cancelDeleteLifeEvent() {
+    pendingDeleteLifeEventId = null;
+    document.getElementById('ret-le-confirm-bar').hidden = true;
+  }
+
+  async function confirmDeleteLifeEvent() {
+    const id = pendingDeleteLifeEventId;
+    if (id == null) return;
+    try {
+      await apiFetch(`/api/retirement/life-events/${id}`, { method: 'DELETE' });
+      cancelDeleteLifeEvent();
+      if (editingLifeEventId === id) closeLifeEventEditor();
+      await refreshRetirementAfterLifeEventChange();
+    } catch (e) { /* toast already shown */ }
+  }
 
   async function loadRetirementTab() {
     loadPlanCoach();
     try {
-      const [accountsData, data, baseline, rentalSummary] = await Promise.all([
+      const [accountsData, data, baseline, rentalSummary, eventsData] = await Promise.all([
         apiFetch(`${API}/retirement/accounts`),
         apiFetch(`${API}/retirement`),
         apiFetch(`${API}/spending/baseline`),
         apiFetch('/api/retirement/rental-summary'),
+        apiFetch('/api/retirement/life-events'),
       ]);
+      lifeEventsData = Array.isArray(eventsData) ? eventsData : [];
+      retEducation529Total = (accountsData && accountsData.education_529_total) || 0;
       retRentalSummary = rentalSummary || null;
       renderSpendingBaseline(baseline);
       retirementHasLinkedAccounts = accountsData.has_linked_accounts;
       renderRetirementAccounts(accountsData, data);
+      renderLifeEvents();
       document.getElementById('ret-balance-fallback').style.display =
         retirementHasLinkedAccounts ? 'none' : 'block';
       renderPeopleForm(data ? data.people : RET_DEFAULT_PEOPLE);
@@ -10732,12 +12184,22 @@
         document.getElementById('ret-spending-pattern').value = data.spending_pattern;
         document.getElementById('ret-conv-bracket').value = String(data.roth_conversion_bracket_pct);
         document.getElementById('ret-conv-stop').value = data.roth_conversion_stop_age ?? '';
+        document.getElementById('ret-ltc-enabled').checked = Boolean(data.ltc_enabled);
+        document.getElementById('ret-ltc-annual-cost').value = data.ltc_annual_cost ?? 85000;
+        document.getElementById('ret-ltc-duration-years').value = data.ltc_duration_years ?? 2;
+        updateLtcInputs();
         renderRetirementRentalPanel(retRentalSummary || data.rental_income_summary, data);
         renderRetirementProjection(data);
         loadRetirementSolver();
         loadRetirementStressTests();
         loadRetirementScenarios();
       } else {
+        document.getElementById('ret-ltc-enabled').checked = false;
+        document.getElementById('ret-ltc-annual-cost').value = 85000;
+        document.getElementById('ret-ltc-duration-years').value = 2;
+        updateLtcInputs();
+        document.getElementById('ret-lifetime-healthcare').textContent = '—';
+        document.getElementById('ret-lifetime-healthcare-sub').textContent = '';
         renderRetirementRentalPanel(retRentalSummary, null);
         retirementData = null;
         renderRetirementIncomeTaxChart(null);
@@ -10777,6 +12239,12 @@
     document.getElementById('ret-conv-stop-wrap').style.display = strategy === 'none' ? 'none' : '';
   }
 
+  function updateLtcInputs() {
+    const enabled = Boolean(document.getElementById('ret-ltc-enabled').checked);
+    document.getElementById('ret-ltc-fields-wrap').classList.toggle('ret-ltc-fields-dim', !enabled);
+  }
+
+  const DEFAULT_MEDICARE_MONTHLY = 500;
   const PERSON_FIELDS = [
     ['birth_year', 'Birth year', 1],
     ['retirement_age', 'Retire at (age)', 1],
@@ -10787,14 +12255,16 @@
     ['ss_claim_age', 'SS claim age (62–70)', 1],
     ['ss_monthly_benefit', 'SS $/mo at that age (ssa.gov)', 1],
     ['pre_medicare_health_monthly', 'Health insurance $/mo until 65', 1],
+    ['medicare_monthly', 'Post-65 Medicare ($/mo)', 1],
   ];
 
   function renderPeopleForm(people) {
     const el = document.getElementById('ret-people');
     const field = (i, p, [key, label, step]) => {
-      const v = p[key] ?? (key === 'life_expectancy' ? 95 : '');
+      const v = p[key] ?? (key === 'life_expectancy' ? 95 : key === 'medicare_monthly' ? DEFAULT_MEDICARE_MONTHLY : '');
+      const extra = key === 'medicare_monthly' ? ' min="0" placeholder="500"' : '';
       return `<div><label for="ret-p${i}-${key}">${label}</label>
-        <input type="number" id="ret-p${i}-${key}" step="${step}" value="${v}"></div>`;
+        <input type="number" id="ret-p${i}-${key}" step="${step}" value="${v}"${extra}></div>`;
     };
     el.innerHTML = people.map((p, i) => {
       const meta = p.current_age == null ? '' :
@@ -10824,7 +12294,24 @@
       contrib_roth_monthly: p.contrib_roth_monthly ?? 0,
       contrib_taxable_monthly: p.contrib_taxable_monthly ?? 0,
       pre_medicare_health_monthly: p.pre_medicare_health_monthly ?? 0,
+      medicare_monthly: p.medicare_monthly ?? 0,
     }));
+  }
+
+  function applyDefaultMedicareBaseline() {
+    let updated = 0;
+    document.querySelectorAll('#ret-people .ret-person').forEach((_, i) => {
+      const input = document.getElementById(`ret-p${i}-medicare_monthly`);
+      if (!input) return;
+      const cur = input.value === '' ? 0 : Number(input.value);
+      if (!cur) {
+        input.value = String(DEFAULT_MEDICARE_MONTHLY);
+        updated++;
+      }
+    });
+    if (typeof showToast === 'function' && updated > 0) {
+      showToast('Post-65 Medicare set to $500/mo — click Save & Project to apply');
+    }
   }
 
   // Today's spending from transactions, offered as the retirement spending goal.
@@ -11084,6 +12571,13 @@
         ${vests.map(v => `${fmtShort(v.value)} in ${v.year}`).join(', ')} — added to the brokerage in the
         projection after ${plan.rsu_vest_tax_rate_pct}% tax at vest.
       </div>`;
+    const pool529 = accountsData.education_529_total || 0;
+    const pool529Line = pool529 > 0
+      ? `<div style="margin-top:0.5rem; color:var(--muted); font-size:0.9rem;">
+          529 education savings pool: <strong style="font-variant-numeric:tabular-nums;">${formatWholeMoney(pool529, 'USD')}</strong>
+          — available tax-free for 529-eligible life events and tracked separately from the retirement portfolio.
+        </div>`
+      : '';
     listEl.innerHTML = `
       <h3 style="margin-bottom:0.25rem;">Pre-Tax (401k/IRA)</h3>
       ${rmdNotice}
@@ -11093,7 +12587,7 @@
       <div style="margin-top:1rem; color:var(--muted); font-size:0.9rem;">
         Taxable investable assets (brokerage — retirement-relevant, not tax-advantaged):
         <strong>${fmt0(accountsData.taxable_investable_total)}</strong>
-      </div>${rsuLine}`;
+      </div>${pool529Line}${rsuLine}`;
   }
 
   // Chart.js plugin: labeled vertical lines at chosen x indices.
@@ -11157,6 +12651,38 @@
       rsuMarkers++;
     });
 
+    // Life event markers come strictly from projection rows i >= 1 so disabled,
+    // past, and post-plan events never appear.
+    const flowScale = i => nominal ? 1 : 1 / Math.pow(infl, Math.max(0, i - 1));
+    const lifeEventGroups = new Map();
+    projection.forEach((p, i) => {
+      if (i === 0 || !Array.isArray(p.life_events)) return;
+      p.life_events.forEach(ev => {
+        if (!lifeEventGroups.has(ev.id)) {
+          lifeEventGroups.set(ev.id, { ev, firstIdx: i, activeYears: 1 });
+        } else {
+          lifeEventGroups.get(ev.id).activeYears++;
+        }
+      });
+    });
+    let lifeEventMarkers = 0;
+    lifeEventGroups.forEach(({ ev, firstIdx, activeYears }) => {
+      const displayAmt = (ev.direction === 'inflow' ? ev.net_amount : -ev.gross_amount) * flowScale(firstIdx);
+      const signedCompact = formatCompactMoney(displayAmt, 'USD', { showPlus: true });
+      const shortName = ev.name.length > 20 ? `${ev.name.slice(0, 19)}…` : ev.name;
+      const savedEv = (data.life_events || []).find(e => e.id === ev.id);
+      const isMulti = savedEv ? savedEv.end_year > savedEv.start_year : activeYears > 1;
+      const label = isMulti
+        ? `${shortName} ${signedCompact}/yr (${activeYears}y)`
+        : `${shortName} ${signedCompact}`;
+      markers.push({
+        index: firstIdx,
+        label,
+        color: ev.direction === 'inflow' ? '#ffd60a' : '#ff9f0a',
+      });
+      lifeEventMarkers++;
+    });
+
     const stacked = (label, key, color) => ({
       label, data: projection.map((p, i) => p[key] * scale(i)),
       borderColor: color, backgroundColor: color + '55', fill: true, tension: 0.25,
@@ -11201,7 +12727,8 @@
     document.getElementById('ret-chart-note').textContent =
       `Ages shown as ${names}. ${nominal ? 'Nominal dollars.' : `Today's dollars (${data.inflation_pct}% inflation).`}` +
       (mc ? ` Dashed lines: median and 10th-percentile outcome of ${mc.runs.toLocaleString()} simulated markets.` : '') +
-      (rsuMarkers ? ' RSU markers show the amount added to the brokerage after tax at vest.' : '');
+      (rsuMarkers ? ' RSU markers show the amount added to the brokerage after tax at vest.' : '') +
+      (lifeEventMarkers ? ' Life event markers show after-tax inflows (+) and outflows (-).' : '');
 
     renderRetirementYearTable(data);
     renderRetirementIncomeTaxChart(data);
@@ -11357,9 +12884,13 @@
       order: 2,
     });
     const hasRentalIncome = allRows.some(r => (r.rental_income || 0) > 0);
+    const hasLifeEventInflows = allRows.some(r => (r.life_event_inflow || 0) > 0);
+    const has529Withdrawals = allRows.some(r => (r.withdrawal_529 || 0) > 0);
     const datasets = [
       spendableBar('Social Security', '#64d2ff', r => r.ss_income),
       ...(hasRentalIncome ? [spendableBar('Net rental income', '#ffd60a', r => r.rental_income || 0)] : []),
+      ...(hasLifeEventInflows ? [spendableBar('Life event inflows', '#30d158', r => r.life_event_inflow || 0)] : []),
+      ...(has529Withdrawals ? [spendableBar('529 withdrawals', '#5e5ce6', r => r.withdrawal_529 || 0)] : []),
       spendableBar('Other income / RSUs', '#1abc9c', r => r.other_income + r.rsu_vest_after_tax),
       spendableBar('RMDs', '#9b59b6', r => r.rmd),
       spendableBar('Taxable withdrawals', '#3498db', r => r.withdrawal_taxable),
@@ -11383,6 +12914,21 @@
         order: 2,
       });
     }
+
+    datasets.push({
+      type: 'line',
+      label: 'Healthcare',
+      data: rows.map(r => nominal ? r.healthcare : r.healthcare_real),
+      borderColor: '#ff6b81',
+      backgroundColor: 'rgba(255, 107, 129, 0.14)',
+      borderWidth: 2,
+      fill: true,
+      tension: 0.15,
+      pointRadius: 0,
+      pointHoverRadius: 4,
+      stack: 'healthcare',
+      order: 1,
+    });
 
     datasets.push({
       type: 'line',
@@ -11444,6 +12990,8 @@
                   const sources = [
                     ['Social Security', r.ss_income],
                     ['Net rental income', r.rental_income || 0],
+                    ['Life event inflows', r.life_event_inflow || 0],
+                    ['529 withdrawals', r.withdrawal_529 || 0],
                     ['Other income', r.other_income],
                     ['RSUs (after tax)', r.rsu_vest_after_tax],
                     ['RMDs', r.rmd],
@@ -11458,7 +13006,19 @@
                   lines.push(`Total spendable income: ${fmt0(spendable)}`);
                   lines.push(`Total outflow: ${fmt0(outflow)}`);
                   if (r.living_spending * s >= 0.5) lines.push(`  Living spending: ${fmt0(r.living_spending * s)}`);
-                  if (r.healthcare * s >= 0.5) lines.push(`  Healthcare: ${fmt0(r.healthcare * s)}`);
+                  if ((r.life_event_outflow || 0) * s >= 0.5) lines.push(`  Life event outflows: ${fmt0(r.life_event_outflow * s)}`);
+                  if (r.healthcare * s >= 0.5) {
+                    lines.push(`  Healthcare: ${fmt0(r.healthcare * s)}`);
+                    if ((r.healthcare_pre_medicare || 0) * s >= 0.5) {
+                      lines.push(`    Pre-Medicare: ${fmt0(r.healthcare_pre_medicare * s)}`);
+                    }
+                    if ((r.healthcare_medicare || 0) * s >= 0.5) {
+                      lines.push(`    Medicare (65+): ${fmt0(r.healthcare_medicare * s)}`);
+                    }
+                    if ((r.healthcare_ltc || 0) * s >= 0.5) {
+                      lines.push(`    Long-term care: ${fmt0(r.healthcare_ltc * s)}`);
+                    }
+                  }
                   if (r.taxes * s >= 0.5) {
                     const bracket = r.phase === 'drawdown' && r.federal_marginal_rate > 0
                       ? ` (${r.federal_marginal_rate}% bracket)` : '';
@@ -11489,7 +13049,7 @@
       `Ages shown as ${names}.`,
       nominal ? 'Nominal dollars.' : `Today's dollars (${data.inflation_pct}% inflation).`,
       retIncomeRange === 'retirement' ? 'Retirement years only.' : 'All plan years.',
-      'Bars show spendable cash inflows by source; white line shows total outflow (living spending, healthcare, taxes, and penalties).',
+      'Bars show spendable cash inflows by source; white line shows total outflow (living spending, healthcare, taxes, and penalties); coral line shows healthcare.',
     ];
     if (hasAccumulation) {
       noteParts.push('Pre-retirement salaries and working-year living expenses are not modeled.');
@@ -11607,6 +13167,21 @@
       set('ret-at-retirement', fmtShort(data.current_balance));
       set('ret-at-retirement-sub', 'already retired');
     }
+    const hcEl = document.getElementById('ret-lifetime-healthcare');
+    if (!s.drawdown_configured) {
+      hcEl.textContent = '—';
+      hcEl.removeAttribute('title');
+      set('ret-lifetime-healthcare-sub', 'Needs a spending goal');
+    } else {
+      const totalHc = s.lifetime_healthcare_real || 0;
+      hcEl.textContent = fmtShort(totalHc);
+      hcEl.title = fmt0(totalHc);
+      const parts = [];
+      if ((s.lifetime_pre_medicare_real || 0) >= 0.5) parts.push(`Pre-65 ${fmtShort(s.lifetime_pre_medicare_real)}`);
+      if ((s.lifetime_medicare_real || 0) >= 0.5) parts.push(`Medicare ${fmtShort(s.lifetime_medicare_real)}`);
+      if ((s.lifetime_ltc_real || 0) >= 0.5) parts.push(`LTC ${fmtShort(s.lifetime_ltc_real)}`);
+      set('ret-lifetime-healthcare-sub', parts.length ? parts.join(' · ') : 'No healthcare costs modeled');
+    }
   }
 
   function renderRetirementWarnings(data) {
@@ -11634,6 +13209,14 @@
     data.people.filter(p => p.retirement_age < 64 && !p.pre_medicare_health_monthly).forEach(p => warnings.push(
       `${p.name} retires before Medicare at 65 but has no health insurance cost entered — ` +
       `unsubsidized coverage for someone in their late 50s or early 60s is often $1,000–1,500 a month.`));
+    const missingMedicare = data.people.filter(p => p.life_expectancy >= 65 && !p.medicare_monthly);
+    if (missingMedicare.length) {
+      const who = missingMedicare.map(p => p.name).join(', ');
+      warnings.push(
+        `Post-65 Medicare is currently $0/mo for ${who} (2026 baseline is ~$500/mo per person for Part B + Part D + Medigap + out-of-pocket).` +
+        `<div><button type="button" class="btn secondary ret-quick-btn" onclick="applyDefaultMedicareBaseline()">Apply $500/mo Medicare baseline</button></div>`
+      );
+    }
     if (!data.people.some(p => p.ss_claim_age && p.ss_monthly_benefit)) warnings.push(
       'No Social Security entered — add each person\'s estimate from their ssa.gov statement.');
     document.getElementById('ret-warnings').innerHTML =
@@ -11644,6 +13227,15 @@
     // Compact amounts so all columns fit; hover shows the exact figure.
     const compact = v => formatCompactMoney(v, 'USD');
     const cell = v => v ? `<span title="${fmt0(v)}">${compact(v)}</span>` : '<span style="color:var(--muted);">—</span>';
+    const healthCell = p => {
+      if (!p.healthcare) return '<span style="color:var(--muted);">—</span>';
+      const parts = [];
+      if (p.healthcare_pre_medicare) parts.push(`Pre-65: ${fmt0(p.healthcare_pre_medicare)}`);
+      if (p.healthcare_medicare) parts.push(`Medicare: ${fmt0(p.healthcare_medicare)}`);
+      if (p.healthcare_ltc) parts.push(`LTC: ${fmt0(p.healthcare_ltc)}`);
+      const title = parts.length ? `${fmt0(p.healthcare)} (${parts.join('; ')})` : fmt0(p.healthcare);
+      return `<span title="${escapeHtml(title)}">${compact(p.healthcare)}</span>`;
+    };
     let drawdownSeen = false;
     document.getElementById('ret-year-tbody').innerHTML = data.projection.slice(1).map(p => {
       const classes = [];
@@ -11653,11 +13245,20 @@
       const note = f => f === 'shortfall' ? `<span style="color:var(--bad);">⚠️ short ${compact(p.shortfall)}</span>`
         : f.startsWith('RSUs vest') ? `<span style="color:var(--muted);">RSUs vest ${compact(p.rsu_vest)}</span>`
         : f.startsWith('Guardrail') ? `<span style="color:#f39c12;">${f.replace('Guardrail: spending cut', 'Guardrail -')}</span>`
+        : f.startsWith('LTC:') ? `<span style="color:#ff9f0a;">${escapeHtml(f)}</span>`
         : `<span style="color:var(--bad);">${f.replace(': 10% early-withdrawal penalty', ': 10% penalty')}</span>`;
-      const notes = p.flags.map(note).join('; ');
+      const flagNotes = p.flags.map(note);
+      const leNotes = (p.life_events || []).map(ev => {
+        const signed = ev.direction === 'inflow' ? ev.net_amount : -ev.gross_amount;
+        const amt = formatCompactMoney(signed, 'USD', { showPlus: ev.direction === 'inflow' });
+        const wdNote = ev.withdrawal_529 > 0 ? ` (529: ${compact(ev.withdrawal_529)})` : '';
+        const color = ev.direction === 'inflow' ? '#ffd60a' : '#ff9f0a';
+        return `<span style="color:${color};">${escapeHtml(ev.name)} ${escapeHtml(amt)}${escapeHtml(wdNote)}</span>`;
+      });
+      const notes = flagNotes.concat(leNotes).join('; ');
       return `<tr class="${classes.join(' ')}">
         <td>${p.year}</td><td>${rowAges(data, p).join('/')}</td>
-        <td>${cell(p.need)}</td><td>${cell(p.healthcare)}</td><td>${cell(p.ss_income + p.other_income)}</td><td>${cell(p.rental_income)}</td><td>${cell(p.rmd)}</td>
+        <td>${cell(p.living_spending)}</td><td>${healthCell(p)}</td><td>${cell(p.ss_income + p.other_income)}</td><td>${cell(p.rental_income)}</td><td>${cell(p.rmd)}</td>
         <td>${cell(p.roth_conversion)}</td><td>${cell(p.withdrawal_taxable)}</td><td>${cell(p.withdrawal_pretax)}</td><td>${cell(p.withdrawal_roth)}</td>
         <td>${cell(p.taxes + p.penalties)}</td><td>${p.phase === 'drawdown' ? `${p.federal_marginal_rate}%` : cell(0)}</td><td>${cell(p.balance_real)}</td>
         <td>${notes}</td></tr>`;
@@ -11667,6 +13268,8 @@
   function setRetirementStressEmpty(message) {
     document.getElementById('ret-stress-content').hidden = true;
     document.getElementById('ret-stress-subtitle').textContent = '';
+    const ltcCard = document.getElementById('ret-stress-ltc-card');
+    if (ltcCard) ltcCard.hidden = true;
     const emptyEl = document.getElementById('ret-stress-empty');
     emptyEl.textContent = message;
     emptyEl.hidden = false;
@@ -12234,6 +13837,7 @@
         renderPeopleForm(data.people);
         updateConversionInputs();
         renderRetirementProjection(data);
+        loadRetirementSolver();
         loadRetirementStressTests();
         loadRetirementScenarios();
         const accountsData = await apiFetch(`${API}/retirement/accounts`);
@@ -12317,12 +13921,13 @@
       setRetirementStressEmpty('Set a monthly retirement spending goal above and save to run stress tests.');
       return;
     }
-    const existing = data.scenarios.find(s => s.id === selectedStressScenarioId);
+    const allScenarios = [...data.scenarios, ...(data.ltc_scenario ? [data.ltc_scenario] : [])];
+    const existing = allScenarios.find(s => s.id === selectedStressScenarioId);
     if (!existing) {
       const y1 = data.scenarios.find(s => s.id === 'year1_crash');
       selectedStressScenarioId = y1 ? y1.id : data.scenarios[0].id;
     }
-    const selected = data.scenarios.find(s => s.id === selectedStressScenarioId);
+    const selected = allScenarios.find(s => s.id === selectedStressScenarioId);
 
     const subtitleEl = document.getElementById('ret-stress-subtitle');
     const baseNote = "Click any scenario row to overlay its balance trajectory against the Base Plan in today's dollars.";
@@ -12367,6 +13972,43 @@
     }).join('');
 
     document.getElementById('ret-stress-tbody').innerHTML = baseRowHtml + scenarioRowsHtml;
+
+    const ltcCard = document.getElementById('ret-stress-ltc-card');
+    if (data.ltc_scenario) {
+      const ls = data.ltc_scenario;
+      const isSelected = ls.id === selectedStressScenarioId;
+      const ltcAgesText = ls.depletion_ages ? formatStressAgesText(ls.depletion_ages, data, false) : '';
+      const ltcStatusHtml = ls.status === 'shortfall'
+        ? `<div class="ret-stress-status-shortfall">Shortfall ${ls.depletion_year}</div>${ltcAgesText ? `<div class="ret-stress-sub">${escapeHtml(ltcAgesText)}</div>` : ''}`
+        : `<div class="ret-stress-status-funded">Funded through ${ls.plan_end_year}</div>`;
+      const ltcMcText = ls.mc_success_pct == null ? '—' : `${ls.mc_success_pct.toFixed(1)}%`;
+      const pillHtml = data.ltc_in_base_plan
+        ? '<span class="ret-stress-ltc-pill included">Already included in Base Plan</span>'
+        : '<span class="ret-stress-ltc-pill">Base Plan LTC: Off</span>';
+      ltcCard.setAttribute('role', 'button');
+      ltcCard.setAttribute('tabindex', '0');
+      ltcCard.setAttribute('data-scenario-id', 'ltc_shock');
+      ltcCard.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      ltcCard.onclick = () => selectRetirementStressScenario('ltc_shock');
+      ltcCard.onkeydown = event => onStressRowKeydown(event, 'ltc_shock');
+      ltcCard.innerHTML = `
+        <div class="ret-stress-ltc-header">
+          <strong>🏥 LTC Stress Test — ${escapeHtml(ls.name)}</strong>
+          ${pillHtml}
+        </div>
+        <div class="ret-stress-sub" style="margin-top:0.25rem;">${escapeHtml(ls.description)}</div>
+        <div class="ret-stress-ltc-metrics">
+          <div><div class="ret-stress-ltc-metric-label">Status / Shortfall Age</div><div class="ret-stress-ltc-metric-val">${ltcStatusHtml}${formatGuardrailBadge(ls.guardrail_years)}</div></div>
+          <div><div class="ret-stress-ltc-metric-label">Ending Balance (today's $)</div><div class="ret-stress-ltc-metric-val">${fmt0(ls.ending_balance_real)}</div></div>
+          <div><div class="ret-stress-ltc-metric-label">MC Success %</div><div class="ret-stress-ltc-metric-val">${ltcMcText}</div></div>
+          <div><div class="ret-stress-ltc-metric-label">Delta vs. Base Plan</div><div class="ret-stress-ltc-metric-val">${formatStressDelta(ls.ending_balance_delta_real, ls.mc_success_delta_pct)}</div></div>
+        </div>`;
+      ltcCard.hidden = false;
+    } else {
+      ltcCard.hidden = true;
+      ltcCard.innerHTML = '';
+    }
+
     renderRetirementStressChart(data, selected);
   }
 
@@ -12376,7 +14018,10 @@
     document.querySelectorAll('#ret-stress-tbody .ret-stress-row').forEach(tr => {
       tr.setAttribute('aria-selected', tr.getAttribute('data-scenario-id') === scenarioId ? 'true' : 'false');
     });
-    const selected = stressTestsData.scenarios.find(s => s.id === scenarioId);
+    const ltcCard = document.getElementById('ret-stress-ltc-card');
+    if (ltcCard) ltcCard.setAttribute('aria-selected', scenarioId === 'ltc_shock' ? 'true' : 'false');
+    const allScenarios = [...stressTestsData.scenarios, ...(stressTestsData.ltc_scenario ? [stressTestsData.ltc_scenario] : [])];
+    const selected = allScenarios.find(s => s.id === scenarioId);
     renderRetirementStressChart(stressTestsData, selected);
   }
 
@@ -12937,6 +14582,9 @@
       rental_income_growth_pct: rentalGrowthRaw === '' ? null : parseFloat(rentalGrowthRaw),
       rental_taxable_pct: rentalTaxableRaw === '' ? 100 : parseFloat(rentalTaxableRaw),
       rental_income_end_age: rentalEndAgeRaw === '' ? null : parseInt(rentalEndAgeRaw),
+      ltc_enabled: Boolean(document.getElementById('ret-ltc-enabled').checked),
+      ltc_annual_cost: num('ret-ltc-annual-cost'),
+      ltc_duration_years: parseInt(document.getElementById('ret-ltc-duration-years').value),
       people: readPeopleForm(),
     };
     if (!retirementHasLinkedAccounts) payload.current_balance = num('ret-balance');
@@ -12944,7 +14592,7 @@
     const optional = ['people', 'retirement_spending_monthly', 'roth_conversion_stop_age',
       'roth_conversion_strategy', 'withdrawal_order', 'spending_pattern',
       'include_rental_income', 'rental_income_source', 'rental_income_growth_pct',
-      'rental_income_end_age'];
+      'rental_income_end_age', 'ltc_enabled'];
     const scalars = Object.entries(payload).filter(([k]) => !optional.includes(k));
     const badPerson = payload.people.find(p => p.retirement_age == null);
     if (scalars.some(([, v]) => isNaN(v)) || !payload.people.length || badPerson) {
@@ -12967,6 +14615,7 @@
       if (data.rental_income_summary) renderRetirementRentalPanel(data.rental_income_summary, data);
       renderRetirementProjection(data);
       loadRetirementSolver();
+      renderLifeEvents();
       loadRetirementStressTests();
       loadRetirementScenarios();
       const accountsData = await apiFetch(`${API}/retirement/accounts`);
@@ -13700,6 +15349,42 @@
         ['Roth conversion stop age', stopAgeText],
       ];
 
+      const enabledLifeEvents = (report.retirement.life_events || []).filter(e => e.enabled);
+      const lifeEventsReportHtml = enabledLifeEvents.length ? `
+        <h4>Life Events</h4>
+        <div class="report-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th><th>Years</th><th class="report-num">Amount</th><th>Basis</th><th>Tax / Routing</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${enabledLifeEvents.map(ev => {
+                const isMulti = ev.end_year > ev.start_year;
+                const yrs = isMulti ? `${ev.start_year}–${ev.end_year}` : `${ev.start_year}`;
+                const signed = ev.direction === 'inflow' ? ev.amount : -ev.amount;
+                const amt = formatWholeMoney(signed, 'USD', { showPlus: ev.direction === 'inflow' }) + (isMulti ? '/yr' : '');
+                const basis = ev.inflation_adjusted ? "Today's $" : 'Fixed nominal';
+                let routing = '—';
+                if (ev.direction === 'inflow') {
+                  routing = (LIFE_EVENT_TAX_LABELS[ev.tax_mode] || ev.tax_mode)
+                    + (ev.tax_rate_override_pct != null ? ` (${ev.tax_rate_override_pct}%)` : '');
+                } else {
+                  routing = ev.use_529_first ? '529 first' : 'Normal drawdown';
+                }
+                return `<tr>
+                  <td>${escapeHtml(ev.name)}</td>
+                  <td>${escapeHtml(yrs)}</td>
+                  <td class="report-num" style="font-variant-numeric:tabular-nums;">${escapeHtml(amt)}</td>
+                  <td>${escapeHtml(basis)}</td>
+                  <td>${escapeHtml(routing)}</td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>` : '';
+
       assumptionsSectionHtml = `
         <h4>Household Members</h4>
         <div class="report-table-wrap">
@@ -13723,7 +15408,7 @@
               ${assumptionRows.map(([k, v]) => `<tr><td>${escapeHtml(k)}</td><td>${escapeHtml(v)}</td></tr>`).join('')}
             </tbody>
           </table>
-        </div>`;
+        </div>${lifeEventsReportHtml}`;
     }
 
     view.innerHTML = `
@@ -13945,6 +15630,18 @@
       document.getElementById('tx-export-btn').addEventListener('click', exportTransactionsCsv);
       document.getElementById('tx-rules-btn').addEventListener('click', openCategoryRulesModal);
       document.getElementById('rules-close-btn').addEventListener('click', closeCategoryRulesModal);
+      const addHoldingModalEl = document.getElementById('add-holding-modal');
+      if (addHoldingModalEl) {
+        addHoldingModalEl.addEventListener('click', e => {
+          if (e.target.id === 'add-holding-modal') closeAddHoldingModal();
+        });
+      }
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+          const hm = document.getElementById('add-holding-modal');
+          if (hm && !hm.hidden) closeAddHoldingModal();
+        }
+      });
       document.getElementById('category-rules-modal').addEventListener('click', e => {
         if (e.target === e.currentTarget) closeCategoryRulesModal();
       });

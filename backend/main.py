@@ -34,7 +34,15 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 
 import backend.database as database
 from backend.auth import authenticate, create_session, delete_session, get_session_user
-from backend.database import init_db
+from backend.database import (
+    ASSET_CLASS_LABELS,
+    ASSET_CLASS_ORDER,
+    BUILTIN_FUND_METADATA,
+    UNCLASSIFIED_ASSET_CLASS,
+    UNCLASSIFIED_LABEL,
+    init_db,
+    lookup_fund_metadata,
+)
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -349,10 +357,85 @@ class HoldingOut(BaseModel):
     value: Optional[float] = None
     as_of_date: str
     import_batch_id: Optional[str] = None
+    asset_class: Optional[str] = None
+    expense_ratio: Optional[float] = None
     currency: str = "USD"
     fx_rate_to_usd: float = 1.0
     price_usd: Optional[float] = None
     value_usd: Optional[float] = None
+
+
+def _validate_asset_class(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if cleaned not in ASSET_CLASS_LABELS:
+        raise ValueError(
+            f"Invalid asset_class {value!r}; expected one of {', '.join(ASSET_CLASS_ORDER)}"
+        )
+    return cleaned
+
+
+class HoldingIn(BaseModel):
+    account_id: int
+    symbol: str
+    description: Optional[str] = None
+    shares: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    price: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    value: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    as_of_date: Optional[str] = None
+    asset_class: Optional[str] = None
+    expense_ratio: Optional[float] = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
+
+    @field_validator("symbol")
+    @classmethod
+    def _clean_symbol(cls, v: str) -> str:
+        cleaned = v.strip().upper()
+        if not cleaned:
+            raise ValueError("symbol must not be blank")
+        return cleaned
+
+    @field_validator("asset_class")
+    @classmethod
+    def _check_asset_class(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_asset_class(v)
+
+
+class HoldingPatch(BaseModel):
+    description: Optional[str] = None
+    shares: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    price: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    value: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    as_of_date: Optional[str] = None
+    asset_class: Optional[str] = None
+    expense_ratio: Optional[float] = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
+
+    @field_validator("asset_class")
+    @classmethod
+    def _check_asset_class(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_asset_class(v)
+
+
+class PortfolioTargetsIn(BaseModel):
+    targets: dict[str, float]
+
+    @field_validator("targets")
+    @classmethod
+    def _validate_targets(cls, v: dict[str, float]) -> dict[str, float]:
+        cleaned: dict[str, float] = {}
+        for key, pct in v.items():
+            if key not in ASSET_CLASS_LABELS:
+                raise ValueError(
+                    f"Invalid asset_class {key!r}; expected one of {', '.join(ASSET_CLASS_ORDER)}"
+                )
+            if not math.isfinite(pct) or pct < 0.0 or pct > 100.0:
+                raise ValueError(f"Target percentage for {key!r} must be between 0 and 100")
+            cleaned[key] = float(pct)
+        if cleaned and any(val > 0.0 for val in cleaned.values()):
+            total = sum(cleaned.values())
+            if abs(total - 100.0) > 0.01:
+                raise ValueError(f"Target allocation must sum to 100% (got {round(total, 4)}%)")
+        return cleaned
 
 
 class BudgetIn(BaseModel):
@@ -516,6 +599,9 @@ class RetirementPersonIn(BaseModel):
     pre_medicare_health_monthly: float = Field(
         0.0, description="Today's dollars: health insurance from retirement until Medicare at 65"
     )
+    medicare_monthly: float = Field(
+        0.0, description="Today's dollars: post-65 Medicare premiums + out-of-pocket per month"
+    )
 
 
 class RetirementPersonOut(RetirementPersonIn):
@@ -600,6 +686,18 @@ class RetirementAssumptionsIn(BaseModel):
         None,
         description="Stop net rental income starting the year people[0] reaches this age.",
     )
+    ltc_enabled: bool = Field(
+        False,
+        description="Include late-life long-term care costs in the Base Plan.",
+    )
+    ltc_annual_cost: float = Field(
+        85000.0,
+        description="Today's dollars: annual LTC cost per person.",
+    )
+    ltc_duration_years: int = Field(
+        2,
+        description="Number of final years of each person's life expectancy with LTC costs (1–10).",
+    )
     people: list[RetirementPersonIn] = Field(..., min_length=1)
 
 
@@ -650,6 +748,17 @@ class RetirementRentalSummaryOut(BaseModel):
     warnings: list[str] = []
 
 
+class RetirementProjectionLifeEvent(BaseModel):
+    id: int
+    name: str
+    preset: Optional[str] = None
+    direction: Literal["inflow", "outflow"]
+    gross_amount: float
+    net_amount: float
+    tax: float = 0.0
+    withdrawal_529: float = 0.0
+
+
 class RetirementProjectionYear(BaseModel):
     year: int
     age: int  # first person's age (kept for single-age chart labels)
@@ -667,6 +776,10 @@ class RetirementProjectionYear(BaseModel):
     contributions: float = 0.0
     need: float = 0.0
     healthcare: float = 0.0
+    healthcare_pre_medicare: float = 0.0
+    healthcare_medicare: float = 0.0
+    healthcare_ltc: float = 0.0
+    healthcare_real: float = 0.0
     ss_income: float = 0.0
     other_income: float = 0.0
     rental_income: float = 0.0
@@ -688,6 +801,11 @@ class RetirementProjectionYear(BaseModel):
     total_outflow: float = 0.0
     total_spendable_income_real: float = 0.0
     total_outflow_real: float = 0.0
+    life_event_inflow: float = 0.0
+    life_event_outflow: float = 0.0
+    withdrawal_529: float = 0.0
+    education_529_balance: float = 0.0
+    life_events: list[RetirementProjectionLifeEvent] = []
     flags: list[str] = []
 
 
@@ -704,6 +822,10 @@ class RetirementSummary(BaseModel):
     first_penalty_year: Optional[int] = None
     income_coverage_pct: Optional[float] = None
     lifetime_taxes_real: float
+    lifetime_healthcare_real: float
+    lifetime_pre_medicare_real: float
+    lifetime_medicare_real: float
+    lifetime_ltc_real: float
     total_rmds_real: float
     peak_rmd_real: float
     total_roth_conversions_real: float
@@ -736,6 +858,72 @@ class SpendingPatternResult(BaseModel):
     success_pct: float
 
 
+LIFE_EVENT_PRESETS = {
+    "college",
+    "home_sale",
+    "inheritance",
+    "part_time_work",
+    "pension",
+    "major_expense",
+}
+LIFE_EVENT_DIRECTIONS = {"inflow", "outflow"}
+LIFE_EVENT_TAX_MODES = {"tax_free", "ordinary_income", "capital_gains"}
+
+LifeEventPreset = Literal[
+    "college", "home_sale", "inheritance", "part_time_work", "pension", "major_expense"
+]
+LifeEventDirection = Literal["inflow", "outflow"]
+LifeEventTaxMode = Literal["tax_free", "ordinary_income", "capital_gains"]
+
+
+class RetirementLifeEventIn(BaseModel):
+    name: str
+    preset: Optional[LifeEventPreset] = None
+    direction: LifeEventDirection
+    amount: float
+    start_year: int
+    end_year: Optional[int] = None
+    inflation_adjusted: bool = True
+    tax_mode: LifeEventTaxMode = "tax_free"
+    tax_rate_override_pct: Optional[float] = None
+    use_529_first: bool = False
+    enabled: bool = True
+    notes: str = ""
+
+
+class RetirementLifeEventPatch(BaseModel):
+    name: Optional[str] = None
+    preset: Optional[LifeEventPreset] = None
+    direction: Optional[LifeEventDirection] = None
+    amount: Optional[float] = None
+    start_year: Optional[int] = None
+    end_year: Optional[int] = None
+    inflation_adjusted: Optional[bool] = None
+    tax_mode: Optional[LifeEventTaxMode] = None
+    tax_rate_override_pct: Optional[float] = None
+    use_529_first: Optional[bool] = None
+    enabled: Optional[bool] = None
+    notes: Optional[str] = None
+
+
+class RetirementLifeEventOut(BaseModel):
+    id: int
+    name: str
+    preset: Optional[str] = None
+    direction: LifeEventDirection
+    amount: float
+    start_year: int
+    end_year: int
+    inflation_adjusted: bool
+    tax_mode: LifeEventTaxMode
+    tax_rate_override_pct: Optional[float] = None
+    use_529_first: bool
+    enabled: bool
+    notes: str
+    created_at: str
+    updated_at: str
+
+
 class RetirementAssumptionsOut(RetirementAssumptionsIn):
     id: int
     updated_at: str
@@ -744,6 +932,8 @@ class RetirementAssumptionsOut(RetirementAssumptionsIn):
     pretax_total: float
     roth_total: float
     taxable_investable_total: float
+    education_529_total: float = 0.0
+    life_events: list[RetirementLifeEventOut] = []
     people: list[RetirementPersonOut]
     summary: RetirementSummary
     projection: list[RetirementProjectionYear] = []
@@ -795,6 +985,8 @@ class RetirementAccountsOut(BaseModel):
     pretax_total: float
     roth_total: float
     taxable_investable_total: float
+    current_balance: float = 0.0
+    education_529_total: float = 0.0
     has_linked_accounts: bool
 
 
@@ -847,6 +1039,10 @@ class RetirementStressTestsOut(BaseModel):
     people_names: list[str]
     base: StressTestBaseOut
     scenarios: list[StressTestScenarioOut]
+    ltc_in_base_plan: bool = False
+    ltc_annual_cost_tested: float = 85000.0
+    ltc_duration_years_tested: int = 2
+    ltc_scenario: Optional[StressTestScenarioOut] = None
 
 
 class SolverCurrentPersonOut(BaseModel):
@@ -1288,6 +1484,9 @@ PENALTY_FREE_AGE = 60
 # Pre-Medicare health insurance is paid in retired years before the calendar
 # year a person turns 65.
 MEDICARE_AGE = 65
+DEFAULT_MEDICARE_MONTHLY = 500.0
+DEFAULT_LTC_ANNUAL_COST = 85000.0
+DEFAULT_LTC_DURATION_YEARS = 2
 
 
 def rmd_age_for(birth_year: int) -> int:
@@ -1433,6 +1632,10 @@ _FLOW_KEYS = (
     "contributions",
     "need",
     "healthcare",
+    "healthcare_pre_medicare",
+    "healthcare_medicare",
+    "healthcare_ltc",
+    "healthcare_real",
     "ss_income",
     "other_income",
     "rental_income",
@@ -1453,6 +1656,9 @@ _FLOW_KEYS = (
     "total_outflow",
     "total_spendable_income_real",
     "total_outflow_real",
+    "life_event_inflow",
+    "life_event_outflow",
+    "withdrawal_529",
 )
 
 
@@ -1505,6 +1711,11 @@ def compute_projection(
     rental_income_growth_pct: Optional[float] = None,
     rental_taxable_pct: float = 100.0,
     rental_income_end_age: Optional[int] = None,
+    life_events: Optional[list[dict]] = None,
+    education_529_total: float = 0.0,
+    ltc_enabled: bool = False,
+    ltc_annual_cost: float = DEFAULT_LTC_ANNUAL_COST,
+    ltc_duration_years: int = DEFAULT_LTC_DURATION_YEARS,
 ) -> list:
     """Deterministic year-by-year household projection from today until the
     last person reaches their life expectancy.
@@ -1579,6 +1790,11 @@ def compute_projection(
     roth = [float(roth_by_person.get(nm, 0.0)) for nm in names]
     taxable = float(taxable_total)
     basis = taxable * taxable_cost_basis_pct / 100.0
+    education_529 = max(0.0, float(education_529_total))
+    enabled_events = sorted(
+        (ev for ev in (life_events or []) if ev.get("enabled", True)),
+        key=lambda ev: (ev["start_year"], ev["end_year"], ev.get("id", 0)),
+    )
     state = state_tax_rate_pct / 100.0
     cg_tax_rate = capital_gains_tax_rate_pct / 100.0
     heir_rate = heir_tax_rate_pct / 100.0
@@ -1605,7 +1821,9 @@ def compute_projection(
             "pretax_by_person": {nm: round(v, 2) for nm, v in zip(names, pretax)},
             "roth_by_person": {nm: round(v, 2) for nm, v in zip(names, roth)},
             "pretax_balance_after_tax": round(sum(pretax) * (1 - heir_rate), 2),
+            "education_529_balance": round(education_529, 2),
             "federal_marginal_rate": flows.pop("federal_marginal_rate", 0.0),
+            "life_events": flows.pop("life_events", []),
             "flags": flows.pop("flags", []),
         }
         out.update({k: round(flows.get(k, 0.0), 2) for k in _FLOW_KEYS})
@@ -1644,11 +1862,30 @@ def compute_projection(
         t = cum_infl[i - 1]  # flows happen at the start of the year
         flags: list[str] = []
 
-        healthcare = sum(
-            people[k].get("pre_medicare_health_monthly", 0.0) * 12 * health_infl ** (i - 1)
+        health_factor = health_infl ** (i - 1)
+        healthcare_pre_medicare = sum(
+            people[k].get("pre_medicare_health_monthly", 0.0) * 12 * health_factor
             for k in range(n)
             if in_drawdown and retired[k] and ages[k] < MEDICARE_AGE
         )
+        healthcare_medicare = sum(
+            people[k].get("medicare_monthly", 0.0) * 12 * health_factor
+            for k in range(n)
+            if in_drawdown and retired[k] and ages[k] >= MEDICARE_AGE
+        )
+        ltc_people = [
+            names[k]
+            for k in range(n)
+            if in_drawdown
+            and ltc_enabled
+            and ltc_annual_cost > 0
+            and retired[k]
+            and ages[k] > people[k]["life_expectancy"] - ltc_duration_years
+        ]
+        healthcare_ltc = len(ltc_people) * ltc_annual_cost * health_factor
+        if ltc_people:
+            flags.append(f"LTC: {', '.join(ltc_people)}")
+        healthcare = healthcare_pre_medicare + healthcare_medicare + healthcare_ltc
         guardrail = False
         if in_drawdown and guardrail_cut_pct > 0:
             start_real = (sum(pretax) + sum(roth) + taxable) / t
@@ -1692,9 +1929,66 @@ def compute_projection(
                 pretax[k] -= amount
                 rmd_total += amount
 
-        income = rmd_total + other + taxable_rental + SS_TAXABLE_SHARE * ss
-        taxes = federal_tax(income, status, scale) + state * (rmd_total + other + taxable_rental)
-        penalties = cg_tax = wd_taxable = wd_pretax = wd_roth = 0.0
+        yr = this_year + i
+        active_events = [ev for ev in enabled_events if ev["start_year"] <= yr <= ev["end_year"]]
+        life_event_inflow = 0.0
+        life_event_outflow = 0.0
+        life_event_ordinary_income = 0.0
+        life_event_flat_tax = 0.0
+        life_event_cg_tax = 0.0
+        life_event_529_eligible = 0.0
+        active_event_calcs: list[tuple[dict, float, float, bool]] = []
+        for ev in active_events:
+            gross = float(ev["amount"]) * (t if ev.get("inflation_adjusted", True) else 1.0)
+            ev_tax = 0.0
+            is_prog_ord = False
+            if ev["direction"] == "inflow":
+                life_event_inflow += gross
+                tax_mode = ev.get("tax_mode", "tax_free")
+                override = ev.get("tax_rate_override_pct")
+                if tax_mode == "ordinary_income":
+                    if override is None:
+                        life_event_ordinary_income += gross
+                        is_prog_ord = True
+                    else:
+                        ev_tax = gross * (float(override) / 100.0)
+                        life_event_flat_tax += ev_tax
+                elif tax_mode == "capital_gains":
+                    rate = (float(override) / 100.0) if override is not None else cg_tax_rate
+                    ev_tax = gross * rate
+                    life_event_cg_tax += ev_tax
+            else:
+                life_event_outflow += gross
+                if ev.get("use_529_first"):
+                    life_event_529_eligible += gross
+            if not mc_only:
+                active_event_calcs.append((ev, gross, ev_tax, is_prog_ord))
+
+        base_non_event_income = rmd_total + other + taxable_rental + SS_TAXABLE_SHARE * ss
+        income = base_non_event_income + life_event_ordinary_income
+        fed_tax_with_events = federal_tax(income, status, scale)
+        prog_event_tax = (
+            (
+                (fed_tax_with_events - federal_tax(base_non_event_income, status, scale))
+                + state * life_event_ordinary_income
+            )
+            if (not mc_only and life_event_ordinary_income > 0)
+            else 0.0
+        )
+        taxes = (
+            fed_tax_with_events
+            + state * (rmd_total + other + taxable_rental + life_event_ordinary_income)
+            + life_event_flat_tax
+            + life_event_cg_tax
+        )
+        penalties = wd_taxable = wd_pretax = wd_roth = 0.0
+        cg_tax = life_event_cg_tax
+        wd_529 = (
+            min(education_529, life_event_529_eligible)
+            if life_event_529_eligible > 0 and education_529 > 0
+            else 0.0
+        )
+        education_529 -= wd_529
         penalized: set[str] = set()
 
         def draw_taxable(gap: float) -> float:
@@ -1758,7 +2052,17 @@ def compute_projection(
 
         # 1. Spending (plus tax on RMDs and other income): taxable first, then
         #    pretax and Roth in withdrawal_order.
-        gap = need + taxes - ss - other - rental - rmd_total
+        gap = (
+            need
+            + life_event_outflow
+            - wd_529
+            + taxes
+            - ss
+            - other
+            - rental
+            - rmd_total
+            - life_event_inflow
+        )
         taxes += rsu_tax
         if gap < 0:
             taxable += -gap
@@ -1824,6 +2128,7 @@ def compute_projection(
             contributions += 12 * (c_pre + c_roth + c_tax)
         taxable = taxable * growth + taxable_contrib * annuity
         basis += taxable_contrib * 12
+        education_529 *= growth
         for pending in pending_rsus:
             pending[1] *= growth
 
@@ -1832,17 +2137,55 @@ def compute_projection(
             rows.append((this_year + i, round(total / cum_infl[i], 2), round(shortfall, 2) > 0))
             continue
 
+        row_life_events: list[dict] = []
+        wd_529_left = wd_529
+        for ev, gross, ev_tax, is_prog_ord in active_event_calcs:
+            if ev["direction"] == "inflow":
+                if is_prog_ord and life_event_ordinary_income > 0:
+                    ev_tax = prog_event_tax * (gross / life_event_ordinary_income)
+                row_life_events.append(
+                    {
+                        "id": ev["id"],
+                        "name": ev["name"],
+                        "preset": ev.get("preset"),
+                        "direction": "inflow",
+                        "gross_amount": round(gross, 2),
+                        "net_amount": round(gross - ev_tax, 2),
+                        "tax": round(ev_tax, 2),
+                        "withdrawal_529": 0.0,
+                    }
+                )
+            else:
+                ev_wd_529 = 0.0
+                if ev.get("use_529_first") and wd_529_left > 0:
+                    ev_wd_529 = min(wd_529_left, gross)
+                    wd_529_left -= ev_wd_529
+                row_life_events.append(
+                    {
+                        "id": ev["id"],
+                        "name": ev["name"],
+                        "preset": ev.get("preset"),
+                        "direction": "outflow",
+                        "gross_amount": round(gross, 2),
+                        "net_amount": round(gross, 2),
+                        "tax": 0.0,
+                        "withdrawal_529": round(ev_wd_529, 2),
+                    }
+                )
+
         total_spendable_income = (
             ss
             + other
             + rental
             + rmd_total
             + (rsu_vest - rsu_tax)
+            + life_event_inflow
+            + wd_529
             + wd_taxable
             + wd_pretax
             + wd_roth
         )
-        total_outflow = need + taxes + penalties
+        total_outflow = need + life_event_outflow + taxes + penalties
 
         rows.append(
             row(
@@ -1854,6 +2197,10 @@ def compute_projection(
                     "need": need,
                     "living_spending": living_spending,
                     "healthcare": healthcare,
+                    "healthcare_pre_medicare": healthcare_pre_medicare,
+                    "healthcare_medicare": healthcare_medicare,
+                    "healthcare_ltc": healthcare_ltc,
+                    "healthcare_real": healthcare / t,
                     "ss_income": ss,
                     "other_income": other,
                     "rental_income": rental,
@@ -1873,6 +2220,10 @@ def compute_projection(
                     "total_outflow": total_outflow,
                     "total_spendable_income_real": total_spendable_income / t,
                     "total_outflow_real": total_outflow / t,
+                    "life_event_inflow": life_event_inflow,
+                    "life_event_outflow": life_event_outflow,
+                    "withdrawal_529": wd_529,
+                    "life_events": row_life_events,
                     "federal_marginal_rate": round(
                         100 * federal_marginal_rate(ordinary_income, status, scale), 1
                     )
@@ -1937,6 +2288,24 @@ def summarize_projection(
         "first_penalty_year": penalty["year"] if penalty else None,
         "income_coverage_pct": round(min(max(coverage), 1.0) * 100, 1) if coverage else None,
         "lifetime_taxes_real": round(sum(real("taxes")) + sum(real("penalties")), 2),
+        "lifetime_pre_medicare_real": round(
+            sum(
+                r["healthcare_pre_medicare"] / cum_infl[i - 1] for i, r in enumerate(rows) if i >= 1
+            ),
+            2,
+        ),
+        "lifetime_medicare_real": round(
+            sum(r["healthcare_medicare"] / cum_infl[i - 1] for i, r in enumerate(rows) if i >= 1),
+            2,
+        ),
+        "lifetime_ltc_real": round(
+            sum(r["healthcare_ltc"] / cum_infl[i - 1] for i, r in enumerate(rows) if i >= 1),
+            2,
+        ),
+        "lifetime_healthcare_real": round(
+            sum(r["healthcare"] / cum_infl[i - 1] for i, r in enumerate(rows) if i >= 1),
+            2,
+        ),
         "total_rmds_real": round(sum(real("rmd")), 2),
         "peak_rmd_real": round(max(real("rmd")), 2),
         "total_roth_conversions_real": round(sum(real("roth_conversion")), 2),
@@ -1981,6 +2350,8 @@ def _run_monte_carlo_cached(
             kwargs[k] = dict(v)
         elif k == "rsu_vests" and v is not None:
             kwargs[k] = [tuple(item) for item in v]
+        elif k == "life_events" and v is not None:
+            kwargs[k] = [dict(ev) for ev in v]
         elif k == "annual_inflations" and v is not None:
             kwargs[k] = list(v)
         else:
@@ -3388,13 +3759,34 @@ def _insert_holding_rows(
         if value is None and shares is not None and price is not None:
             value = round(shares * price, 2)
 
+        meta = lookup_fund_metadata(symbol)
+        asset_class: Optional[str] = None
+        expense_ratio: Optional[float] = None
+        if meta is not None:
+            asset_class = str(meta["asset_class"])
+            expense_ratio = float(meta["expense_ratio"])  # type: ignore[arg-type]
+            if description is None:
+                description = str(meta["name"])
+
         conn.execute(
             """
             INSERT INTO holdings
-                (account_id, symbol, description, shares, price, value, as_of_date, import_batch_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (account_id, symbol, description, shares, price, value, as_of_date,
+                 import_batch_id, asset_class, expense_ratio)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (account_id, symbol, description, shares, price, value, as_of_date, batch_id),
+            (
+                account_id,
+                symbol,
+                description,
+                shares,
+                price,
+                value,
+                as_of_date,
+                batch_id,
+                asset_class,
+                expense_ratio,
+            ),
         )
         imported += 1
 
@@ -3598,32 +3990,608 @@ def import_holdings(
     )
 
 
-@app.get("/api/holdings", response_model=list[HoldingOut])
-def list_holdings(
-    account_id: int = Query(..., description="Account whose holdings to list"),
-    conn: sqlite3.Connection = Depends(get_db),
-):
-    rates = _fx_rate_map(conn)
-    rows = conn.execute(
+def _holding_row_to_out(r: sqlite3.Row, rates: dict[str, float]) -> HoldingOut:
+    d = row_to_dict(r)
+    cur = d.get("currency") or "USD"
+    d["currency"] = cur
+    d["fx_rate_to_usd"] = rates.get(cur, 1.0)
+    d["price_usd"] = _convert_usd(d["price"], cur, rates) if d["price"] is not None else None
+    d["value_usd"] = _convert_usd(d["value"], cur, rates) if d["value"] is not None else None
+    return HoldingOut(**d)
+
+
+def _fetch_holding_out(
+    conn: sqlite3.Connection, holding_id: int, rates: Optional[dict[str, float]] = None
+) -> HoldingOut:
+    row = conn.execute(
         """
         SELECT h.*, a.currency AS currency
         FROM holdings h
         JOIN accounts a ON a.id = h.account_id
-        WHERE h.account_id = ?
-        ORDER BY h.as_of_date DESC, h.symbol, h.id
+        WHERE h.id = ?
         """,
-        (account_id,),
+        (holding_id,),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Holding not found")
+    return _holding_row_to_out(row, rates if rates is not None else _fx_rate_map(conn))
+
+
+@app.get("/api/holdings/lookup")
+def lookup_holding(symbol: Optional[str] = Query(None)):
+    if symbol is not None and symbol.strip():
+        normalized = symbol.strip().upper()
+        meta = lookup_fund_metadata(normalized)
+        if meta is None:
+            return {
+                "symbol": normalized,
+                "found": False,
+                "name": None,
+                "asset_class": None,
+                "expense_ratio": None,
+            }
+        return {
+            "symbol": normalized,
+            "found": True,
+            "name": meta["name"],
+            "asset_class": meta["asset_class"],
+            "expense_ratio": meta["expense_ratio"],
+        }
+    funds = [
+        {
+            "symbol": sym,
+            "name": meta["name"],
+            "asset_class": meta["asset_class"],
+            "expense_ratio": meta["expense_ratio"],
+        }
+        for sym, meta in sorted(BUILTIN_FUND_METADATA.items(), key=lambda kv: kv[0])
+    ]
+    return {"funds": funds}
+
+
+@app.get("/api/holdings", response_model=list[HoldingOut])
+def list_holdings(
+    account_id: Optional[int] = Query(None, description="Account whose holdings to list"),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    rates = _fx_rate_map(conn)
+    if account_id is not None:
+        rows = conn.execute(
+            """
+            SELECT h.*, a.currency AS currency
+            FROM holdings h
+            JOIN accounts a ON a.id = h.account_id
+            WHERE h.account_id = ?
+            ORDER BY h.as_of_date DESC, h.symbol, h.id
+            """,
+            (account_id,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT h.*, a.currency AS currency
+            FROM holdings h
+            JOIN accounts a ON a.id = h.account_id
+            ORDER BY h.account_id, h.as_of_date DESC, h.symbol, h.id
+            """
+        ).fetchall()
+    return [_holding_row_to_out(r, rates) for r in rows]
+
+
+@app.post("/api/holdings", response_model=HoldingOut)
+def create_holding(body: HoldingIn, conn: sqlite3.Connection = Depends(get_db)):
+    acct = conn.execute("SELECT id FROM accounts WHERE id = ?", (body.account_id,)).fetchone()
+    if acct is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    as_of_date = date.today().isoformat()
+    if body.as_of_date is not None and body.as_of_date.strip():
+        try:
+            as_of_date = normalize_date(body.as_of_date)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    meta = lookup_fund_metadata(body.symbol)
+    asset_class = body.asset_class
+    if "asset_class" not in body.model_fields_set and meta is not None:
+        asset_class = str(meta["asset_class"])
+
+    expense_ratio = body.expense_ratio
+    if "expense_ratio" not in body.model_fields_set and meta is not None:
+        expense_ratio = float(meta["expense_ratio"])  # type: ignore[arg-type]
+
+    desc_val = body.description.strip() or None if body.description is not None else None
+    if ("description" not in body.model_fields_set or desc_val is None) and meta is not None:
+        desc_val = str(meta["name"])
+
+    value = body.value
+    if value is None and body.shares is not None and body.price is not None:
+        value = round(body.shares * body.price, 2)
+
+    cur = conn.execute(
+        """
+        INSERT INTO holdings
+            (account_id, symbol, description, shares, price, value, as_of_date,
+             import_batch_id, asset_class, expense_ratio)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+        """,
+        (
+            body.account_id,
+            body.symbol,
+            desc_val,
+            body.shares,
+            body.price,
+            value,
+            as_of_date,
+            asset_class,
+            expense_ratio,
+        ),
+    )
+    holding_id = int(cur.lastrowid)  # type: ignore[arg-type]
+    return _fetch_holding_out(conn, holding_id)
+
+
+@app.patch("/api/holdings/{holding_id}", response_model=HoldingOut)
+def update_holding(holding_id: int, body: HoldingPatch, conn: sqlite3.Connection = Depends(get_db)):
+    existing = conn.execute("SELECT * FROM holdings WHERE id = ?", (holding_id,)).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Holding not found")
+
+    fields_set = body.model_fields_set
+    updates: dict[str, Any] = {}
+
+    if "description" in fields_set:
+        updates["description"] = (
+            body.description.strip() or None if body.description is not None else None
+        )
+    if "shares" in fields_set:
+        updates["shares"] = body.shares
+    if "price" in fields_set:
+        updates["price"] = body.price
+    if "value" in fields_set:
+        updates["value"] = body.value
+    if "as_of_date" in fields_set:
+        if body.as_of_date is None or not body.as_of_date.strip():
+            raise HTTPException(status_code=422, detail="as_of_date must not be blank")
+        try:
+            updates["as_of_date"] = normalize_date(body.as_of_date)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if "asset_class" in fields_set:
+        updates["asset_class"] = body.asset_class
+    if "expense_ratio" in fields_set:
+        updates["expense_ratio"] = body.expense_ratio
+
+    if (
+        "value" not in fields_set
+        and ("shares" in fields_set or "price" in fields_set)
+        and existing["value"] is None
+    ):
+        new_shares = updates.get("shares", existing["shares"])
+        new_price = updates.get("price", existing["price"])
+        if new_shares is not None and new_price is not None:
+            updates["value"] = round(float(new_shares) * float(new_price), 2)
+
+    if updates:
+        set_clause = ", ".join(f"{col} = ?" for col in updates)
+        conn.execute(
+            f"UPDATE holdings SET {set_clause} WHERE id = ?",
+            [*updates.values(), holding_id],
+        )
+
+    return _fetch_holding_out(conn, holding_id)
+
+
+@app.delete("/api/holdings/{holding_id}")
+def delete_holding(holding_id: int, conn: sqlite3.Connection = Depends(get_db)):
+    cur = conn.execute("DELETE FROM holdings WHERE id = ?", (holding_id,))
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Holding not found")
+    return {"deleted": True, "id": holding_id}
+
+
+# ---------------------------------------------------------------------------
+# Portfolio Analysis & Target Allocation Mix
+# ---------------------------------------------------------------------------
+
+
+@app.put("/api/portfolio/targets")
+def put_portfolio_targets(body: PortfolioTargetsIn, conn: sqlite3.Connection = Depends(get_db)):
+    filtered = {k: round(v, 2) for k, v in body.targets.items() if v > 0.0}
+    conn.execute("DELETE FROM portfolio_target_allocation")
+    if not filtered:
+        return {"has_targets": False, "targets": {}, "updated_at": None}
+    updated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for asset_class, target_pct in filtered.items():
+        conn.execute(
+            "INSERT INTO portfolio_target_allocation (asset_class, target_pct, updated_at) "
+            "VALUES (?, ?, ?)",
+            (asset_class, target_pct, updated_at),
+        )
+    return {"has_targets": True, "targets": filtered, "updated_at": updated_at}
+
+
+def _tax_bucket_shares(
+    account_id: int,
+    account_type: str,
+    tax_treatment: Optional[str],
+    breakdowns: dict[int, list[sqlite3.Row]],
+) -> tuple[float, float, float]:
+    """Return (taxable_share, tax_deferred_share, roth_share) summing to 1.0."""
+    src_rows = breakdowns.get(account_id)
+    if src_rows:
+        pretax_sum = sum(float(s["balance"]) for s in src_rows if s["tax_bucket"] == "pretax")
+        roth_sum = sum(float(s["balance"]) for s in src_rows if s["tax_bucket"] == "roth")
+        total = pretax_sum + roth_sum
+        if total > 0:
+            return (0.0, pretax_sum / total, roth_sum / total)
+    if tax_treatment == "taxable":
+        return (1.0, 0.0, 0.0)
+    if tax_treatment == "pretax":
+        return (0.0, 1.0, 0.0)
+    if tax_treatment == "roth":
+        return (0.0, 0.0, 1.0)
+    if account_type == "retirement":
+        return (0.0, 1.0, 0.0)
+    if account_type == "529":
+        return (0.0, 0.0, 1.0)
+    return (1.0, 0.0, 0.0)
+
+
+@app.get("/api/portfolio/analysis")
+def get_portfolio_analysis(
+    include_unvested_rsu: bool = Query(False),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    rates = _fx_rate_map(conn)
+    holding_rows = conn.execute(
+        """
+        SELECT h.*, a.name AS account_name, a.type AS account_type,
+               a.tax_treatment AS tax_treatment, a.currency AS currency
+        FROM holdings h
+        JOIN accounts a ON a.id = h.account_id
+        WHERE h.as_of_date = (
+            SELECT MAX(h2.as_of_date) FROM holdings h2 WHERE h2.account_id = h.account_id
+        )
+        ORDER BY a.name, h.symbol, h.id
+        """
     ).fetchall()
-    out: list[HoldingOut] = []
-    for r in rows:
-        d = row_to_dict(r)
-        cur = d.get("currency") or "USD"
-        d["currency"] = cur
-        d["fx_rate_to_usd"] = rates.get(cur, 1.0)
-        d["price_usd"] = _convert_usd(d["price"], cur, rates) if d["price"] is not None else None
-        d["value_usd"] = _convert_usd(d["value"], cur, rates) if d["value"] is not None else None
-        out.append(HoldingOut(**d))
-    return out
+
+    active_holdings: list[dict[str, Any]] = []
+    for r in holding_rows:
+        if r["value"] is not None:
+            effective_native = float(r["value"])
+        elif r["shares"] is not None and r["price"] is not None:
+            effective_native = round(float(r["shares"]) * float(r["price"]), 2)
+        else:
+            effective_native = 0.0
+        cur = r["currency"] or "USD"
+        value_usd = _convert_usd(effective_native, cur, rates)
+        if value_usd <= 0:
+            continue
+        active_holdings.append(
+            {
+                "id": int(r["id"]),
+                "account_id": int(r["account_id"]),
+                "account_name": r["account_name"],
+                "account_type": r["account_type"],
+                "tax_treatment": r["tax_treatment"],
+                "symbol": str(r["symbol"]).strip().upper(),
+                "description": r["description"],
+                "asset_class": r["asset_class"],
+                "expense_ratio": r["expense_ratio"],
+                "value_usd": value_usd,
+            }
+        )
+
+    total_holdings_value_usd = _cents(sum(h["value_usd"] for h in active_holdings))
+    accounts_with_holdings = len({h["account_id"] for h in active_holdings})
+
+    missing_rows = conn.execute(
+        """
+        SELECT name FROM accounts
+        WHERE type IN ('investment', 'retirement', '529')
+          AND id NOT IN (SELECT DISTINCT account_id FROM holdings)
+        ORDER BY name
+        """
+    ).fetchall()
+    accounts_without_holdings = [r["name"] for r in missing_rows]
+
+    target_rows = conn.execute(
+        "SELECT asset_class, target_pct FROM portfolio_target_allocation"
+    ).fetchall()
+    saved_targets = {r["asset_class"]: round(float(r["target_pct"]), 2) for r in target_rows}
+    has_targets = bool(saved_targets)
+
+    # 1. Asset Allocation
+    alloc_values: dict[str, float] = {}
+    alloc_counts: dict[str, int] = {}
+    for h in active_holdings:
+        cls_key = h["asset_class"] or UNCLASSIFIED_ASSET_CLASS
+        alloc_values[cls_key] = alloc_values.get(cls_key, 0.0) + h["value_usd"]
+        alloc_counts[cls_key] = alloc_counts.get(cls_key, 0) + 1
+
+    all_labels = {**ASSET_CLASS_LABELS, UNCLASSIFIED_ASSET_CLASS: UNCLASSIFIED_LABEL}
+    allocation: list[dict[str, Any]] = []
+    for cls_key in (*ASSET_CLASS_ORDER, UNCLASSIFIED_ASSET_CLASS):
+        val = _cents(alloc_values.get(cls_key, 0.0))
+        tgt = round(saved_targets.get(cls_key, 0.0), 2) if has_targets else None
+        if val <= 0 and not (has_targets and tgt is not None and tgt > 0):
+            continue
+        actual_pct = (
+            round(val / total_holdings_value_usd * 100.0, 2)
+            if total_holdings_value_usd > 0
+            else 0.0
+        )
+        if has_targets and tgt is not None:
+            drift_pct: Optional[float] = round(actual_pct - tgt, 2)
+            drift_usd: Optional[float] = _cents(val - total_holdings_value_usd * tgt / 100.0)
+        else:
+            drift_pct = None
+            drift_usd = None
+        allocation.append(
+            {
+                "asset_class": cls_key,
+                "label": all_labels[cls_key],
+                "actual_value_usd": val,
+                "actual_pct": actual_pct,
+                "target_pct": tgt,
+                "drift_pct": drift_pct,
+                "drift_usd": drift_usd,
+                "holdings_count": alloc_counts.get(cls_key, 0),
+            }
+        )
+
+    # 2. Fund Fees & 10-Year Fee Drag
+    ra_row = conn.execute(
+        "SELECT annual_return_pct FROM retirement_assumptions ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assumed_return_pct = (
+        float(ra_row["annual_return_pct"])
+        if ra_row is not None and ra_row["annual_return_pct"] is not None
+        else 7.0
+    )
+
+    rated_holdings = [h for h in active_holdings if h["expense_ratio"] is not None]
+    unrated_count = len(active_holdings) - len(rated_holdings)
+    rated_value_usd = _cents(sum(h["value_usd"] for h in rated_holdings))
+    unrated_value_usd = _cents(total_holdings_value_usd - rated_value_usd)
+    exact_annual_fee = sum(
+        h["value_usd"] * (float(h["expense_ratio"]) / 100.0) for h in rated_holdings
+    )
+    annual_fee_cost_usd = _cents(exact_annual_fee)
+
+    if rated_value_usd > 0:
+        f = exact_annual_fee / rated_value_usd
+        weighted_er_pct: Optional[float] = round(f * 100.0, 4)
+        r_rate = assumed_return_pct / 100.0
+        net_factor = max(0.0, 1.0 + r_rate - f)
+        fee_drag_10yr_usd = _cents(rated_value_usd * ((1.0 + r_rate) ** 10 - net_factor**10))
+    else:
+        weighted_er_pct = None
+        fee_drag_10yr_usd = 0.0
+
+    coverage_pct = (
+        round(rated_value_usd / total_holdings_value_usd * 100.0, 2)
+        if total_holdings_value_usd > 0
+        else 0.0
+    )
+
+    fee_holdings_list = [
+        {
+            "holding_id": h["id"],
+            "account_id": h["account_id"],
+            "account_name": h["account_name"],
+            "symbol": h["symbol"],
+            "description": h["description"],
+            "value_usd": h["value_usd"],
+            "expense_ratio": float(h["expense_ratio"]),
+            "annual_fee_usd": _cents(h["value_usd"] * (float(h["expense_ratio"]) / 100.0)),
+        }
+        for h in rated_holdings
+    ]
+    fee_holdings_list.sort(key=lambda x: (-x["annual_fee_usd"], x["symbol"], x["holding_id"]))
+
+    # 3. Single-Stock Concentration (with optional unvested RSU merge)
+    positions_by_sym: dict[str, dict[str, Any]] = {}
+    single_stock_syms_by_acct: dict[int, set[str]] = {}
+    for h in active_holdings:
+        if h["asset_class"] != "single_stock":
+            continue
+        sym = h["symbol"]
+        single_stock_syms_by_acct.setdefault(h["account_id"], set()).add(sym)
+        if sym not in positions_by_sym:
+            label = f"{sym} — {h['description']}" if h["description"] else sym
+            positions_by_sym[sym] = {
+                "symbol": sym,
+                "label": label,
+                "value_usd": 0.0,
+                "source": "holdings",
+                "account_names": set(),
+            }
+        positions_by_sym[sym]["value_usd"] += h["value_usd"]
+        positions_by_sym[sym]["account_names"].add(h["account_name"])
+
+    rsu_rows = conn.execute(
+        """
+        SELECT g.account_id, g.vested_quantity, g.unvested_quantity, g.current_value,
+               a.name AS account_name, a.currency AS currency
+        FROM equity_grants g
+        JOIN accounts a ON a.id = g.account_id
+        """
+    ).fetchall()
+    unvested_by_acct: dict[int, dict[str, Any]] = {}
+    for gr in rsu_rows:
+        _, unvested_native = _grant_split_values(gr)
+        unvested_usd = _convert_usd(unvested_native, gr["currency"] or "USD", rates)
+        if unvested_usd <= 0:
+            continue
+        aid = int(gr["account_id"])
+        entry = unvested_by_acct.setdefault(
+            aid, {"account_name": gr["account_name"], "value_usd": 0.0}
+        )
+        entry["value_usd"] += unvested_usd
+
+    unvested_rsu_value_usd = _cents(sum(v["value_usd"] for v in unvested_by_acct.values()))
+
+    conc_positions: list[dict[str, Any]] = []
+    if include_unvested_rsu:
+        denominator_usd = _cents(total_holdings_value_usd + unvested_rsu_value_usd)
+        for aid, rsu_info in unvested_by_acct.items():
+            acct_rsu_usd = _cents(rsu_info["value_usd"])
+            acct_single_syms = single_stock_syms_by_acct.get(aid, set())
+            if len(acct_single_syms) == 1:
+                only_sym = next(iter(acct_single_syms))
+                positions_by_sym[only_sym]["value_usd"] += acct_rsu_usd
+                positions_by_sym[only_sym]["source"] = "holdings_and_rsu"
+                positions_by_sym[only_sym]["account_names"].add(rsu_info["account_name"])
+            else:
+                conc_positions.append(
+                    {
+                        "symbol": "RSU",
+                        "label": f"{rsu_info['account_name']} (Unvested RSUs)",
+                        "value_usd": acct_rsu_usd,
+                        "source": "unvested_rsu",
+                        "account_names": [rsu_info["account_name"]],
+                    }
+                )
+    else:
+        denominator_usd = total_holdings_value_usd
+
+    for pos in positions_by_sym.values():
+        conc_positions.append(
+            {
+                "symbol": pos["symbol"],
+                "label": pos["label"],
+                "value_usd": _cents(pos["value_usd"]),
+                "source": pos["source"],
+                "account_names": sorted(pos["account_names"]),
+            }
+        )
+
+    warning_count = 0
+    high_alert_count = 0
+    for pos in conc_positions:
+        if denominator_usd > 0:
+            raw_pct = (pos["value_usd"] / denominator_usd) * 100.0
+        else:
+            raw_pct = 0.0
+        pos["pct_of_portfolio"] = round(raw_pct, 2)
+        if raw_pct > 20.0:
+            pos["severity"] = "high"
+            high_alert_count += 1
+        elif raw_pct > 10.0:
+            pos["severity"] = "warning"
+            warning_count += 1
+        else:
+            pos["severity"] = "ok"
+
+    conc_positions.sort(key=lambda x: (-x["value_usd"], x["symbol"], x["label"]))
+
+    # 4. Asset Location Matrix
+    breakdowns = _contribution_source_breakdowns(conn)
+    loc_buckets: dict[str, dict[str, float]] = {}
+    for h in active_holdings:
+        cls_key = h["asset_class"] or UNCLASSIFIED_ASSET_CLASS
+        t_share, d_share, r_share = _tax_bucket_shares(
+            h["account_id"], h["account_type"], h["tax_treatment"], breakdowns
+        )
+        val = h["value_usd"]
+        t_usd = _cents(val * t_share)
+        d_usd = _cents(val * d_share)
+        r_usd = _cents(val * r_share)
+        # Assign any 1-cent rounding remainder to the largest bucket.
+        diff = _cents(val - (t_usd + d_usd + r_usd))
+        if diff != 0.0:
+            if d_usd >= t_usd and d_usd >= r_usd:
+                d_usd = _cents(d_usd + diff)
+            elif r_usd >= t_usd and r_usd >= d_usd:
+                r_usd = _cents(r_usd + diff)
+            else:
+                t_usd = _cents(t_usd + diff)
+        entry = loc_buckets.setdefault(
+            cls_key, {"taxable_usd": 0.0, "tax_deferred_usd": 0.0, "roth_usd": 0.0}
+        )
+        entry["taxable_usd"] = _cents(entry["taxable_usd"] + t_usd)
+        entry["tax_deferred_usd"] = _cents(entry["tax_deferred_usd"] + d_usd)
+        entry["roth_usd"] = _cents(entry["roth_usd"] + r_usd)
+
+    loc_rows: list[dict[str, Any]] = []
+    tot_taxable = 0.0
+    tot_deferred = 0.0
+    tot_roth = 0.0
+    for cls_key in (*ASSET_CLASS_ORDER, UNCLASSIFIED_ASSET_CLASS):
+        if cls_key not in loc_buckets:
+            continue
+        b = loc_buckets[cls_key]
+        row_total = _cents(b["taxable_usd"] + b["tax_deferred_usd"] + b["roth_usd"])
+        if row_total <= 0:
+            continue
+        tot_taxable = _cents(tot_taxable + b["taxable_usd"])
+        tot_deferred = _cents(tot_deferred + b["tax_deferred_usd"])
+        tot_roth = _cents(tot_roth + b["roth_usd"])
+        loc_rows.append(
+            {
+                "asset_class": cls_key,
+                "label": all_labels[cls_key],
+                "taxable_usd": b["taxable_usd"],
+                "tax_deferred_usd": b["tax_deferred_usd"],
+                "roth_usd": b["roth_usd"],
+                "total_usd": row_total,
+                "taxable_pct": round(b["taxable_usd"] / row_total * 100.0, 2),
+                "tax_deferred_pct": round(b["tax_deferred_usd"] / row_total * 100.0, 2),
+                "roth_pct": round(b["roth_usd"] / row_total * 100.0, 2),
+            }
+        )
+
+    loc_total = _cents(tot_taxable + tot_deferred + tot_roth)
+    bucket_totals = {
+        "taxable_usd": tot_taxable,
+        "tax_deferred_usd": tot_deferred,
+        "roth_usd": tot_roth,
+        "total_usd": loc_total,
+        "taxable_pct": round(tot_taxable / loc_total * 100.0, 2) if loc_total > 0 else 0.0,
+        "tax_deferred_pct": round(tot_deferred / loc_total * 100.0, 2) if loc_total > 0 else 0.0,
+        "roth_pct": round(tot_roth / loc_total * 100.0, 2) if loc_total > 0 else 0.0,
+    }
+
+    return {
+        "total_holdings_value_usd": total_holdings_value_usd,
+        "holdings_count": len(active_holdings),
+        "accounts_with_holdings": accounts_with_holdings,
+        "accounts_without_holdings": accounts_without_holdings,
+        "has_targets": has_targets,
+        "targets": saved_targets,
+        "allocation": allocation,
+        "fees": {
+            "weighted_expense_ratio_pct": weighted_er_pct,
+            "annual_fee_cost_usd": annual_fee_cost_usd,
+            "fee_drag_10yr_usd": fee_drag_10yr_usd,
+            "assumed_return_pct": assumed_return_pct,
+            "rated_value_usd": rated_value_usd,
+            "unrated_value_usd": unrated_value_usd,
+            "rated_holdings_count": len(rated_holdings),
+            "unrated_holdings_count": unrated_count,
+            "coverage_pct": coverage_pct,
+            "holdings": fee_holdings_list,
+        },
+        "concentration": {
+            "include_unvested_rsu": include_unvested_rsu,
+            "warning_threshold_pct": 10.0,
+            "high_alert_threshold_pct": 20.0,
+            "denominator_usd": denominator_usd,
+            "unvested_rsu_value_usd": unvested_rsu_value_usd,
+            "alerts_count": warning_count + high_alert_count,
+            "warning_count": warning_count,
+            "high_alert_count": high_alert_count,
+            "positions": conc_positions,
+        },
+        "asset_location": {
+            "buckets": ["taxable", "tax_deferred", "roth"],
+            "bucket_totals": bucket_totals,
+            "rows": loc_rows,
+        },
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -7839,6 +8807,26 @@ def _contribution_source_breakdowns(
     return by_account
 
 
+def _retirement_529_total(conn: sqlite3.Connection) -> float:
+    """Sum latest USD-converted balances of all type='529' accounts (clamped at >= 0)."""
+    rates = _fx_rate_map(conn)
+    rows = conn.execute(
+        """
+        SELECT a.currency,
+               (SELECT n.balance FROM net_worth_snapshots n
+                WHERE n.account_id = a.id ORDER BY n.month DESC LIMIT 1) AS balance
+        FROM accounts a
+        WHERE a.type = '529'
+        """
+    ).fetchall()
+    total = 0.0
+    for r in rows:
+        raw_balance = r["balance"]
+        if raw_balance is not None:
+            total += _convert_usd(raw_balance, r["currency"] or "USD", rates)
+    return _cents(max(0.0, total))
+
+
 def _retirement_buckets(conn: sqlite3.Connection) -> RetirementAccountsOut:
     """Build the retirement account list + tax-treatment bucket totals.
 
@@ -7944,8 +8932,86 @@ def _retirement_buckets(conn: sqlite3.Connection) -> RetirementAccountsOut:
         pretax_total=_cents(pretax_total),
         roth_total=_cents(roth_total),
         taxable_investable_total=_cents(taxable_total),
+        current_balance=_cents(pretax_total + roth_total + taxable_total),
+        education_529_total=_retirement_529_total(conn),
         has_linked_accounts=len(rows) > 0,
     )
+
+
+def _row_to_life_event(row: sqlite3.Row) -> dict:
+    d = row_to_dict(row)
+    d["inflation_adjusted"] = bool(d["inflation_adjusted"])
+    d["use_529_first"] = bool(d["use_529_first"])
+    d["enabled"] = bool(d["enabled"])
+    return d
+
+
+def _load_life_events(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute(
+        "SELECT * FROM retirement_life_events ORDER BY start_year ASC, end_year ASC, id ASC"
+    ).fetchall()
+    return [_row_to_life_event(r) for r in rows]
+
+
+def _validate_life_event(data: dict) -> dict:
+    name = (data.get("name") or "").strip()
+    if not (1 <= len(name) <= 80):
+        raise HTTPException(status_code=422, detail="Name must be 1 to 80 characters.")
+    notes = (data.get("notes") or "").strip()
+    if len(notes) > 300:
+        raise HTTPException(status_code=422, detail="Notes must be 300 characters or fewer.")
+    amount = float(data["amount"])
+    if not math.isfinite(amount) or amount <= 0 or amount > 1_000_000_000.0:
+        raise HTTPException(
+            status_code=422, detail="Amount must be a finite number between 0 and 1,000,000,000."
+        )
+    amount = round(amount, 2)
+    start_year = int(data["start_year"])
+    if not (1900 <= start_year <= 2200):
+        raise HTTPException(status_code=422, detail="start_year must be between 1900 and 2200.")
+    raw_end = data.get("end_year")
+    end_year = start_year if raw_end is None else int(raw_end)
+    if not (start_year <= end_year <= 2200):
+        raise HTTPException(status_code=422, detail="end_year must be between start_year and 2200.")
+    direction = data["direction"]
+    tax_mode = data.get("tax_mode") or "tax_free"
+    override = data.get("tax_rate_override_pct")
+    if override is not None:
+        override = float(override)
+        if not math.isfinite(override) or override < 0.0 or override > 100.0:
+            raise HTTPException(
+                status_code=422, detail="tax_rate_override_pct must be between 0 and 100."
+            )
+        override = round(override, 2)
+    use_529_first = bool(data.get("use_529_first", False))
+    if direction == "outflow":
+        if tax_mode != "tax_free":
+            raise HTTPException(status_code=422, detail="Outflow events must use tax_free.")
+        if override is not None:
+            raise HTTPException(
+                status_code=422, detail="Outflow events cannot have tax_rate_override_pct."
+            )
+    else:
+        if use_529_first:
+            raise HTTPException(status_code=422, detail="Inflow events cannot use 529 accounts.")
+        if tax_mode == "tax_free" and override is not None:
+            raise HTTPException(
+                status_code=422, detail="tax_free events cannot have tax_rate_override_pct."
+            )
+    return {
+        "name": name,
+        "preset": data.get("preset"),
+        "direction": direction,
+        "amount": amount,
+        "start_year": start_year,
+        "end_year": end_year,
+        "inflation_adjusted": bool(data.get("inflation_adjusted", True)),
+        "tax_mode": tax_mode,
+        "tax_rate_override_pct": override,
+        "use_529_first": use_529_first,
+        "enabled": bool(data.get("enabled", True)),
+        "notes": notes,
+    }
 
 
 def _load_people(conn: sqlite3.Connection) -> list[dict]:
@@ -8353,6 +9419,7 @@ def _prepare_retirement_projection_inputs(
         balance_derived = False
 
     household = {f: data[f] for f in _HOUSEHOLD_FIELDS}
+    household["ltc_enabled"] = bool(household["ltc_enabled"])
     rental_summary = _compute_retirement_rental_summary(conn)
     selected_source = (
         rental_summary.trailing_12m_actual
@@ -8388,6 +9455,8 @@ def _prepare_retirement_projection_inputs(
         unvested_usd = _convert_usd(_grant_split_values(g)[1], g["currency"] or "USD", rates)
         rsu_by_year[year] = _cents(rsu_by_year.get(year, 0.0) + unvested_usd)
     rsu_vests = sorted(rsu_by_year.items())
+    all_life_events = _load_life_events(conn)
+    education_529_total = buckets.education_529_total
     projection_kwargs = dict(
         people=[{f: p[f] for f in _PERSON_FIELDS} for p in people],
         pretax_by_person=pretax_by,
@@ -8396,6 +9465,8 @@ def _prepare_retirement_projection_inputs(
         this_year=this_year,
         rsu_vests=rsu_vests,
         rental_income_annual=effective_rental_annual,
+        life_events=[ev for ev in all_life_events if ev["enabled"]],
+        education_529_total=education_529_total,
         **{
             f: v
             for f, v in household.items()
@@ -8413,6 +9484,8 @@ def _prepare_retirement_projection_inputs(
         "household": household,
         "spending": spending,
         "rsu_vests": rsu_vests,
+        "life_events": all_life_events,
+        "education_529_total": education_529_total,
         "projection_kwargs": projection_kwargs,
         "rental_summary": rental_summary,
         "include_rental_resolved": include_rental_resolved,
@@ -8511,6 +9584,8 @@ def _build_retirement_out(
         pretax_total=buckets.pretax_total,
         roth_total=buckets.roth_total,
         taxable_investable_total=buckets.taxable_investable_total,
+        education_529_total=inputs["education_529_total"],
+        life_events=inputs["life_events"],
         people=people_out,
         summary=summary,
         projection=projection,
@@ -8535,6 +9610,127 @@ def _saved_retirement(
 @app.get("/api/retirement", response_model=Optional[RetirementAssumptionsOut])
 def get_retirement(conn: sqlite3.Connection = Depends(get_db)):
     return _saved_retirement(conn)
+
+
+@app.get("/api/retirement/life-events", response_model=list[RetirementLifeEventOut])
+def list_retirement_life_events(conn: sqlite3.Connection = Depends(get_db)):
+    return _load_life_events(conn)
+
+
+@app.post("/api/retirement/life-events", response_model=RetirementLifeEventOut)
+def create_retirement_life_event(
+    payload: RetirementLifeEventIn, conn: sqlite3.Connection = Depends(get_db)
+):
+    validated = _validate_life_event(payload.model_dump())
+    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cur = conn.execute(
+        """
+        INSERT INTO retirement_life_events (
+            name, preset, direction, amount, start_year, end_year,
+            inflation_adjusted, tax_mode, tax_rate_override_pct,
+            use_529_first, enabled, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            validated["name"],
+            validated["preset"],
+            validated["direction"],
+            validated["amount"],
+            validated["start_year"],
+            validated["end_year"],
+            1 if validated["inflation_adjusted"] else 0,
+            validated["tax_mode"],
+            validated["tax_rate_override_pct"],
+            1 if validated["use_529_first"] else 0,
+            1 if validated["enabled"] else 0,
+            validated["notes"],
+            now_utc,
+            now_utc,
+        ),
+    )
+    row = conn.execute(
+        "SELECT * FROM retirement_life_events WHERE id = ?", (cur.lastrowid,)
+    ).fetchone()
+    return _row_to_life_event(row)
+
+
+@app.patch("/api/retirement/life-events/{event_id}", response_model=RetirementLifeEventOut)
+def update_retirement_life_event(
+    event_id: int,
+    payload: RetirementLifeEventPatch,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    existing = conn.execute(
+        "SELECT * FROM retirement_life_events WHERE id = ?", (event_id,)
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Life event not found.")
+    merged = _row_to_life_event(existing)
+    fields_set = payload.model_fields_set
+    non_nullable = {
+        "name",
+        "direction",
+        "amount",
+        "start_year",
+        "inflation_adjusted",
+        "tax_mode",
+        "use_529_first",
+        "enabled",
+    }
+    for field in fields_set:
+        val = getattr(payload, field)
+        if field in non_nullable and val is None:
+            raise HTTPException(status_code=422, detail=f"{field} cannot be null.")
+        merged[field] = val
+    if "end_year" in fields_set and merged["end_year"] is None:
+        merged["end_year"] = merged["start_year"]
+    if merged["direction"] == "outflow":
+        if "tax_mode" not in fields_set:
+            merged["tax_mode"] = "tax_free"
+        if "tax_rate_override_pct" not in fields_set:
+            merged["tax_rate_override_pct"] = None
+    else:
+        if "use_529_first" not in fields_set:
+            merged["use_529_first"] = False
+        if merged["tax_mode"] == "tax_free" and "tax_rate_override_pct" not in fields_set:
+            merged["tax_rate_override_pct"] = None
+    validated = _validate_life_event(merged)
+    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn.execute(
+        """
+        UPDATE retirement_life_events
+        SET name = ?, preset = ?, direction = ?, amount = ?, start_year = ?, end_year = ?,
+            inflation_adjusted = ?, tax_mode = ?, tax_rate_override_pct = ?,
+            use_529_first = ?, enabled = ?, notes = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (
+            validated["name"],
+            validated["preset"],
+            validated["direction"],
+            validated["amount"],
+            validated["start_year"],
+            validated["end_year"],
+            1 if validated["inflation_adjusted"] else 0,
+            validated["tax_mode"],
+            validated["tax_rate_override_pct"],
+            1 if validated["use_529_first"] else 0,
+            1 if validated["enabled"] else 0,
+            validated["notes"],
+            now_utc,
+            event_id,
+        ),
+    )
+    row = conn.execute("SELECT * FROM retirement_life_events WHERE id = ?", (event_id,)).fetchone()
+    return _row_to_life_event(row)
+
+
+@app.delete("/api/retirement/life-events/{event_id}")
+def delete_retirement_life_event(event_id: int, conn: sqlite3.Connection = Depends(get_db)):
+    cur = conn.execute("DELETE FROM retirement_life_events WHERE id = ?", (event_id,))
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Life event not found.")
+    return {"deleted": True, "id": event_id}
 
 
 def _to_stress_trajectory(rows: list[dict]) -> list[StressTestTrajectoryPoint]:
@@ -8574,6 +9770,13 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
     first_dd = next((i for i, r in enumerate(base_rows) if r["phase"] == "drawdown"), None)
     base_years = len(base_rows) - 1
     people_names = [p["name"] for p in people]
+    ltc_in_base_plan = bool(household["ltc_enabled"])
+    ltc_cost_tested = (
+        household["ltc_annual_cost"]
+        if household["ltc_annual_cost"] > 0
+        else DEFAULT_LTC_ANNUAL_COST
+    )
+    ltc_dur_tested = household["ltc_duration_years"]
 
     if spending is None:
         return RetirementStressTestsOut(
@@ -8597,6 +9800,10 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
                 trajectory=_to_stress_trajectory(base_rows),
             ),
             scenarios=[],
+            ltc_in_base_plan=ltc_in_base_plan,
+            ltc_annual_cost_tested=ltc_cost_tested,
+            ltc_duration_years_tested=ltc_dur_tested,
+            ltc_scenario=None,
         )
 
     base_mc = run_monte_carlo(
@@ -8744,6 +9951,19 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
         )
     )
 
+    ltc_kwargs = {
+        **projection_kwargs,
+        "ltc_enabled": True,
+        "ltc_annual_cost": ltc_cost_tested,
+        "ltc_duration_years": ltc_dur_tested,
+    }
+    unit = "year" if ltc_dur_tested == 1 else "years"
+    ltc_desc = (
+        f"${round(ltc_cost_tested):,}/yr per person for the final {ltc_dur_tested} {unit} "
+        f"of each spouse's plan (inflating at {household['healthcare_inflation_pct']:g}%/yr)."
+    )
+    ltc_scenario = build_scenario("ltc_shock", "Long-Term Care Shock", ltc_desc, ltc_kwargs)
+
     return RetirementStressTestsOut(
         drawdown_configured=True,
         guardrail_configured=household["guardrail_cut_pct"] > 0,
@@ -8765,6 +9985,10 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
             trajectory=_to_stress_trajectory(base_rows),
         ),
         scenarios=scenarios,
+        ltc_in_base_plan=ltc_in_base_plan,
+        ltc_annual_cost_tested=ltc_cost_tested,
+        ltc_duration_years_tested=ltc_dur_tested,
+        ltc_scenario=ltc_scenario,
     )
 
 
@@ -8794,6 +10018,8 @@ def _unfreeze_projection_kwargs(frozen_kwargs: tuple) -> dict:
             kwargs[k] = dict(v)
         elif k == "rsu_vests" and v is not None:
             kwargs[k] = [tuple(item) for item in v]
+        elif k == "life_events" and v is not None:
+            kwargs[k] = [dict(ev) for ev in v]
         elif k == "annual_inflations" and v is not None:
             kwargs[k] = list(v)
         else:
@@ -10059,6 +11285,12 @@ def _validate_retirement(assumptions: RetirementAssumptionsIn) -> None:
             bad(f"{p.name}: ss_claim_age must be 62–70")
         if p.pre_medicare_health_monthly < 0:
             bad(f"{p.name}: pre_medicare_health_monthly must be >= 0")
+        if p.medicare_monthly < 0:
+            bad(f"{p.name}: medicare_monthly must be >= 0")
+    if assumptions.ltc_annual_cost < 0:
+        bad("ltc_annual_cost must be >= 0")
+    if not 1 <= assumptions.ltc_duration_years <= 10:
+        bad("ltc_duration_years must be 1–10")
     for field in (
         "state_tax_rate_pct",
         "heir_tax_rate_pct",
@@ -10145,6 +11377,7 @@ def create_retirement(
         "current_age": now_utc.year - first.birth_year,
         "retirement_age": first.retirement_age,
         **{f: getattr(assumptions, f) for f in _HOUSEHOLD_FIELDS},
+        "ltc_enabled": int(assumptions.ltc_enabled),
         "updated_at": updated_at,
     }
     cur = conn.execute(
@@ -10554,6 +11787,9 @@ _PLAN_ASSUMPTION_FIELDS = (
     "rental_taxable_pct",
     "rental_income_end_age",
     "effective_rental_income_monthly_usd",
+    "ltc_enabled",
+    "ltc_annual_cost",
+    "ltc_duration_years",
 )
 
 _PLAN_PERSON_FIELDS = (
@@ -10569,6 +11805,7 @@ _PLAN_PERSON_FIELDS = (
     "ss_claim_age",
     "ss_monthly_benefit",
     "pre_medicare_health_monthly",
+    "medicare_monthly",
 )
 
 
@@ -10899,6 +12136,8 @@ def get_plan_report(conn: sqlite3.Connection = Depends(get_db)):
             "summary": summary_out,
             "assumptions": {f: ret_data[f] for f in _PLAN_ASSUMPTION_FIELDS},
             "people": [{f: p[f] for f in _PLAN_PERSON_FIELDS} for p in ret_data["people"]],
+            "life_events": ret_data["life_events"],
+            "education_529_total": ret_data["education_529_total"],
         }
 
     return {
