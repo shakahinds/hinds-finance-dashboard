@@ -663,7 +663,74 @@ class RetirementAssumptionsIn(BaseModel):
     rsu_vest_tax_rate_pct: float = Field(
         40.0, description="Tax withheld when unvested stock units vest (sell-to-cover)."
     )
+    include_rental_income: Optional[bool] = Field(
+        None,
+        description="None = auto-enable when selected clamped net rental > 0.",
+    )
+    rental_income_source: str = Field(
+        "configured_run_rate",
+        description="'configured_run_rate' or 'trailing_12m_actual'.",
+    )
+    rental_income_growth_pct: Optional[float] = Field(
+        None,
+        description="Annual growth % for net rental income; None tracks plan inflation.",
+    )
+    rental_taxable_pct: float = Field(
+        100.0,
+        description="0–100%: share of net rental cash flow taxed as ordinary income.",
+    )
+    rental_income_end_age: Optional[int] = Field(
+        None,
+        description="Stop net rental income starting the year people[0] reaches this age.",
+    )
     people: list[RetirementPersonIn] = Field(..., min_length=1)
+
+
+class RentalIncomeSourceSummaryOut(BaseModel):
+    annual_gross_rent_usd: float = 0.0
+    annual_operating_expenses_usd: float = 0.0
+    annual_mortgage_usd: float = 0.0
+    annual_expenses_usd: float = 0.0
+    raw_annual_net_usd: float = 0.0
+    raw_monthly_net_usd: float = 0.0
+    annual_net_cash_flow_usd: float = 0.0
+    monthly_net_cash_flow_usd: float = 0.0
+    is_clamped: bool = False
+    months_with_activity: Optional[int] = None
+
+
+class RetirementRentalPropertyOut(BaseModel):
+    account_id: int
+    name: str
+    currency: str
+    auto_link_transactions: bool
+    has_configured_rental: bool
+    has_trailing_12m_activity: bool
+    configured_annual_gross_rent_usd: float = 0.0
+    configured_annual_operating_expenses_usd: float = 0.0
+    configured_annual_mortgage_usd: float = 0.0
+    configured_annual_net_usd: float = 0.0
+    configured_monthly_net_usd: float = 0.0
+    configured_is_negative: bool = False
+    trailing_12m_months_with_activity: int = 0
+    trailing_12m_annual_gross_rent_usd: float = 0.0
+    trailing_12m_annual_operating_expenses_usd: float = 0.0
+    trailing_12m_annual_mortgage_usd: float = 0.0
+    trailing_12m_annual_net_usd: float = 0.0
+    trailing_12m_monthly_net_usd: float = 0.0
+    trailing_12m_is_negative: bool = False
+
+
+class RetirementRentalSummaryOut(BaseModel):
+    window_start_month: str
+    window_end_month: str
+    property_count: int
+    properties: list[RetirementRentalPropertyOut] = []
+    configured_run_rate: RentalIncomeSourceSummaryOut
+    trailing_12m_actual: RentalIncomeSourceSummaryOut
+    negative_properties_configured: list[str] = []
+    negative_properties_trailing_12m: list[str] = []
+    warnings: list[str] = []
 
 
 class RetirementProjectionYear(BaseModel):
@@ -685,6 +752,7 @@ class RetirementProjectionYear(BaseModel):
     healthcare: float = 0.0
     ss_income: float = 0.0
     other_income: float = 0.0
+    rental_income: float = 0.0
     rmd: float = 0.0
     rsu_vest: float = 0.0
     rsu_vest_after_tax: float = 0.0  # the part of rsu_vest added to taxable
@@ -770,6 +838,10 @@ class RetirementAssumptionsOut(RetirementAssumptionsIn):
     rsu_vests: list["RsuVest"] = []
     # The same plan under the other spending_pattern, when spending is set.
     other_spending_pattern: Optional["SpendingPatternResult"] = None
+    include_rental_income: bool = False
+    effective_rental_income_annual_usd: float = 0.0
+    effective_rental_income_monthly_usd: float = 0.0
+    rental_income_summary: Optional[RetirementRentalSummaryOut] = None
 
 
 class ContributionSourceEntry(BaseModel):
@@ -1358,6 +1430,7 @@ _FLOW_KEYS = (
     "healthcare",
     "ss_income",
     "other_income",
+    "rental_income",
     "rmd",
     "rsu_vest",
     "rsu_vest_after_tax",
@@ -1423,6 +1496,10 @@ def compute_projection(
     annual_inflations: Optional[list[float]] = None,
     ss_cut_pct: float = 0.0,
     ss_cut_start_year: Optional[int] = None,
+    rental_income_annual: float = 0.0,
+    rental_income_growth_pct: Optional[float] = None,
+    rental_taxable_pct: float = 100.0,
+    rental_income_end_age: Optional[int] = None,
 ) -> list:
     """Deterministic year-by-year household projection from today until the
     last person reaches their life expectancy.
@@ -1582,6 +1659,16 @@ def compute_projection(
             household_age = sum(ages[k] for k in survivors) / len(survivors)
             smile *= 1 + spending_smile_change(household_age, retirement_spending_monthly * 12)
         other = other_income_monthly * 12 * t if in_drawdown else 0.0
+        rental_active = in_drawdown and (
+            rental_income_end_age is None or ages[0] < rental_income_end_age
+        )
+        rental_scale = (
+            t
+            if rental_income_growth_pct is None
+            else (1 + rental_income_growth_pct / 100.0) ** (i - 1)
+        )
+        rental = max(0.0, rental_income_annual) * rental_scale if rental_active else 0.0
+        taxable_rental = rental * (rental_taxable_pct / 100.0)
         ss = sum(
             people[k]["ss_monthly_benefit"] * 12 * t
             for k in range(n)
@@ -1600,8 +1687,8 @@ def compute_projection(
                 pretax[k] -= amount
                 rmd_total += amount
 
-        income = rmd_total + other + SS_TAXABLE_SHARE * ss
-        taxes = federal_tax(income, status, scale) + state * (rmd_total + other)
+        income = rmd_total + other + taxable_rental + SS_TAXABLE_SHARE * ss
+        taxes = federal_tax(income, status, scale) + state * (rmd_total + other + taxable_rental)
         penalties = cg_tax = wd_taxable = wd_pretax = wd_roth = 0.0
         penalized: set[str] = set()
 
@@ -1666,7 +1753,7 @@ def compute_projection(
 
         # 1. Spending (plus tax on RMDs and other income): taxable first, then
         #    pretax and Roth in withdrawal_order.
-        gap = need + taxes - ss - other - rmd_total
+        gap = need + taxes - ss - other - rental - rmd_total
         taxes += rsu_tax
         if gap < 0:
             taxable += -gap
@@ -1741,7 +1828,14 @@ def compute_projection(
             continue
 
         total_spendable_income = (
-            ss + other + rmd_total + (rsu_vest - rsu_tax) + wd_taxable + wd_pretax + wd_roth
+            ss
+            + other
+            + rental
+            + rmd_total
+            + (rsu_vest - rsu_tax)
+            + wd_taxable
+            + wd_pretax
+            + wd_roth
         )
         total_outflow = need + taxes + penalties
 
@@ -1757,6 +1851,7 @@ def compute_projection(
                     "healthcare": healthcare,
                     "ss_income": ss,
                     "other_income": other,
+                    "rental_income": rental,
                     "rmd": rmd_total,
                     "rsu_vest": rsu_vest,
                     "rsu_vest_after_tax": rsu_vest - rsu_tax,
@@ -1816,7 +1911,11 @@ def summarize_projection(
     penalty = next((r for r in rows if r["penalties"] > 0), None)
     # SS and other income inflate with spending, so the highest ratio is the
     # one once every person's SS has started.
-    coverage = [(r["ss_income"] + r["other_income"]) / r["need"] for r in rows if r["need"] > 0]
+    coverage = [
+        (r["ss_income"] + r["other_income"] + r["rental_income"]) / r["need"]
+        for r in rows
+        if r["need"] > 0
+    ]
     end = rows[-1]
     return {
         "drawdown_configured": drawdown_configured,
@@ -8471,6 +8570,348 @@ def _assign_owners(
     return pretax_by, roth_by
 
 
+def _compute_retirement_rental_summary(
+    conn: sqlite3.Connection,
+) -> RetirementRentalSummaryOut:
+    """Compute household-level Configured Run-Rate and Trailing 12-Month Actual
+    net rental cash flow in USD across all real_estate accounts without
+    double-counting unassigned bank/card transactions or reconciled PM deposits.
+    """
+    current_ym = datetime.now(timezone.utc).strftime("%Y-%m")
+    window_start_month = _shift_month(current_ym, -11)
+    window_end_month = current_ym
+
+    prop_rows = conn.execute(
+        "SELECT id, name, currency FROM accounts WHERE type = 'real_estate' ORDER BY name ASC, id ASC"
+    ).fetchall()
+    if not prop_rows:
+        empty_cfg = RentalIncomeSourceSummaryOut(months_with_activity=None)
+        empty_ttm = RentalIncomeSourceSummaryOut(months_with_activity=0)
+        return RetirementRentalSummaryOut(
+            window_start_month=window_start_month,
+            window_end_month=window_end_month,
+            property_count=0,
+            properties=[],
+            configured_run_rate=empty_cfg,
+            trailing_12m_actual=empty_ttm,
+            negative_properties_configured=[],
+            negative_properties_trailing_12m=[],
+            warnings=[],
+        )
+
+    rates = _fx_rate_map(conn)
+    prop_ids = [r["id"] for r in prop_rows]
+    prop_meta: dict[int, dict] = {}
+    for r in prop_rows:
+        pid = r["id"]
+        prop_cur = r["currency"] or "USD"
+        config_row = conn.execute(
+            "SELECT * FROM rental_config WHERE account_id = ?", (pid,)
+        ).fetchone()
+        cfg = _rental_config_dict(config_row, pid)
+        monthly_rent = cfg["monthly_rent"]
+        auto_link = bool(cfg["auto_link_transactions"])
+
+        fc_rows = conn.execute(
+            "SELECT * FROM rental_fixed_costs WHERE account_id = ? ORDER BY id ASC",
+            (pid,),
+        ).fetchall()
+        active_fcs = [
+            fc
+            for fc in (_serialize_fixed_cost(fr) for fr in fc_rows)
+            if _fixed_cost_active_in_month(fc, current_ym)
+        ]
+        has_configured = (monthly_rent is not None and monthly_rent > 0) or len(active_fcs) > 0
+        if has_configured:
+            cfg_gross_prop = round((monthly_rent or 0.0) * 12.0, 2)
+            cfg_op_prop = round(sum(fc.annual_amount for fc in active_fcs if not fc.is_mortgage), 2)
+            cfg_mtg_prop = round(sum(fc.annual_amount for fc in active_fcs if fc.is_mortgage), 2)
+            cfg_net_prop = round(cfg_gross_prop - cfg_op_prop - cfg_mtg_prop, 2)
+            cfg_gross_usd = _cents(_convert_usd(cfg_gross_prop, prop_cur, rates))
+            cfg_op_usd = _cents(_convert_usd(cfg_op_prop, prop_cur, rates))
+            cfg_mtg_usd = _cents(_convert_usd(cfg_mtg_prop, prop_cur, rates))
+            cfg_net_usd = _cents(_convert_usd(cfg_net_prop, prop_cur, rates))
+            cfg_monthly_net_usd = _cents(cfg_net_usd / 12.0)
+            cfg_is_neg = cfg_net_usd < 0
+        else:
+            cfg_gross_usd = cfg_op_usd = cfg_mtg_usd = cfg_net_usd = cfg_monthly_net_usd = 0.0
+            cfg_is_neg = False
+
+        pm_rows = conn.execute(
+            """
+            SELECT * FROM rental_pm_statements
+            WHERE account_id = ? AND month >= ? AND month <= ?
+            ORDER BY month ASC, id ASC
+            """,
+            (pid, window_start_month, window_end_month),
+        ).fetchall()
+        pm_statements = [_serialize_pm_statement(conn, pr) for pr in pm_rows]
+        gross_months = {
+            s.month: s.id for s in pm_statements if s.accounting_mode == "gross_statement"
+        }
+
+        prop_meta[pid] = {
+            "account_id": pid,
+            "name": r["name"],
+            "currency": prop_cur,
+            "auto_link_transactions": auto_link,
+            "has_configured_rental": has_configured,
+            "cfg_gross_usd": cfg_gross_usd,
+            "cfg_op_usd": cfg_op_usd,
+            "cfg_mtg_usd": cfg_mtg_usd,
+            "cfg_net_usd": cfg_net_usd,
+            "cfg_monthly_net_usd": cfg_monthly_net_usd,
+            "cfg_is_neg": cfg_is_neg,
+            "pm_statements": pm_statements,
+            "gross_months": gross_months,
+            "has_presence": has_configured or len(pm_statements) > 0,
+            "ttm_gross_usd": 0.0,
+            "ttm_op_usd": 0.0,
+            "ttm_mtg_usd": 0.0,
+            "ttm_months": set(),
+        }
+
+    # Cross-window reconciliation map across ALL years for gross_statement PM statements
+    recon_rows = conn.execute(
+        """
+        SELECT id, reconciled_transaction_id FROM rental_pm_statements
+        WHERE accounting_mode = 'gross_statement'
+          AND reconciled_transaction_id IS NOT NULL
+        """
+    ).fetchall()
+    reconciled_tx_map = {r["reconciled_transaction_id"]: r["id"] for r in recon_rows}
+
+    placeholders = ",".join("?" for _ in prop_ids)
+    tx_rows = conn.execute(
+        f"""
+        SELECT t.*, a.type AS source_account_type, a.currency AS source_account_currency,
+               rta.property_account_id AS assigned_property_id
+        FROM transactions t
+        JOIN accounts a ON a.id = t.account_id
+        LEFT JOIN rental_transaction_assignments rta ON rta.transaction_id = t.id
+        WHERE t.date >= ? AND t.date < ?
+          AND (
+              t.account_id IN ({placeholders})
+              OR rta.property_account_id IN ({placeholders})
+              OR (rta.property_account_id IS NULL AND a.type IN ('checking', 'savings', 'credit'))
+          )
+        ORDER BY t.date ASC, t.id ASC
+        """,
+        [f"{window_start_month}-01", f"{window_end_month}-32", *prop_ids, *prop_ids],
+    ).fetchall()
+
+    direct_or_assigned: list[sqlite3.Row] = []
+    unassigned_candidates: list[sqlite3.Row] = []
+    for r in tx_rows:
+        if r["account_id"] in prop_meta:
+            prop_meta[r["account_id"]]["has_presence"] = True
+            direct_or_assigned.append(r)
+        elif r["assigned_property_id"] in prop_meta:
+            prop_meta[r["assigned_property_id"]]["has_presence"] = True
+            direct_or_assigned.append(r)
+        else:
+            cat_norm = _normalize_rental_category(r["category"])
+            is_inc = cat_norm in RENTAL_INCOME_CATEGORIES
+            is_exp = cat_norm in RENTAL_EXPENSE_CATEGORY_MAP
+            if r["source_account_type"] == "credit":
+                if is_exp:
+                    unassigned_candidates.append(r)
+            elif is_inc or is_exp:
+                unassigned_candidates.append(r)
+
+    warnings: list[str] = []
+    eligible_targets = sorted(
+        (m for m in prop_meta.values() if m["auto_link_transactions"]),
+        key=lambda m: m["account_id"],
+    )
+    active_eligible = [m for m in eligible_targets if m["has_presence"]]
+    primary_target_id: Optional[int] = None
+    if active_eligible:
+        primary_target_id = active_eligible[0]["account_id"]
+        if len(active_eligible) >= 2 and unassigned_candidates:
+            warnings.append(
+                "Multiple rental properties have auto-link enabled; unassigned bank/card rental "
+                "transactions were attributed once to "
+                f"{active_eligible[0]['name']}. Assign transactions explicitly in Data & Settings "
+                "or disable auto-link on other properties."
+            )
+    elif eligible_targets:
+        primary_target_id = eligible_targets[0]["account_id"]
+
+    def _apply_tx(target_id: int, r: sqlite3.Row, is_direct: bool, is_assigned: bool) -> None:
+        meta = prop_meta[target_id]
+        src_type = r["source_account_type"]
+        src_cur = r["source_account_currency"] or "USD"
+        cat_norm = _normalize_rental_category(r["category"])
+        is_income_cat = cat_norm in RENTAL_INCOME_CATEGORIES
+        raw_usd = _convert_usd(r["amount"], src_cur, rates)
+
+        if is_direct:
+            impact_usd = _cents(raw_usd)
+            is_income_entry = impact_usd > 0
+            _, _, is_mortgage, _ = (
+                (None, "income", False, False)
+                if is_income_entry
+                else _classify_rental_expense(r["category"], direct=True)
+            )
+        elif src_type == "credit":
+            impact_usd = _cents(-raw_usd)
+            is_income_entry = False
+            _, _, is_mortgage, _ = _classify_rental_expense(r["category"], direct=is_assigned)
+        else:
+            impact_usd = _cents(raw_usd)
+            is_income_entry = is_income_cat
+            if is_income_entry:
+                is_mortgage = False
+            else:
+                _, _, is_mortgage, _ = _classify_rental_expense(r["category"], direct=is_assigned)
+
+        tx_month = r["date"][:7]
+        if not is_direct and src_type in ("checking", "savings") and is_income_entry:
+            if r["id"] in reconciled_tx_map or tx_month in meta["gross_months"]:
+                return
+
+        meta["ttm_months"].add(tx_month)
+        if is_income_entry:
+            meta["ttm_gross_usd"] = _cents(meta["ttm_gross_usd"] + impact_usd)
+        else:
+            exp_mag = _cents(-impact_usd)
+            if is_mortgage:
+                meta["ttm_mtg_usd"] = _cents(meta["ttm_mtg_usd"] + exp_mag)
+            else:
+                meta["ttm_op_usd"] = _cents(meta["ttm_op_usd"] + exp_mag)
+
+    for r in direct_or_assigned:
+        if r["account_id"] in prop_meta:
+            _apply_tx(r["account_id"], r, is_direct=True, is_assigned=False)
+        else:
+            _apply_tx(r["assigned_property_id"], r, is_direct=False, is_assigned=True)
+
+    if primary_target_id is not None:
+        for r in unassigned_candidates:
+            _apply_tx(primary_target_id, r, is_direct=False, is_assigned=False)
+
+    # Fold in gross_statement PM statements for each property
+    for meta in prop_meta.values():
+        prop_cur = meta["currency"]
+        for stmt in meta["pm_statements"]:
+            if stmt.accounting_mode != "gross_statement":
+                continue
+            meta["ttm_months"].add(stmt.month)
+            for ln in stmt.lines:
+                amt_usd = _cents(_convert_usd(ln.amount, prop_cur, rates))
+                if ln.line_type == "income":
+                    meta["ttm_gross_usd"] = _cents(meta["ttm_gross_usd"] + amt_usd)
+                else:
+                    se_line, _, is_mortgage, _ = _classify_rental_expense(ln.category, direct=True)
+                    eff_se_line = ln.schedule_e_line or se_line
+                    if eff_se_line == "mortgage_interest" and not is_mortgage:
+                        is_mortgage = True
+                    if is_mortgage:
+                        meta["ttm_mtg_usd"] = _cents(meta["ttm_mtg_usd"] + amt_usd)
+                    else:
+                        meta["ttm_op_usd"] = _cents(meta["ttm_op_usd"] + amt_usd)
+
+    properties_out: list[RetirementRentalPropertyOut] = []
+    all_ttm_months: set[str] = set()
+    neg_cfg: list[str] = []
+    neg_ttm: list[str] = []
+
+    cfg_gross_total = cfg_op_total = cfg_mtg_total = cfg_raw_net_total = 0.0
+    ttm_gross_total = ttm_op_total = ttm_mtg_total = ttm_raw_net_total = 0.0
+
+    for meta in prop_meta.values():
+        ttm_month_count = len(meta["ttm_months"])
+        has_ttm = ttm_month_count > 0
+        if not meta["has_configured_rental"] and not has_ttm:
+            continue
+
+        ttm_net = _cents(meta["ttm_gross_usd"] - meta["ttm_op_usd"] - meta["ttm_mtg_usd"])
+        ttm_monthly_net = _cents(ttm_net / 12.0)
+        ttm_is_neg = has_ttm and ttm_net < 0
+
+        properties_out.append(
+            RetirementRentalPropertyOut(
+                account_id=meta["account_id"],
+                name=meta["name"],
+                currency=meta["currency"],
+                auto_link_transactions=meta["auto_link_transactions"],
+                has_configured_rental=meta["has_configured_rental"],
+                has_trailing_12m_activity=has_ttm,
+                configured_annual_gross_rent_usd=meta["cfg_gross_usd"],
+                configured_annual_operating_expenses_usd=meta["cfg_op_usd"],
+                configured_annual_mortgage_usd=meta["cfg_mtg_usd"],
+                configured_annual_net_usd=meta["cfg_net_usd"],
+                configured_monthly_net_usd=meta["cfg_monthly_net_usd"],
+                configured_is_negative=meta["cfg_is_neg"],
+                trailing_12m_months_with_activity=ttm_month_count,
+                trailing_12m_annual_gross_rent_usd=meta["ttm_gross_usd"],
+                trailing_12m_annual_operating_expenses_usd=meta["ttm_op_usd"],
+                trailing_12m_annual_mortgage_usd=meta["ttm_mtg_usd"],
+                trailing_12m_annual_net_usd=ttm_net,
+                trailing_12m_monthly_net_usd=ttm_monthly_net,
+                trailing_12m_is_negative=ttm_is_neg,
+            )
+        )
+        all_ttm_months.update(meta["ttm_months"])
+        if meta["cfg_is_neg"]:
+            neg_cfg.append(meta["name"])
+        if ttm_is_neg:
+            neg_ttm.append(meta["name"])
+
+        cfg_gross_total = _cents(cfg_gross_total + meta["cfg_gross_usd"])
+        cfg_op_total = _cents(cfg_op_total + meta["cfg_op_usd"])
+        cfg_mtg_total = _cents(cfg_mtg_total + meta["cfg_mtg_usd"])
+        cfg_raw_net_total = _cents(cfg_raw_net_total + meta["cfg_net_usd"])
+
+        ttm_gross_total = _cents(ttm_gross_total + meta["ttm_gross_usd"])
+        ttm_op_total = _cents(ttm_op_total + meta["ttm_op_usd"])
+        ttm_mtg_total = _cents(ttm_mtg_total + meta["ttm_mtg_usd"])
+        ttm_raw_net_total = _cents(ttm_raw_net_total + ttm_net)
+
+    cfg_clamped_annual = max(0.0, cfg_raw_net_total)
+    ttm_clamped_annual = max(0.0, ttm_raw_net_total)
+
+    return RetirementRentalSummaryOut(
+        window_start_month=window_start_month,
+        window_end_month=window_end_month,
+        property_count=len(properties_out),
+        properties=properties_out,
+        configured_run_rate=RentalIncomeSourceSummaryOut(
+            annual_gross_rent_usd=cfg_gross_total,
+            annual_operating_expenses_usd=cfg_op_total,
+            annual_mortgage_usd=cfg_mtg_total,
+            annual_expenses_usd=_cents(cfg_op_total + cfg_mtg_total),
+            raw_annual_net_usd=cfg_raw_net_total,
+            raw_monthly_net_usd=_cents(cfg_raw_net_total / 12.0),
+            annual_net_cash_flow_usd=cfg_clamped_annual,
+            monthly_net_cash_flow_usd=_cents(cfg_clamped_annual / 12.0),
+            is_clamped=cfg_raw_net_total < 0,
+            months_with_activity=None,
+        ),
+        trailing_12m_actual=RentalIncomeSourceSummaryOut(
+            annual_gross_rent_usd=ttm_gross_total,
+            annual_operating_expenses_usd=ttm_op_total,
+            annual_mortgage_usd=ttm_mtg_total,
+            annual_expenses_usd=_cents(ttm_op_total + ttm_mtg_total),
+            raw_annual_net_usd=ttm_raw_net_total,
+            raw_monthly_net_usd=_cents(ttm_raw_net_total / 12.0),
+            annual_net_cash_flow_usd=ttm_clamped_annual,
+            monthly_net_cash_flow_usd=_cents(ttm_clamped_annual / 12.0),
+            is_clamped=ttm_raw_net_total < 0,
+            months_with_activity=len(all_ttm_months),
+        ),
+        negative_properties_configured=neg_cfg,
+        negative_properties_trailing_12m=neg_ttm,
+        warnings=warnings,
+    )
+
+
+@app.get("/api/retirement/rental-summary", response_model=RetirementRentalSummaryOut)
+def get_retirement_rental_summary(conn: sqlite3.Connection = Depends(get_db)):
+    return _compute_retirement_rental_summary(conn)
+
+
 @app.get("/api/retirement/accounts", response_model=RetirementAccountsOut)
 def get_retirement_accounts(conn: sqlite3.Connection = Depends(get_db)):
     buckets = _retirement_buckets(conn)
@@ -8504,6 +8945,24 @@ def _prepare_retirement_projection_inputs(
         balance_derived = False
 
     household = {f: data[f] for f in _HOUSEHOLD_FIELDS}
+    rental_summary = _compute_retirement_rental_summary(conn)
+    selected_source = (
+        rental_summary.trailing_12m_actual
+        if household.get("rental_income_source") == "trailing_12m_actual"
+        else rental_summary.configured_run_rate
+    )
+    raw_include_rental = household.get("include_rental_income")
+    include_rental_resolved = (
+        bool(raw_include_rental)
+        if raw_include_rental is not None
+        else selected_source.annual_net_cash_flow_usd > 0
+    )
+    effective_rental_annual = (
+        selected_source.annual_net_cash_flow_usd if include_rental_resolved else 0.0
+    )
+    effective_rental_monthly = (
+        selected_source.monthly_net_cash_flow_usd if include_rental_resolved else 0.0
+    )
     spending = household["retirement_spending_monthly"]
     # Each grant's unvested units are assumed to vest in full on its next
     # vest date (the statements list one date per award).
@@ -8528,7 +8987,12 @@ def _prepare_retirement_projection_inputs(
         taxable_total=taxable,
         this_year=this_year,
         rsu_vests=rsu_vests,
-        **{f: v for f, v in household.items() if f != "return_volatility_pct"},
+        rental_income_annual=effective_rental_annual,
+        **{
+            f: v
+            for f, v in household.items()
+            if f not in ("return_volatility_pct", "include_rental_income", "rental_income_source")
+        },
     )
     return {
         "this_year": this_year,
@@ -8542,6 +9006,10 @@ def _prepare_retirement_projection_inputs(
         "spending": spending,
         "rsu_vests": rsu_vests,
         "projection_kwargs": projection_kwargs,
+        "rental_summary": rental_summary,
+        "include_rental_resolved": include_rental_resolved,
+        "effective_rental_annual": effective_rental_annual,
+        "effective_rental_monthly": effective_rental_monthly,
     }
 
 
@@ -8619,12 +9087,19 @@ def _build_retirement_out(
             )
         )
 
+    household_out = {
+        **household,
+        "include_rental_income": inputs["include_rental_resolved"],
+    }
     return RetirementAssumptionsOut(
         id=data["id"],
         updated_at=data["updated_at"],
         current_balance=current_balance,
         balance_derived=balance_derived,
-        **household,
+        **household_out,
+        effective_rental_income_annual_usd=inputs["effective_rental_annual"],
+        effective_rental_income_monthly_usd=inputs["effective_rental_monthly"],
+        rental_income_summary=inputs["rental_summary"],
         pretax_total=buckets.pretax_total,
         roth_total=buckets.roth_total,
         taxable_investable_total=buckets.taxable_investable_total,
@@ -9714,6 +10189,20 @@ def _validate_retirement(assumptions: RetirementAssumptionsIn) -> None:
         bad("guardrail_trigger_pct must be between 0 and 100")
     if assumptions.spending_pattern not in SPENDING_PATTERNS:
         bad(f"spending_pattern must be one of {sorted(SPENDING_PATTERNS)}")
+    if assumptions.rental_income_source not in {"configured_run_rate", "trailing_12m_actual"}:
+        bad("rental_income_source must be 'configured_run_rate' or 'trailing_12m_actual'")
+    if not 0.0 <= assumptions.rental_taxable_pct <= 100.0:
+        bad("rental_taxable_pct must be 0–100")
+    if (
+        assumptions.rental_income_growth_pct is not None
+        and not -10.0 <= assumptions.rental_income_growth_pct <= 20.0
+    ):
+        bad("rental_income_growth_pct must be between -10 and 20")
+    if (
+        assumptions.rental_income_end_age is not None
+        and not 1 <= assumptions.rental_income_end_age <= 120
+    ):
+        bad("rental_income_end_age must be 1–120")
 
 
 @app.post("/api/retirement", response_model=RetirementAssumptionsOut)
@@ -10158,6 +10647,12 @@ _PLAN_ASSUMPTION_FIELDS = (
     "roth_conversion_bracket_pct",
     "roth_conversion_annual",
     "roth_conversion_stop_age",
+    "include_rental_income",
+    "rental_income_source",
+    "rental_income_growth_pct",
+    "rental_taxable_pct",
+    "rental_income_end_age",
+    "effective_rental_income_monthly_usd",
 )
 
 _PLAN_PERSON_FIELDS = (

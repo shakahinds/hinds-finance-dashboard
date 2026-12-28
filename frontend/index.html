@@ -537,6 +537,35 @@
   .ret-baseline .btn { padding: 0.35rem 0.8rem; font-size: 0.8rem; margin: 0.5rem 0.5rem 0 0; }
   .ret-baseline details { margin-top: 0.5rem; color: var(--muted); }
   .ret-baseline summary { cursor: pointer; }
+  .ret-rental-panel { background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 0.9rem 1rem; margin: 0.25rem 0 1rem; font-size: 0.88rem; }
+  .ret-rental-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; margin-bottom: 0.65rem; }
+  .ret-rental-toggle { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 600; margin: 0; cursor: pointer; }
+  .ret-rental-toggle input[type="checkbox"] { width: auto; margin: 0; cursor: pointer; }
+  .ret-rental-badge { font-variant-numeric: tabular-nums; font-size: 0.8rem; font-weight: 600; padding: 0.2rem 0.55rem; border-radius: 999px; background: rgba(255, 214, 10, 0.16); color: #ffd60a; border: 1px solid rgba(255, 214, 10, 0.35); }
+  .ret-rental-badge.is-muted { background: var(--card); color: var(--muted); border-color: var(--border); }
+  .ret-rental-badge.is-warn { background: rgba(255, 159, 10, 0.16); color: #ff9f0a; border-color: rgba(255, 159, 10, 0.4); }
+  .ret-rental-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; margin-bottom: 0.65rem; }
+  .ret-rental-source-card { display: flex; gap: 0.55rem; align-items: flex-start; padding: 0.65rem 0.75rem; border-radius: 10px; border: 1px solid var(--border); background: var(--card); cursor: pointer; transition: border-color 0.15s; min-width: 0; }
+  .ret-rental-source-card.is-selected { border-color: #ffd60a; }
+  .ret-rental-source-card input[type="radio"] { width: auto; margin: 0.2rem 0 0; flex-shrink: 0; }
+  .ret-rental-source-body { min-width: 0; flex: 1; }
+  .ret-rental-source-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; font-weight: 600; font-size: 0.84rem; }
+  .ret-rental-source-val { font-variant-numeric: tabular-nums; font-size: 1rem; font-weight: 700; margin-top: 0.15rem; }
+  .ret-rental-source-sub { color: var(--muted); font-size: 0.76rem; margin-top: 0.15rem; line-height: 1.3; }
+  .ret-rental-neg-pill { display: inline-block; font-size: 0.68rem; font-weight: 700; padding: 0.1rem 0.4rem; border-radius: 999px; background: rgba(255, 69, 58, 0.16); color: #ff453a; border: 1px solid rgba(255, 69, 58, 0.35); }
+  .ret-rental-warning-banner { background: rgba(255, 159, 10, 0.12); border: 1px solid rgba(255, 159, 10, 0.4); color: #ff9f0a; border-radius: 8px; padding: 0.55rem 0.7rem; font-size: 0.81rem; line-height: 1.4; margin-bottom: 0.65rem; font-variant-numeric: tabular-nums; }
+  .ret-rental-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.65rem; margin-top: 0.65rem; }
+  .ret-rental-controls > div { min-width: 0; }
+  .ret-rental-controls label { font-size: 0.78rem; }
+  .ret-rental-hint { color: var(--muted); font-size: 0.73rem; margin-top: 0.2rem; }
+  .ret-rental-breakdown { margin-top: 0.4rem; font-size: 0.8rem; color: var(--muted); }
+  .ret-rental-breakdown summary { cursor: pointer; font-weight: 500; }
+  .ret-rental-breakdown-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.35rem 1rem; padding: 0.3rem 0; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+  .ret-rental-breakdown-row:last-child { border-bottom: none; }
+  @media (max-width: 640px) {
+    .ret-rental-sources { grid-template-columns: 1fr; }
+    .ret-rental-controls { grid-template-columns: 1fr; }
+  }
   .ret-year-table td, .ret-year-table th { white-space: nowrap; text-align: right; font-size: 0.8rem; padding: 0.4rem 0.4rem; }
   .ret-year-table th { white-space: normal; vertical-align: bottom; line-height: 1.2; font-size: 0.68rem; letter-spacing: 0; }
   .ret-year-table td:last-child { white-space: normal; min-width: 5.5rem; }
@@ -3491,9 +3520,67 @@
               <input type="number" id="ret-spending" step="1" placeholder="e.g. 12000">
             </div>
             <div>
-              <label for="ret-other-income">Other income per month in retirement (today's $)</label>
-              <input type="number" id="ret-other-income" step="1" value="0">
-              <button type="button" class="btn-link" style="margin:0.25rem 0 0.75rem;" onclick="useRentalIncome()">Use net rental income</button>
+              <label for="ret-other-income">Other non-rental income per month (today's $)</label>
+              <input type="number" id="ret-other-income" step="1" value="0" placeholder="e.g. pension or annuity">
+            </div>
+          </div>
+          <div id="ret-rental-panel" class="ret-rental-panel">
+            <div class="ret-rental-head">
+              <label class="ret-rental-toggle" for="ret-include-rental">
+                <input type="checkbox" id="ret-include-rental" onchange="updateRetirementRentalPreview()">
+                <span>Include Net Rental Income</span>
+              </label>
+              <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.5rem;">
+                <span id="ret-rental-active-badge" class="ret-rental-badge is-muted">$0/mo</span>
+                <button type="button" class="btn-link" onclick="openRentalDataSettings('rental-config-card')">Manage Rental Data →</button>
+              </div>
+            </div>
+            <div id="ret-rental-sources" class="ret-rental-sources">
+              <label class="ret-rental-source-card is-selected" id="ret-rental-card-configured">
+                <input type="radio" name="ret-rental-source" id="ret-rental-source-configured" value="configured_run_rate" checked onchange="updateRetirementRentalPreview()">
+                <div class="ret-rental-source-body">
+                  <div class="ret-rental-source-title">
+                    <span>Configured run-rate</span>
+                    <span id="ret-rental-cfg-neg-pill" class="ret-rental-neg-pill" hidden>Cash-flow negative</span>
+                  </div>
+                  <div class="ret-rental-source-val" id="ret-rental-cfg-val">$0/mo</div>
+                  <div class="ret-rental-source-sub" id="ret-rental-cfg-sub">Target rent − scheduled expenses &amp; mortgage</div>
+                </div>
+              </label>
+              <label class="ret-rental-source-card" id="ret-rental-card-trailing">
+                <input type="radio" name="ret-rental-source" id="ret-rental-source-trailing" value="trailing_12m_actual" onchange="updateRetirementRentalPreview()">
+                <div class="ret-rental-source-body">
+                  <div class="ret-rental-source-title">
+                    <span>Trailing 12-month actual</span>
+                    <span id="ret-rental-ttm-neg-pill" class="ret-rental-neg-pill" hidden>Cash-flow negative</span>
+                  </div>
+                  <div class="ret-rental-source-val" id="ret-rental-ttm-val">$0/mo</div>
+                  <div class="ret-rental-source-sub" id="ret-rental-ttm-sub">Last 12 months of recorded rental cash flow</div>
+                </div>
+              </label>
+            </div>
+            <div id="ret-rental-warning-banner" class="ret-rental-warning-banner" hidden></div>
+            <div id="ret-rental-empty-hint" class="ret-rental-hint" hidden>No configured rental properties or activity yet — configure monthly rent and fixed costs in <strong>Data &amp; Settings → Rental</strong>.</div>
+            <details id="ret-rental-breakdown" class="ret-rental-breakdown" hidden>
+              <summary>Per-property breakdown (USD)</summary>
+              <div id="ret-rental-breakdown-list"></div>
+            </details>
+            <div class="ret-rental-controls">
+              <div>
+                <label for="ret-rental-growth">Net rental growth rate (%/yr)</label>
+                <input type="number" id="ret-rental-growth" step="0.1" placeholder="Plan inflation">
+                <div class="ret-rental-hint">Blank tracks plan inflation</div>
+              </div>
+              <div>
+                <label for="ret-rental-taxable-pct">Taxable % of net rental</label>
+                <input type="number" id="ret-rental-taxable-pct" step="1" min="0" max="100" value="100">
+                <div class="ret-rental-hint">Lower e.g. to 50% to model a depreciation shield</div>
+              </div>
+              <div>
+                <label for="ret-rental-end-age">End rental income at age</label>
+                <input type="number" id="ret-rental-end-age" step="1" min="1" max="120" placeholder="Lifetime">
+                <div class="ret-rental-hint">Stops when primary person reaches this age</div>
+              </div>
             </div>
           </div>
           <div id="ret-baseline" class="ret-baseline" style="display:none;"></div>
@@ -3804,7 +3891,7 @@
           <div class="ret-table-wrap">
             <table class="ret-year-table">
               <thead><tr>
-                <th>Year</th><th>Ages</th><th>Spending</th><th>Health ins. (in spending)</th><th>SS + other income</th><th>RMD</th>
+                <th>Year</th><th>Ages</th><th>Spending</th><th>Health ins. (in spending)</th><th>SS + other income</th><th>Net rental</th><th>RMD</th>
                 <th>Roth conversion</th><th>From taxable</th><th>From pre-tax</th><th>From Roth</th><th>Taxes &amp; penalties</th><th>Federal bracket</th>
                 <th>Balance (today's $)</th><th>Notes</th>
               </tr></thead>
@@ -11354,14 +11441,18 @@
   });
   const fmtShort = v => formatCompactMoney(v, 'USD');
 
+  let retRentalSummary = null;
+
   async function loadRetirementTab() {
     loadPlanCoach();
     try {
-      const [accountsData, data, baseline] = await Promise.all([
+      const [accountsData, data, baseline, rentalSummary] = await Promise.all([
         apiFetch(`${API}/retirement/accounts`),
         apiFetch(`${API}/retirement`),
         apiFetch(`${API}/spending/baseline`),
+        apiFetch('/api/retirement/rental-summary'),
       ]);
+      retRentalSummary = rentalSummary || null;
       renderSpendingBaseline(baseline);
       retirementHasLinkedAccounts = accountsData.has_linked_accounts;
       renderRetirementAccounts(accountsData, data);
@@ -11381,10 +11472,12 @@
         document.getElementById('ret-spending-pattern').value = data.spending_pattern;
         document.getElementById('ret-conv-bracket').value = String(data.roth_conversion_bracket_pct);
         document.getElementById('ret-conv-stop').value = data.roth_conversion_stop_age ?? '';
+        renderRetirementRentalPanel(retRentalSummary || data.rental_income_summary, data);
         renderRetirementProjection(data);
         loadRetirementStressTests();
         loadRetirementScenarios();
       } else {
+        renderRetirementRentalPanel(retRentalSummary, null);
         retirementData = null;
         renderRetirementIncomeTaxChart(null);
         stressFetchSeq++;
@@ -11505,19 +11598,164 @@
     showToast('Spending goal filled in — Save & Project to apply');
   }
 
-  async function useRentalIncome() {
-    const property = accounts.find(a => a.type === 'real_estate');
-    if (!property) { showToast('No real estate account yet'); return; }
-    try {
-      const summary = await apiFetch(`${API}/rental/summary?account_id=${property.id}`);
-      const hasActivity = (summary.months_with_activity || 0) > 0 || summary.has_fixed_costs;
-      if (!hasActivity || summary.monthly_net_cash_flow_usd == null || Number.isNaN(Number(summary.monthly_net_cash_flow_usd))) {
-        showToast('No rental transactions this year yet');
-        return;
+  function getSelectedRentalSource() {
+    const trailing = document.getElementById('ret-rental-source-trailing');
+    return trailing && trailing.checked ? 'trailing_12m_actual' : 'configured_run_rate';
+  }
+
+  function updateRentalGrowthPlaceholder() {
+    const growthEl = document.getElementById('ret-rental-growth');
+    const inflEl = document.getElementById('ret-inflation');
+    if (!growthEl) return;
+    const inflVal = inflEl && inflEl.value !== '' ? inflEl.value : '2.5';
+    growthEl.placeholder = `Plan inflation (${inflVal}%)`;
+  }
+
+  function updateRetirementRentalPreview() {
+    const summary = retRentalSummary;
+    const source = getSelectedRentalSource();
+    const cfgCard = document.getElementById('ret-rental-card-configured');
+    const ttmCard = document.getElementById('ret-rental-card-trailing');
+    if (cfgCard) cfgCard.classList.toggle('is-selected', source === 'configured_run_rate');
+    if (ttmCard) ttmCard.classList.toggle('is-selected', source === 'trailing_12m_actual');
+
+    const includeEl = document.getElementById('ret-include-rental');
+    const include = includeEl ? includeEl.checked : false;
+    const badgeEl = document.getElementById('ret-rental-active-badge');
+    const warnEl = document.getElementById('ret-rental-warning-banner');
+    if (!summary) {
+      if (badgeEl) {
+        badgeEl.textContent = include ? `${formatWholeMoney(0, 'USD')}/mo` : 'Excluded';
+        badgeEl.className = 'ret-rental-badge is-muted';
       }
-      document.getElementById('ret-other-income').value = Math.round(summary.monthly_net_cash_flow_usd);
-      showToast('Monthly net rental cash flow filled in — save to apply');
-    } catch (e) { /* toast already shown */ }
+      if (warnEl) warnEl.hidden = true;
+      return;
+    }
+
+    const active = source === 'trailing_12m_actual'
+      ? summary.trailing_12m_actual
+      : summary.configured_run_rate;
+    const negNames = source === 'trailing_12m_actual'
+      ? (summary.negative_properties_trailing_12m || [])
+      : (summary.negative_properties_configured || []);
+
+    if (badgeEl) {
+      if (!include) {
+        badgeEl.textContent = 'Excluded';
+        badgeEl.className = 'ret-rental-badge is-muted';
+      } else if (active.is_clamped) {
+        badgeEl.textContent = `${formatWholeMoney(0, 'USD')}/mo (clamped)`;
+        badgeEl.className = 'ret-rental-badge is-warn';
+      } else if (active.annual_net_cash_flow_usd > 0) {
+        badgeEl.textContent = `${formatWholeMoney(active.monthly_net_cash_flow_usd, 'USD', { showPlus: true })}/mo (${formatWholeMoney(active.annual_net_cash_flow_usd, 'USD')}/yr)`;
+        badgeEl.className = 'ret-rental-badge';
+      } else {
+        badgeEl.textContent = `${formatWholeMoney(0, 'USD')}/mo`;
+        badgeEl.className = 'ret-rental-badge is-muted';
+      }
+    }
+
+    if (warnEl) {
+      const msgs = [];
+      if (negNames.length > 0 || active.is_clamped) {
+        const rawMo = formatWholeMoney(active.raw_monthly_net_usd, 'USD');
+        const labelNames = negNames.length ? negNames.join(', ') : 'Portfolio total';
+        if (active.is_clamped) {
+          msgs.push(`⚠️ Cash-flow negative (${escapeHtml(labelNames)}: ${escapeHtml(rawMo)}/mo). Negative net rental income is clamped to $0/mo for retirement projections.`);
+        } else {
+          msgs.push(`⚠️ Cash-flow negative property: ${escapeHtml(labelNames)}. Combined household net rental is ${escapeHtml(formatWholeMoney(active.monthly_net_cash_flow_usd, 'USD'))}/mo; if total drops below zero it clamps to $0/mo.`);
+        }
+      }
+      (summary.warnings || []).forEach(w => msgs.push(`ℹ️ ${escapeHtml(w)}`));
+      if (msgs.length) {
+        warnEl.innerHTML = msgs.join('<br>');
+        warnEl.hidden = false;
+      } else {
+        warnEl.innerHTML = '';
+        warnEl.hidden = true;
+      }
+    }
+  }
+
+  function renderRetirementRentalPanel(summary, plan) {
+    retRentalSummary = summary || null;
+    const cfgValEl = document.getElementById('ret-rental-cfg-val');
+    const cfgSubEl = document.getElementById('ret-rental-cfg-sub');
+    const cfgNegEl = document.getElementById('ret-rental-cfg-neg-pill');
+    const ttmValEl = document.getElementById('ret-rental-ttm-val');
+    const ttmSubEl = document.getElementById('ret-rental-ttm-sub');
+    const ttmNegEl = document.getElementById('ret-rental-ttm-neg-pill');
+    const emptyHintEl = document.getElementById('ret-rental-empty-hint');
+    const breakdownEl = document.getElementById('ret-rental-breakdown');
+    const breakdownListEl = document.getElementById('ret-rental-breakdown-list');
+    const includeEl = document.getElementById('ret-include-rental');
+    const cfgRadio = document.getElementById('ret-rental-source-configured');
+    const ttmRadio = document.getElementById('ret-rental-source-trailing');
+    const growthEl = document.getElementById('ret-rental-growth');
+    const taxableEl = document.getElementById('ret-rental-taxable-pct');
+    const endAgeEl = document.getElementById('ret-rental-end-age');
+
+    if (summary) {
+      const cfg = summary.configured_run_rate;
+      const ttm = summary.trailing_12m_actual;
+      const fmtMoYr = s => `${formatWholeMoney(s.monthly_net_cash_flow_usd, 'USD')}/mo · ${formatWholeMoney(s.annual_net_cash_flow_usd, 'USD')}/yr`;
+      if (cfgValEl) cfgValEl.textContent = cfg.is_clamped
+        ? `${formatWholeMoney(cfg.raw_monthly_net_usd, 'USD')}/mo (${formatWholeMoney(0, 'USD')}/mo clamped)`
+        : fmtMoYr(cfg);
+      if (cfgSubEl) cfgSubEl.textContent =
+        `${formatWholeMoney(cfg.annual_gross_rent_usd, 'USD')} rent - ${formatWholeMoney(cfg.annual_expenses_usd, 'USD')} costs/mortgage`;
+      if (cfgNegEl) cfgNegEl.hidden = !cfg.is_clamped && !(summary.negative_properties_configured || []).length;
+
+      if (ttmValEl) ttmValEl.textContent = ttm.is_clamped
+        ? `${formatWholeMoney(ttm.raw_monthly_net_usd, 'USD')}/mo (${formatWholeMoney(0, 'USD')}/mo clamped)`
+        : fmtMoYr(ttm);
+      if (ttmSubEl) ttmSubEl.textContent =
+        `${summary.window_start_month} to ${summary.window_end_month} · ${ttm.months_with_activity || 0} of 12 months with activity`;
+      if (ttmNegEl) ttmNegEl.hidden = !ttm.is_clamped && !(summary.negative_properties_trailing_12m || []).length;
+
+      const hasProps = (summary.property_count || 0) > 0;
+      if (emptyHintEl) emptyHintEl.hidden = hasProps;
+      if (breakdownEl && breakdownListEl) {
+        if (hasProps) {
+          breakdownListEl.innerHTML = summary.properties.map(p => {
+            const cfgBadge = p.configured_is_negative ? ' <span class="ret-rental-neg-pill">negative</span>' : '';
+            const ttmBadge = p.trailing_12m_is_negative ? ' <span class="ret-rental-neg-pill">negative</span>' : '';
+            return `<div class="ret-rental-breakdown-row">
+              <strong>${escapeHtml(p.name)}</strong>
+              <span>Run-rate: ${escapeHtml(formatWholeMoney(p.configured_monthly_net_usd, 'USD'))}/mo${cfgBadge}</span>
+              <span>TTM: ${escapeHtml(formatWholeMoney(p.trailing_12m_monthly_net_usd, 'USD'))}/mo (${p.trailing_12m_months_with_activity}m)${ttmBadge}</span>
+            </div>`;
+          }).join('');
+          breakdownEl.hidden = false;
+        } else {
+          breakdownListEl.innerHTML = '';
+          breakdownEl.hidden = true;
+        }
+      }
+    }
+
+    const source = plan && plan.rental_income_source === 'trailing_12m_actual'
+      ? 'trailing_12m_actual'
+      : 'configured_run_rate';
+    if (cfgRadio) cfgRadio.checked = source === 'configured_run_rate';
+    if (ttmRadio) ttmRadio.checked = source === 'trailing_12m_actual';
+
+    if (includeEl) {
+      if (plan && plan.include_rental_income != null) {
+        includeEl.checked = Boolean(plan.include_rental_income);
+      } else if (summary) {
+        const sel = source === 'trailing_12m_actual' ? summary.trailing_12m_actual : summary.configured_run_rate;
+        includeEl.checked = sel.annual_net_cash_flow_usd > 0;
+      } else {
+        includeEl.checked = false;
+      }
+    }
+    if (growthEl) growthEl.value = plan && plan.rental_income_growth_pct != null ? plan.rental_income_growth_pct : '';
+    if (taxableEl) taxableEl.value = plan && plan.rental_taxable_pct != null ? plan.rental_taxable_pct : 100;
+    if (endAgeEl) endAgeEl.value = plan && plan.rental_income_end_age != null ? plan.rental_income_end_age : '';
+
+    updateRentalGrowthPlaceholder();
+    updateRetirementRentalPreview();
   }
 
   function renderRetirementAccounts(accountsData, plan) {
@@ -11854,8 +12092,10 @@
       stack: 'spendable',
       order: 2,
     });
+    const hasRentalIncome = allRows.some(r => (r.rental_income || 0) > 0);
     const datasets = [
       spendableBar('Social Security', '#64d2ff', r => r.ss_income),
+      ...(hasRentalIncome ? [spendableBar('Net rental income', '#ffd60a', r => r.rental_income || 0)] : []),
       spendableBar('Other income / RSUs', '#1abc9c', r => r.other_income + r.rsu_vest_after_tax),
       spendableBar('RMDs', '#9b59b6', r => r.rmd),
       spendableBar('Taxable withdrawals', '#3498db', r => r.withdrawal_taxable),
@@ -11939,6 +12179,7 @@
                   const lines = [];
                   const sources = [
                     ['Social Security', r.ss_income],
+                    ['Net rental income', r.rental_income || 0],
                     ['Other income', r.other_income],
                     ['RSUs (after tax)', r.rsu_vest_after_tax],
                     ['RMDs', r.rmd],
@@ -12093,8 +12334,10 @@
     }
     if (s.balance_at_first_retirement_real != null) {
       set('ret-at-retirement', fmtShort(s.balance_at_first_retirement_real));
+      const covLabel = (data.effective_rental_income_annual_usd || 0) > 0
+        ? 'SS + rental + other income' : 'SS + other income';
       const coverage = s.income_coverage_pct != null
-        ? ` · SS + other income covers ${Math.round(s.income_coverage_pct)}% of spending` : '';
+        ? ` · ${covLabel} covers ${Math.round(s.income_coverage_pct)}% of spending` : '';
       set('ret-at-retirement-sub', `end of ${s.first_retirement_year}${coverage}`);
     } else {
       set('ret-at-retirement', fmtShort(data.current_balance));
@@ -12104,6 +12347,21 @@
 
   function renderRetirementWarnings(data) {
     const warnings = [];
+    if (data.include_rental_income && data.rental_income_summary) {
+      const rs = data.rental_income_summary;
+      const src = data.rental_income_source === 'trailing_12m_actual' ? 'trailing_12m_actual' : 'configured_run_rate';
+      const negs = src === 'trailing_12m_actual'
+        ? (rs.negative_properties_trailing_12m || [])
+        : (rs.negative_properties_configured || []);
+      const srcObj = src === 'trailing_12m_actual' ? rs.trailing_12m_actual : rs.configured_run_rate;
+      if (negs.length || srcObj.is_clamped) {
+        const names = negs.length ? negs.join(', ') : 'Portfolio total';
+        warnings.push(
+          `Cash-flow negative rental (${names}: ${formatWholeMoney(srcObj.raw_monthly_net_usd, 'USD')}/mo). ` +
+          `Negative net rental income is clamped to $0/mo for retirement projections.`
+        );
+      }
+    }
     data.people.filter(p => p.needs_review).forEach(p => warnings.push(
       `${p.name}'s numbers were copied from the old single-person plan — check them and save.`));
     if (data.summary.first_penalty_year) warnings.push(
@@ -12135,7 +12393,7 @@
       const notes = p.flags.map(note).join('; ');
       return `<tr class="${classes.join(' ')}">
         <td>${p.year}</td><td>${rowAges(data, p).join('/')}</td>
-        <td>${cell(p.need)}</td><td>${cell(p.healthcare)}</td><td>${cell(p.ss_income + p.other_income)}</td><td>${cell(p.rmd)}</td>
+        <td>${cell(p.need)}</td><td>${cell(p.healthcare)}</td><td>${cell(p.ss_income + p.other_income)}</td><td>${cell(p.rental_income)}</td><td>${cell(p.rmd)}</td>
         <td>${cell(p.roth_conversion)}</td><td>${cell(p.withdrawal_taxable)}</td><td>${cell(p.withdrawal_pretax)}</td><td>${cell(p.withdrawal_roth)}</td>
         <td>${cell(p.taxes + p.penalties)}</td><td>${p.phase === 'drawdown' ? `${p.federal_marginal_rate}%` : cell(0)}</td><td>${cell(p.balance_real)}</td>
         <td>${notes}</td></tr>`;
@@ -12978,6 +13236,9 @@
     const spendingRaw = document.getElementById('ret-spending').value;
 
     const stopRaw = document.getElementById('ret-conv-stop').value;
+    const rentalGrowthRaw = document.getElementById('ret-rental-growth').value;
+    const rentalTaxableRaw = document.getElementById('ret-rental-taxable-pct').value;
+    const rentalEndAgeRaw = document.getElementById('ret-rental-end-age').value;
     const payload = {
       ...Object.fromEntries(HOUSEHOLD_INPUTS.map(([id, key]) => [key, num(id)])),
       roth_conversion_strategy: document.getElementById('ret-conv-strategy').value,
@@ -12987,12 +13248,19 @@
       roth_conversion_stop_age: stopRaw === '' ? null : parseInt(stopRaw),
       retirement_spending_monthly: spendingRaw === '' ? null : parseFloat(spendingRaw),
       other_income_monthly: num('ret-other-income') || 0,
+      include_rental_income: Boolean(document.getElementById('ret-include-rental').checked),
+      rental_income_source: getSelectedRentalSource(),
+      rental_income_growth_pct: rentalGrowthRaw === '' ? null : parseFloat(rentalGrowthRaw),
+      rental_taxable_pct: rentalTaxableRaw === '' ? 100 : parseFloat(rentalTaxableRaw),
+      rental_income_end_age: rentalEndAgeRaw === '' ? null : parseInt(rentalEndAgeRaw),
       people: readPeopleForm(),
     };
     if (!retirementHasLinkedAccounts) payload.current_balance = num('ret-balance');
 
     const optional = ['people', 'retirement_spending_monthly', 'roth_conversion_stop_age',
-      'roth_conversion_strategy', 'withdrawal_order', 'spending_pattern'];
+      'roth_conversion_strategy', 'withdrawal_order', 'spending_pattern',
+      'include_rental_income', 'rental_income_source', 'rental_income_growth_pct',
+      'rental_income_end_age'];
     const scalars = Object.entries(payload).filter(([k]) => !optional.includes(k));
     const badPerson = payload.people.find(p => p.retirement_age == null);
     if (scalars.some(([, v]) => isNaN(v)) || !payload.people.length || badPerson) {
@@ -13011,6 +13279,7 @@
       statusEl.textContent = '✅ Projection updated.';
       statusEl.className = 'status-msg success';
       renderPeopleForm(data.people);
+      if (data.rental_income_summary) renderRetirementRentalPanel(data.rental_income_summary, data);
       renderRetirementProjection(data);
       loadRetirementStressTests();
       loadRetirementScenarios();
@@ -13727,6 +13996,9 @@
         ['Healthcare inflation', reportPct(a.healthcare_inflation_pct, 1)],
         ['Monthly retirement spending (today\'s $)', spendingText],
         ['Other monthly income (today\'s $)', `${reportMoneyWhole(a.other_income_monthly)}/mo`],
+        ['Net rental income', a.include_rental_income
+          ? `${reportMoneyWhole(a.effective_rental_income_monthly_usd || 0)}/mo · ${a.rental_income_source === 'trailing_12m_actual' ? 'Trailing 12-month actual' : 'Configured run-rate'} · ${reportPct(a.rental_taxable_pct ?? 100, 0)} taxable · ${a.rental_income_growth_pct == null ? 'Plan inflation' : reportPct(a.rental_income_growth_pct, 1) + ' growth'} · ${a.rental_income_end_age == null ? 'Lifetime' : 'Until age ' + a.rental_income_end_age}`
+          : 'Excluded ($0/mo)'],
         ['Spending pattern', SPENDING_PATTERN_LABELS[a.spending_pattern] || String(a.spending_pattern || '—')],
         ['Withdrawal order', WITHDRAWAL_ORDER_LABELS[a.withdrawal_order] || String(a.withdrawal_order || '—')],
         ['Guardrail trigger (% below retirement balance)', reportPct(a.guardrail_trigger_pct, 1)],

@@ -232,7 +232,12 @@ CREATE TABLE IF NOT EXISTS retirement_assumptions (
     spending_pattern TEXT NOT NULL DEFAULT 'constant',
     rsu_vest_tax_rate_pct REAL NOT NULL DEFAULT 40,
     guardrail_trigger_pct REAL NOT NULL DEFAULT 20,
-    guardrail_cut_pct REAL NOT NULL DEFAULT 0
+    guardrail_cut_pct REAL NOT NULL DEFAULT 0,
+    include_rental_income INTEGER DEFAULT NULL,
+    rental_income_source TEXT NOT NULL DEFAULT 'configured_run_rate',
+    rental_income_growth_pct REAL DEFAULT NULL,
+    rental_taxable_pct REAL NOT NULL DEFAULT 100.0,
+    rental_income_end_age INTEGER DEFAULT NULL
 );
 
 -- One row per person in the household plan; name matches accounts.owner.
@@ -1265,6 +1270,26 @@ def _migrate_holdings_metadata(conn: sqlite3.Connection) -> None:
                 )
 
 
+def _migrate_retirement_rental_columns(conn: sqlite3.Connection) -> None:
+    """Add net rental income retirement assumption columns to older databases.
+
+    Same PRAGMA-check pattern as _migrate_retirement_drawdown_columns:
+    idempotent no-op for fresh and already-migrated databases. Existing rows
+    keep include_rental_income as NULL so the app auto-enables when net rental
+    cash flow is positive.
+    """
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(retirement_assumptions)")}
+    for name, ddl in [
+        ("include_rental_income", "INTEGER DEFAULT NULL"),
+        ("rental_income_source", "TEXT NOT NULL DEFAULT 'configured_run_rate'"),
+        ("rental_income_growth_pct", "REAL DEFAULT NULL"),
+        ("rental_taxable_pct", "REAL NOT NULL DEFAULT 100.0"),
+        ("rental_income_end_age", "INTEGER DEFAULT NULL"),
+    ]:
+        if name not in columns:
+            conn.execute(f"ALTER TABLE retirement_assumptions ADD COLUMN {name} {ddl}")
+
+
 def _migrate_categories_rollover(conn: sqlite3.Connection) -> None:
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(categories)")}
     if "rollover_enabled" not in columns:
@@ -1296,6 +1321,7 @@ def init_db(seed_users: bool = True) -> None:
         _migrate_insurance_policies_disability(conn)
         _migrate_retirement_effective_tax_rate(conn)
         _migrate_retirement_drawdown_columns(conn)
+        _migrate_retirement_rental_columns(conn)
         _migrate_retirement_people(conn)
         _migrate_sessions_last_active_at(conn)
         _migrate_rental_config_columns(conn)
