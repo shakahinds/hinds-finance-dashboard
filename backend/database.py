@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     owner TEXT,
     aliases TEXT DEFAULT NULL,
     tax_treatment TEXT DEFAULT NULL,
-    beneficiary TEXT DEFAULT NULL
+    beneficiary TEXT DEFAULT NULL,
+    currency TEXT NOT NULL DEFAULT 'USD'
 );
 
 CREATE TABLE IF NOT EXISTS categories (
@@ -242,6 +243,13 @@ CREATE TABLE IF NOT EXISTS debt_paydown_config (
     FOREIGN KEY (account_id) REFERENCES accounts (id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS fx_rates (
+    currency TEXT PRIMARY KEY,
+    rate_to_usd REAL NOT NULL CHECK (rate_to_usd > 0),
+    source TEXT NOT NULL DEFAULT 'default',
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions (account_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions (date);
 CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions (category);
@@ -272,6 +280,29 @@ DEFAULT_CATEGORIES = [
     ("Transfer", 0),
     ("Fees/Interest", 0),
     ("Uncategorized", 0),
+]
+
+BUILTIN_CURRENCIES: tuple[str, ...] = (
+    "USD",
+    "HKD",
+    "EUR",
+    "GBP",
+    "CAD",
+    "AUD",
+    "JPY",
+    "SGD",
+    "CHF",
+)
+DEFAULT_FX_RATES: list[tuple[str, float]] = [
+    ("USD", 1.0),
+    ("HKD", 0.128205),
+    ("EUR", 1.08),
+    ("GBP", 1.27),
+    ("CAD", 0.73),
+    ("AUD", 0.65),
+    ("JPY", 0.0067),
+    ("SGD", 0.74),
+    ("CHF", 1.13),
 ]
 
 
@@ -427,6 +458,20 @@ def _migrate_accounts_beneficiary(conn: sqlite3.Connection) -> None:
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(accounts)")}
     if "beneficiary" not in columns:
         conn.execute("ALTER TABLE accounts ADD COLUMN beneficiary TEXT DEFAULT NULL")
+
+
+def _migrate_accounts_currency(conn: sqlite3.Connection) -> None:
+    """Add the accounts.currency column to databases created before Spec 007.
+
+    Must run AFTER _migrate_accounts_type_check_529 so legacy table rebuilds
+    cannot drop the column. Backfills any null/blank value to 'USD'.
+    """
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(accounts)")}
+    if "currency" not in columns:
+        conn.execute("ALTER TABLE accounts ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'")
+    conn.execute(
+        "UPDATE accounts SET currency = 'USD' WHERE currency IS NULL OR TRIM(currency) = ''"
+    )
 
 
 def _migrate_insurance_policies_disability(conn: sqlite3.Connection) -> None:
@@ -592,11 +637,19 @@ def init_db(seed_users: bool = True) -> None:
         # 529 rebuild (whose accounts_new copies it).
         _migrate_accounts_beneficiary(conn)
         _migrate_accounts_type_check_529(conn)
+        _migrate_accounts_currency(conn)
         _migrate_insurance_policies_disability(conn)
         _migrate_retirement_effective_tax_rate(conn)
         _migrate_retirement_drawdown_columns(conn)
         _migrate_retirement_people(conn)
         _migrate_sessions_last_active_at(conn)
+        now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for currency, rate_to_usd in DEFAULT_FX_RATES:
+            conn.execute(
+                "INSERT OR IGNORE INTO fx_rates (currency, rate_to_usd, source, updated_at) "
+                "VALUES (?, ?, 'default', ?)",
+                (currency, rate_to_usd, now_utc),
+            )
         existing = {row["name"] for row in conn.execute("SELECT name FROM categories")}
         for name, is_income in DEFAULT_CATEGORIES:
             if name not in existing:

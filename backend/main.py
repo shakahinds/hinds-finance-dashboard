@@ -3,6 +3,7 @@
 import calendar
 import csv
 import io
+import json
 import math
 import os
 import random
@@ -10,6 +11,8 @@ import re
 import sqlite3
 import tempfile
 import threading
+import urllib.error
+import urllib.request
 import uuid
 from contextlib import asynccontextmanager, closing
 from datetime import date, datetime, timedelta, timezone
@@ -152,6 +155,10 @@ class AccountIn(BaseModel):
         "child), distinct from owner (the adult who legally owns it) and from "
         "insurance_policies.beneficiary (payout recipient on death)",
     )
+    currency: str = Field(
+        "USD",
+        description="3-letter ISO currency code (must exist in fx_rates)",
+    )
 
 
 class AccountOut(AccountIn):
@@ -167,6 +174,7 @@ class AccountPatch(BaseModel):
     aliases: Optional[str] = None
     tax_treatment: Optional[str] = None
     beneficiary: Optional[str] = None
+    currency: Optional[str] = None
 
 
 class CategoryIn(BaseModel):
@@ -196,6 +204,9 @@ class TransactionOut(BaseModel):
     amount: float
     category: Optional[str] = None
     import_batch_id: Optional[str] = None
+    currency: str = "USD"
+    amount_usd: float = 0.0
+    fx_rate_to_usd: float = 1.0
 
 
 class TransactionPatch(BaseModel):
@@ -242,6 +253,10 @@ class HoldingOut(BaseModel):
     value: Optional[float] = None
     as_of_date: str
     import_batch_id: Optional[str] = None
+    currency: str = "USD"
+    fx_rate_to_usd: float = 1.0
+    price_usd: Optional[float] = None
+    value_usd: Optional[float] = None
 
 
 class BudgetIn(BaseModel):
@@ -265,6 +280,35 @@ class NetWorthSnapshotOut(NetWorthSnapshotIn):
     id: int
     account_name: Optional[str] = None
     account_type: Optional[str] = None
+    currency: str = "USD"
+    balance_usd: Optional[float] = None
+
+
+class FxRateIn(BaseModel):
+    rate_to_usd: float = Field(..., gt=0, allow_inf_nan=False)
+
+
+class FxRateOut(BaseModel):
+    currency: str
+    rate_to_usd: float
+    source: str
+    updated_at: str
+    is_builtin: bool
+    account_count: int
+
+
+class FxRatesListOut(BaseModel):
+    base_currency: str = "USD"
+    builtin_currencies: list[str]
+    rates: list[FxRateOut]
+
+
+class FxRatesFetchOut(BaseModel):
+    base_currency: str = "USD"
+    updated: list[str]
+    skipped: list[str]
+    fetched_at: str
+    rates: list[FxRateOut]
 
 
 class RetirementPersonIn(BaseModel):
@@ -463,6 +507,7 @@ class ContributionSourceEntry(BaseModel):
     source_name: str
     balance: float
     tax_bucket: str  # 'pretax' | 'roth'
+    native_balance: Optional[float] = None
 
 
 class RetirementAccountEntry(BaseModel):
@@ -482,6 +527,9 @@ class RetirementAccountEntry(BaseModel):
     # True when people are configured but this account's owner matches none of
     # them; the projection then assigns it to the first person.
     needs_owner: bool = False
+    currency: str = "USD"
+    fx_rate_to_usd: float = 1.0
+    native_balance: Optional[float] = None
 
 
 class RetirementAccountsOut(BaseModel):
@@ -554,12 +602,17 @@ class EquityGrantEntry(BaseModel):
     unvested_value: float
     next_vest_date: Optional[str] = None
     as_of_date: str
+    current_value_usd: Optional[float] = None
+    vested_value_usd: Optional[float] = None
+    unvested_value_usd: Optional[float] = None
 
 
 class EquityGrantAccount(BaseModel):
     account_id: int
     account_name: str
     grants: list[EquityGrantEntry]
+    currency: str = "USD"
+    fx_rate_to_usd: float = 1.0
 
 
 class EquityGrantsSummary(BaseModel):
@@ -589,6 +642,9 @@ class InsurancePolicyEntry(BaseModel):
     effective_date: Optional[str] = None
     status: Optional[str] = None
     as_of_date: str
+    face_amount_usd: Optional[float] = None
+    monthly_benefit_usd: Optional[float] = None
+    annual_premium_usd: Optional[float] = None
 
 
 class InsurancePolicyAccount(BaseModel):
@@ -599,6 +655,9 @@ class InsurancePolicyAccount(BaseModel):
     # value); 0.0 for term-only accounts that have no snapshots.
     cash_value: float
     policies: list[InsurancePolicyEntry]
+    currency: str = "USD"
+    fx_rate_to_usd: float = 1.0
+    native_cash_value: Optional[float] = None
 
 
 class InsurancePoliciesSummary(BaseModel):
@@ -1515,6 +1574,187 @@ def whoami(request: Request):
 # ---------------------------------------------------------------------------
 
 
+_CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+_FX_REMOTE_URL = "https://open.er-api.com/v6/latest/USD"
+
+
+def _normalize_currency(raw: str) -> str:
+    code = raw.strip().upper()
+    if not _CURRENCY_RE.match(code):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid currency code '{raw}'. Must be 3 ASCII letters (e.g., USD, HKD).",
+        )
+    return code
+
+
+def _ensure_currency_configured(conn: sqlite3.Connection, currency: str) -> None:
+    row = conn.execute("SELECT 1 FROM fx_rates WHERE currency = ?", (currency,)).fetchone()
+    if row is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No FX rate configured for currency '{currency}'. Add an FX rate first.",
+        )
+
+
+def _fx_rate_map(conn: sqlite3.Connection) -> dict[str, float]:
+    rows = conn.execute("SELECT currency, rate_to_usd FROM fx_rates").fetchall()
+    rates = {r["currency"]: float(r["rate_to_usd"]) for r in rows}
+    rates["USD"] = 1.0
+    return rates
+
+
+def _convert_usd(value: float, currency: str, rates: dict[str, float]) -> float:
+    if currency == "USD":
+        return value
+    return _cents(value * rates.get(currency, 1.0))
+
+
+def _fetch_remote_fx_rates(timeout: float = 10.0) -> dict[str, float]:
+    req = urllib.request.Request(
+        _FX_REMOTE_URL,
+        headers={"Accept": "application/json", "User-Agent": "HindsFinanceDashboard/1.0"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+    if payload.get("result") != "success" or not isinstance(payload.get("rates"), dict):
+        raise ValueError("Unexpected FX rate payload from remote provider")
+    result: dict[str, float] = {"USD": 1.0}
+    for raw_code, raw_per_usd in payload["rates"].items():
+        code = str(raw_code).strip().upper()
+        if not _CURRENCY_RE.match(code) or code == "USD":
+            continue
+        if isinstance(raw_per_usd, bool) or not isinstance(raw_per_usd, (int, float)):
+            continue
+        per_usd = float(raw_per_usd)
+        if not math.isfinite(per_usd) or per_usd <= 0:
+            continue
+        result[code] = round(1.0 / per_usd, 8)
+    return result
+
+
+def _list_fx_rate_entries(conn: sqlite3.Connection) -> list[FxRateOut]:
+    rows = conn.execute(
+        """
+        SELECT f.currency, f.rate_to_usd, f.source, f.updated_at,
+               COUNT(a.id) AS account_count
+        FROM fx_rates f
+        LEFT JOIN accounts a ON a.currency = f.currency
+        GROUP BY f.currency
+        """
+    ).fetchall()
+    builtin_order = {code: idx for idx, code in enumerate(database.BUILTIN_CURRENCIES)}
+    sorted_rows = sorted(
+        rows,
+        key=lambda r: (
+            0 if r["currency"] in builtin_order else 1,
+            builtin_order.get(r["currency"], 0),
+            r["currency"],
+        ),
+    )
+    return [
+        FxRateOut(
+            currency=r["currency"],
+            rate_to_usd=float(r["rate_to_usd"]),
+            source=r["source"],
+            updated_at=r["updated_at"],
+            is_builtin=r["currency"] in builtin_order,
+            account_count=int(r["account_count"]),
+        )
+        for r in sorted_rows
+    ]
+
+
+@app.get("/api/fx-rates", response_model=FxRatesListOut)
+def list_fx_rates(conn: sqlite3.Connection = Depends(get_db)):
+    return FxRatesListOut(
+        base_currency="USD",
+        builtin_currencies=list(database.BUILTIN_CURRENCIES),
+        rates=_list_fx_rate_entries(conn),
+    )
+
+
+@app.put("/api/fx-rates/{currency}", response_model=FxRateOut)
+def upsert_fx_rate(currency: str, body: FxRateIn, conn: sqlite3.Connection = Depends(get_db)):
+    code = _normalize_currency(currency)
+    if code == "USD":
+        raise HTTPException(status_code=400, detail="USD is the base currency and is fixed at 1.0")
+    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn.execute(
+        """
+        INSERT INTO fx_rates (currency, rate_to_usd, source, updated_at)
+        VALUES (?, ?, 'manual', ?)
+        ON CONFLICT (currency) DO UPDATE SET
+            rate_to_usd = excluded.rate_to_usd,
+            source = 'manual',
+            updated_at = excluded.updated_at
+        """,
+        (code, float(body.rate_to_usd), now_utc),
+    )
+    entries = {e.currency: e for e in _list_fx_rate_entries(conn)}
+    return entries[code]
+
+
+@app.delete("/api/fx-rates/{currency}")
+def delete_fx_rate(currency: str, conn: sqlite3.Connection = Depends(get_db)):
+    code = _normalize_currency(currency)
+    if code in database.BUILTIN_CURRENCIES:
+        raise HTTPException(status_code=400, detail=f"Built-in currency '{code}' cannot be deleted")
+    exists = conn.execute("SELECT 1 FROM fx_rates WHERE currency = ?", (code,)).fetchone()
+    if exists is None:
+        raise HTTPException(status_code=404, detail=f"Currency '{code}' not found")
+    in_use = conn.execute(
+        "SELECT COUNT(*) AS n FROM accounts WHERE currency = ?", (code,)
+    ).fetchone()["n"]
+    if in_use:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot delete '{code}': {in_use} account(s) still use this currency",
+        )
+    conn.execute("DELETE FROM fx_rates WHERE currency = ?", (code,))
+    return {"status": "ok", "currency": code}
+
+
+@app.post("/api/fx-rates/fetch", response_model=FxRatesFetchOut)
+def fetch_fx_rates(conn: sqlite3.Connection = Depends(get_db)):
+    try:
+        remote = _fetch_remote_fx_rates()
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Could not fetch latest FX rates while offline or provider unreachable: {exc}",
+        ) from exc
+
+    tracked_rows = conn.execute("SELECT currency FROM fx_rates WHERE currency != 'USD'").fetchall()
+    tracked = [r["currency"] for r in tracked_rows]
+    fetched_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    updated: list[str] = []
+    skipped: list[str] = []
+    for code in tracked:
+        raw_rate = remote.get(code)
+        if raw_rate is None or not isinstance(raw_rate, (int, float)):
+            skipped.append(code)
+            continue
+        rate = float(raw_rate)
+        if not math.isfinite(rate) or rate <= 0:
+            skipped.append(code)
+            continue
+        conn.execute(
+            "UPDATE fx_rates SET rate_to_usd = ?, source = 'fetched', updated_at = ? "
+            "WHERE currency = ?",
+            (rate, fetched_at, code),
+        )
+        updated.append(code)
+
+    return FxRatesFetchOut(
+        base_currency="USD",
+        updated=updated,
+        skipped=skipped,
+        fetched_at=fetched_at,
+        rates=_list_fx_rate_entries(conn),
+    )
+
+
 @app.get("/api/accounts", response_model=list[AccountOut])
 def list_accounts(conn: sqlite3.Connection = Depends(get_db)):
     rows = conn.execute("SELECT * FROM accounts ORDER BY name").fetchall()
@@ -1557,9 +1797,11 @@ def create_account(account: AccountIn, conn: sqlite3.Connection = Depends(get_db
             status_code=400, detail=f"type must be one of {sorted(_VALID_ACCOUNT_TYPES)}"
         )
     _validate_tax_treatment(account.tax_treatment)
+    currency = _normalize_currency(account.currency)
+    _ensure_currency_configured(conn, currency)
     cur = conn.execute(
-        "INSERT INTO accounts (name, type, owner, aliases, tax_treatment, beneficiary)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO accounts (name, type, owner, aliases, tax_treatment, beneficiary, currency)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
         (
             account.name,
             account.type,
@@ -1567,6 +1809,7 @@ def create_account(account: AccountIn, conn: sqlite3.Connection = Depends(get_db
             account.aliases,
             account.tax_treatment,
             account.beneficiary,
+            currency,
         ),
     )
     row = conn.execute("SELECT * FROM accounts WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -1617,6 +1860,12 @@ def update_account(
             )
     if "tax_treatment" in updates:
         _validate_tax_treatment(updates["tax_treatment"])
+    if "currency" in updates:
+        if updates["currency"] is None:
+            raise HTTPException(status_code=400, detail="currency cannot be null")
+        norm_currency = _normalize_currency(updates["currency"])
+        _ensure_currency_configured(conn, norm_currency)
+        updates["currency"] = norm_currency
     if updates:
         set_clause = ", ".join(f"{col} = ?" for col in updates)
         conn.execute(
@@ -2522,15 +2771,27 @@ def list_holdings(
     account_id: int = Query(..., description="Account whose holdings to list"),
     conn: sqlite3.Connection = Depends(get_db),
 ):
+    rates = _fx_rate_map(conn)
     rows = conn.execute(
         """
-        SELECT * FROM holdings
-        WHERE account_id = ?
-        ORDER BY as_of_date DESC, symbol, id
+        SELECT h.*, a.currency AS currency
+        FROM holdings h
+        JOIN accounts a ON a.id = h.account_id
+        WHERE h.account_id = ?
+        ORDER BY h.as_of_date DESC, h.symbol, h.id
         """,
         (account_id,),
     ).fetchall()
-    return [HoldingOut(**row_to_dict(r)) for r in rows]
+    out: list[HoldingOut] = []
+    for r in rows:
+        d = row_to_dict(r)
+        cur = d.get("currency") or "USD"
+        d["currency"] = cur
+        d["fx_rate_to_usd"] = rates.get(cur, 1.0)
+        d["price_usd"] = _convert_usd(d["price"], cur, rates) if d["price"] is not None else None
+        d["value_usd"] = _convert_usd(d["value"], cur, rates) if d["value"] is not None else None
+        out.append(HoldingOut(**d))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -2544,7 +2805,7 @@ _TRANSACTION_SORT_COLUMNS = {
     "description": "description COLLATE NOCASE",
     "account": "account_name COLLATE NOCASE",
     "category": "COALESCE(NULLIF(category, ''), 'Uncategorized') COLLATE NOCASE",
-    "amount": "amount",
+    "amount": "amount_usd",
 }
 _TRANSACTION_SORT_DIRS = {"asc": "ASC", "desc": "DESC"}
 _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@")
@@ -2704,10 +2965,16 @@ def _query_transactions(
         where_clauses.append("LOWER(t.description) LIKE LOWER(?) ESCAPE '\\'")
         where_params.append(f"%{escaped}%")
     if params.min_amount is not None:
-        where_clauses.append("ABS(t.amount) >= ?")
+        where_clauses.append(
+            "ABS(CASE WHEN a.currency = 'USD' THEN t.amount "
+            "ELSE ROUND(t.amount * COALESCE(fx.rate_to_usd, 1.0), 2) + 0.0 END) >= ?"
+        )
         where_params.append(params.min_amount)
     if params.max_amount is not None:
-        where_clauses.append("ABS(t.amount) <= ?")
+        where_clauses.append(
+            "ABS(CASE WHEN a.currency = 'USD' THEN t.amount "
+            "ELSE ROUND(t.amount * COALESCE(fx.rate_to_usd, 1.0), 2) + 0.0 END) <= ?"
+        )
         where_params.append(params.max_amount)
 
     derived_sql, derived_params = _derived_type_sql()
@@ -2722,14 +2989,19 @@ def _query_transactions(
     query = (
         "WITH classified AS ("
         "SELECT t.id, t.account_id, a.name AS account_name, a.type AS account_type, "
-        "t.date, t.description, t.amount, t.category, t.import_batch_id, "
+        "a.currency AS currency, COALESCE(fx.rate_to_usd, 1.0) AS fx_rate_to_usd, "
+        "t.date, t.description, t.amount, "
+        "CASE WHEN a.currency = 'USD' THEN t.amount "
+        "ELSE ROUND(t.amount * COALESCE(fx.rate_to_usd, 1.0), 2) + 0.0 END AS amount_usd, "
+        "t.category, t.import_batch_id, "
         f"{derived_sql} AS derived_type "
         "FROM transactions t "
-        "JOIN accounts a ON a.id = t.account_id"
+        "JOIN accounts a ON a.id = t.account_id "
+        "LEFT JOIN fx_rates fx ON fx.currency = a.currency"
         f"{where_sql}"
         ") "
-        "SELECT id, account_id, account_name, account_type, "
-        "date, description, amount, category, import_batch_id, derived_type "
+        "SELECT id, account_id, account_name, account_type, currency, fx_rate_to_usd, "
+        "date, description, amount, amount_usd, category, import_batch_id, derived_type "
         "FROM classified"
         f"{outer_where} "
         f"ORDER BY {sort_expr} {sort_dir_sql}, id {sort_dir_sql}"
@@ -2764,15 +3036,21 @@ def _export_filename(
 
 
 def _fetch_transaction_out(conn: sqlite3.Connection, transaction_id: int) -> TransactionOut:
+    rates = _fx_rate_map(conn)
     row = conn.execute(
-        "SELECT t.id, t.account_id, a.name AS account_name, t.date, t.description, "
-        "t.amount, t.category, t.import_batch_id "
+        "SELECT t.id, t.account_id, a.name AS account_name, a.currency AS currency, "
+        "t.date, t.description, t.amount, t.category, t.import_batch_id "
         "FROM transactions t "
         "JOIN accounts a ON a.id = t.account_id "
         "WHERE t.id = ?",
         (transaction_id,),
     ).fetchone()
-    return TransactionOut(**row_to_dict(row))
+    d = row_to_dict(row)
+    cur = d.get("currency") or "USD"
+    d["currency"] = cur
+    d["fx_rate_to_usd"] = rates.get(cur, 1.0)
+    d["amount_usd"] = _convert_usd(d["amount"], cur, rates)
+    return TransactionOut(**d)
 
 
 @app.get("/api/transactions", response_model=list[TransactionOut])
@@ -2780,6 +3058,7 @@ def list_transactions(
     params: _TransactionQueryParams = Depends(_transaction_query_params),
     conn: sqlite3.Connection = Depends(get_db),
 ):
+    rates = _fx_rate_map(conn)
     rows = _query_transactions(conn, params)
     return [
         TransactionOut(
@@ -2791,6 +3070,9 @@ def list_transactions(
             amount=r["amount"],
             category=r["category"],
             import_batch_id=r["import_batch_id"],
+            currency=r["currency"] or "USD",
+            amount_usd=_convert_usd(r["amount"], r["currency"] or "USD", rates),
+            fx_rate_to_usd=rates.get(r["currency"] or "USD", 1.0),
         )
         for r in rows
     ]
@@ -2875,42 +3157,78 @@ def spending_summary(
     month: str = Query(..., description="YYYY-MM"),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    # `total` adds the amounts as stored. `spent` reads each one by its account:
-    # a credit card stores a charge as a positive amount and every other
-    # account stores money going out as a negative one, so a category bought
-    # both ways adds up instead of cancelling, and a refund lowers it.
-    by_category_rows = conn.execute(
+    # `total` adds the USD-converted amounts as stored. `spent` reads each one
+    # by its account: a credit card stores a charge as a positive amount and
+    # every other account stores money going out as a negative one, so a
+    # category bought both ways adds up instead of cancelling, and a refund
+    # lowers it.
+    rates = _fx_rate_map(conn)
+    rows = conn.execute(
         """
-        SELECT t.category, SUM(t.amount) AS total,
-               ROUND(SUM(CASE WHEN a.type = 'credit' THEN t.amount ELSE -t.amount END), 2)
-                   AS spent,
-               COUNT(*) AS count
+        SELECT t.category, t.amount, a.id AS account_id, a.name AS account_name,
+               a.type AS account_type, a.currency AS currency
         FROM transactions t
         JOIN accounts a ON a.id = t.account_id
         WHERE t.date LIKE ?
-        GROUP BY t.category
-        ORDER BY total ASC
         """,
         (f"{month}%",),
     ).fetchall()
 
-    by_account_rows = conn.execute(
-        """
-        SELECT a.id AS account_id, a.name AS account_name, a.type AS account_type,
-               SUM(t.amount) AS total, COUNT(*) AS count
-        FROM transactions t
-        JOIN accounts a ON a.id = t.account_id
-        WHERE t.date LIKE ?
-        GROUP BY a.id
-        ORDER BY total ASC
-        """,
-        (f"{month}%",),
-    ).fetchall()
+    cat_buckets: dict[Optional[str], dict] = {}
+    acct_buckets: dict[int, dict] = {}
+    for r in rows:
+        cur = r["currency"] or "USD"
+        amt_usd = _convert_usd(r["amount"], cur, rates)
+        spent_usd = amt_usd if r["account_type"] == "credit" else -amt_usd
+        cat_b = cat_buckets.setdefault(
+            r["category"], {"category": r["category"], "total": 0.0, "spent": 0.0, "count": 0}
+        )
+        cat_b["total"] += amt_usd
+        cat_b["spent"] += spent_usd
+        cat_b["count"] += 1
+
+        acct_b = acct_buckets.setdefault(
+            r["account_id"],
+            {
+                "account_id": r["account_id"],
+                "account_name": r["account_name"],
+                "account_type": r["account_type"],
+                "currency": cur,
+                "total": 0.0,
+                "native_total": 0.0,
+                "count": 0,
+            },
+        )
+        acct_b["total"] += amt_usd
+        acct_b["native_total"] += r["amount"]
+        acct_b["count"] += 1
+
+    by_category = [
+        {
+            "category": b["category"],
+            "total": _cents(b["total"]),
+            "spent": _cents(b["spent"]),
+            "count": b["count"],
+        }
+        for b in sorted(cat_buckets.values(), key=lambda x: x["total"])
+    ]
+    by_account = [
+        {
+            "account_id": b["account_id"],
+            "account_name": b["account_name"],
+            "account_type": b["account_type"],
+            "currency": b["currency"],
+            "total": _cents(b["total"]),
+            "native_total": _cents(b["native_total"]),
+            "count": b["count"],
+        }
+        for b in sorted(acct_buckets.values(), key=lambda x: x["total"])
+    ]
 
     return {
         "month": month,
-        "by_category": [row_to_dict(r) for r in by_category_rows],
-        "by_account": [row_to_dict(r) for r in by_account_rows],
+        "by_category": by_category,
+        "by_account": by_account,
     }
 
 
@@ -3021,10 +3339,11 @@ def counted_transactions(
     `start` up to `end` (ISO dates, end exclusive), oldest id first, each with
     how `classify_transaction` counts it."""
     income_categories = _income_categories(conn)
+    rates = _fx_rate_map(conn)
     rows = conn.execute(
         f"""
         SELECT t.id, t.date, t.description, t.amount, t.category,
-               a.type AS account_type, a.name AS account_name
+               a.type AS account_type, a.name AS account_name, a.currency AS currency
         FROM transactions t JOIN accounts a ON a.id = t.account_id
         WHERE a.type IN {_BANK_TYPES_SQL} AND t.date >= ? AND t.date < ?
         ORDER BY t.id
@@ -3036,7 +3355,7 @@ def counted_transactions(
             r,
             classify_transaction(
                 r["account_type"],
-                r["amount"],
+                _convert_usd(r["amount"], r["currency"] or "USD", rates),
                 r["category"],
                 r["description"],
                 income_categories,
@@ -3104,9 +3423,10 @@ def spending_baseline(conn: sqlite3.Connection = Depends(get_db)):
         for category, amount in cats.items():
             by_category[category] = by_category.get(category, 0.0) + amount / n
 
+    rates = _fx_rate_map(conn)
     emergency = conn.execute(
         """
-        SELECT a.name,
+        SELECT a.name, a.currency,
                (SELECT n.balance FROM net_worth_snapshots n
                 WHERE n.account_id = a.id ORDER BY n.month DESC LIMIT 1) AS balance
         FROM accounts a
@@ -3114,7 +3434,9 @@ def spending_baseline(conn: sqlite3.Connection = Depends(get_db)):
         ORDER BY a.name
         """
     ).fetchall()
-    emergency_balance = sum(r["balance"] or 0.0 for r in emergency)
+    emergency_balance = sum(
+        _convert_usd(r["balance"] or 0.0, r["currency"] or "USD", rates) for r in emergency
+    )
 
     return {
         "window_start": start.strftime("%Y-%m"),
@@ -3232,7 +3554,15 @@ def _pct_change(delta: float, start: float) -> Optional[float]:
 
 
 def _display_balance(snap: Optional[dict], is_liability: bool) -> Optional[float]:
-    """Display balance rounded to cents; liabilities as positive amount owed."""
+    """Display USD balance rounded to cents; liabilities as positive amount owed."""
+    if snap is None:
+        return None
+    val = snap["balance_usd"] if "balance_usd" in snap else snap["balance"]
+    return _cents(abs(val)) if is_liability else _cents(val)
+
+
+def _display_native_balance(snap: Optional[dict], is_liability: bool) -> Optional[float]:
+    """Display native balance rounded to cents; liabilities as positive amount owed."""
     if snap is None:
         return None
     return _cents(abs(snap["balance"])) if is_liability else _cents(snap["balance"])
@@ -3247,20 +3577,22 @@ def _snapshots_up_to(snapshots: list[dict], end_month: str) -> list[dict]:
 
 
 def net_worth_value(s) -> float:
-    """What one balance adds to net worth. `s` has `account_type` and `balance`.
+    """What one balance adds to net worth in USD. `s` has `account_type` and
+    `balance_usd` (falling back to `balance`).
 
     A debt lowers net worth by the amount owed whichever sign it was saved
     with: statements and exports show a card or loan balance either as 1,800
     or as -1,800. (A card in credit is not told apart.)"""
+    bal = s["balance_usd"] if "balance_usd" in s else s["balance"]
     if s["account_type"] in LIABILITY_TYPES:
-        return -abs(s["balance"])
-    return s["balance"]
+        return -abs(bal)
+    return bal
 
 
 def net_worth_totals(latest: list) -> tuple[float, float, dict[str, float]]:
     """Assets, liabilities (as a positive amount owed), and assets per account
-    type, from each account's latest balance. Home and the Net Worth tab both
-    add up this way, in the same order, so their totals agree to the cent."""
+    type, from each account's latest USD balance. Home and the Net Worth tab
+    both add up this way, in the same order, so their totals agree to the cent."""
     assets_total = 0.0
     liabilities_total = 0.0
     asset_totals_by_type: dict[str, float] = {}
@@ -3268,11 +3600,20 @@ def net_worth_totals(latest: list) -> tuple[float, float, dict[str, float]]:
         if s["account_type"] in LIABILITY_TYPES:
             liabilities_total -= net_worth_value(s)
         else:
-            assets_total += s["balance"]
+            bal = s["balance_usd"] if "balance_usd" in s else s["balance"]
+            assets_total += bal
             asset_totals_by_type[s["account_type"]] = (
-                asset_totals_by_type.get(s["account_type"], 0.0) + s["balance"]
+                asset_totals_by_type.get(s["account_type"], 0.0) + bal
             )
     return assets_total, liabilities_total, asset_totals_by_type
+
+
+def _attach_fx_to_snapshot(snap: dict, rates: dict[str, float]) -> dict:
+    cur = snap.get("currency") or "USD"
+    snap["currency"] = cur
+    snap["fx_rate_to_usd"] = rates.get(cur, 1.0)
+    snap["balance_usd"] = _convert_usd(snap["balance"], cur, rates)
+    return snap
 
 
 @app.get("/api/networth")
@@ -3300,6 +3641,7 @@ def list_networth(
         )
 
     today = date.today()
+    rates = _fx_rate_map(conn)
     latest_at_end: dict[int, dict] = {}
     latest_at_start: dict[int, dict] = {}
     eff_start: Optional[str]
@@ -3311,7 +3653,7 @@ def list_networth(
         # Legacy exact-month filter: no carry-forward and no change deltas.
         rows = conn.execute(
             """
-            SELECT n.*, a.name AS account_name, a.type AS account_type
+            SELECT n.*, a.name AS account_name, a.type AS account_type, a.currency AS currency
             FROM net_worth_snapshots n
             JOIN accounts a ON a.id = n.account_id
             WHERE n.month = ?
@@ -3319,7 +3661,7 @@ def list_networth(
             """,
             (month,),
         ).fetchall()
-        snapshots = [row_to_dict(r) for r in rows]
+        snapshots = [_attach_fx_to_snapshot(row_to_dict(r), rates) for r in rows]
         for s in snapshots:
             latest_at_end[s["account_id"]] = s
         eff_start = month
@@ -3334,13 +3676,13 @@ def list_networth(
         # create artificial cliffs.
         all_rows = conn.execute(
             """
-            SELECT n.*, a.name AS account_name, a.type AS account_type
+            SELECT n.*, a.name AS account_name, a.type AS account_type, a.currency AS currency
             FROM net_worth_snapshots n
             JOIN accounts a ON a.id = n.account_id
             ORDER BY n.month, a.name
             """
         ).fetchall()
-        all_snapshots = [row_to_dict(r) for r in all_rows]
+        all_snapshots = [_attach_fx_to_snapshot(row_to_dict(r), rates) for r in all_rows]
         snapshots = [
             s
             for s in all_snapshots
@@ -3458,14 +3800,17 @@ def list_networth(
     # Per-account view covering EVERY account — including ones with zero
     # snapshots in the queried range.
     account_rows = conn.execute(
-        "SELECT id, name, type, owner, tax_treatment FROM accounts ORDER BY name"
+        "SELECT id, name, type, owner, tax_treatment, currency FROM accounts ORDER BY name"
     ).fetchall()
     accounts_view = []
     for a in account_rows:
         is_liability = a["type"] in LIABILITY_TYPES
         asset_group = None if is_liability else ASSET_GROUP_BY_TYPE[a["type"]]
+        cur = a["currency"] or "USD"
+        rate = rates.get(cur, 1.0)
         end_snap = latest_at_end.get(a["id"])
         balance = _display_balance(end_snap, is_liability)
+        native_balance = _display_native_balance(end_snap, is_liability)
         needs_snapshot = end_snap is None
         if end_snap is None:
             snap_month = None
@@ -3476,6 +3821,7 @@ def list_networth(
 
         start_snap = latest_at_start.get(a["id"]) if has_range else None
         start_balance = _display_balance(start_snap, is_liability)
+        native_start_balance = _display_native_balance(start_snap, is_liability)
         snap_start_month = start_snap["month"] if start_snap is not None else None
 
         if balance is not None and start_balance is not None:
@@ -3484,6 +3830,11 @@ def list_networth(
         else:
             change_amount = None
             change_pct = None
+
+        if native_balance is not None and native_start_balance is not None:
+            native_change_amount: Optional[float] = _cents(native_balance - native_start_balance)
+        else:
+            native_change_amount = None
 
         if asset_group is not None:
             group_counts[asset_group] += 1
@@ -3500,15 +3851,20 @@ def list_networth(
                 "account_type": a["type"],
                 "owner": a["owner"],
                 "tax_treatment": a["tax_treatment"],
+                "currency": cur,
+                "fx_rate_to_usd": rate,
                 "is_liability": is_liability,
                 "asset_group": asset_group,
                 "balance": balance,
+                "native_balance": native_balance,
                 "month": snap_month,
                 "needs_snapshot": needs_snapshot,
                 "is_stale": is_stale,
                 "start_balance": start_balance,
+                "native_start_balance": native_start_balance,
                 "start_month": snap_start_month,
                 "change_amount": change_amount,
+                "native_change_amount": native_change_amount,
                 "change_pct": change_pct,
             }
         )
@@ -3583,19 +3939,27 @@ def _grant_split_values(row: sqlite3.Row) -> tuple[float, float]:
 
 
 def _total_unvested_equity_value(conn: sqlite3.Connection) -> float:
+    rates = _fx_rate_map(conn)
     rows = conn.execute(
-        "SELECT vested_quantity, unvested_quantity, current_value FROM equity_grants"
+        """
+        SELECT g.vested_quantity, g.unvested_quantity, g.current_value, a.currency AS currency
+        FROM equity_grants g
+        JOIN accounts a ON a.id = g.account_id
+        """
     ).fetchall()
-    return round(sum(_grant_split_values(r)[1] for r in rows), 2)
+    return _cents(
+        sum(_convert_usd(_grant_split_values(r)[1], r["currency"] or "USD", rates) for r in rows)
+    )
 
 
 @app.get("/api/equity-grants", response_model=EquityGrantsOut)
 def list_equity_grants(conn: sqlite3.Connection = Depends(get_db)):
     """All equity grants grouped by account, with per-grant vested/unvested
-    values and an overall summary (totals + earliest next_vest_date)."""
+    values (native + USD) and an overall USD summary."""
+    rates = _fx_rate_map(conn)
     rows = conn.execute(
         """
-        SELECT g.*, a.name AS account_name
+        SELECT g.*, a.name AS account_name, a.currency AS currency
         FROM equity_grants g
         JOIN accounts a ON a.id = g.account_id
         ORDER BY a.name, g.award_year, g.id
@@ -3606,9 +3970,14 @@ def list_equity_grants(conn: sqlite3.Connection = Depends(get_db)):
     total_vested = total_unvested = 0.0
     next_vest_dates: list[str] = []
     for r in rows:
+        cur = r["currency"] or "USD"
+        rate = rates.get(cur, 1.0)
         vested_value, unvested_value = _grant_split_values(r)
-        total_vested += vested_value
-        total_unvested += unvested_value
+        current_value_usd = _convert_usd(r["current_value"], cur, rates)
+        vested_value_usd = _convert_usd(vested_value, cur, rates)
+        unvested_value_usd = _convert_usd(unvested_value, cur, rates)
+        total_vested += vested_value_usd
+        total_unvested += unvested_value_usd
         if r["next_vest_date"]:
             next_vest_dates.append(r["next_vest_date"])
         entry = EquityGrantEntry(
@@ -3622,11 +3991,18 @@ def list_equity_grants(conn: sqlite3.Connection = Depends(get_db)):
             unvested_value=unvested_value,
             next_vest_date=r["next_vest_date"],
             as_of_date=r["as_of_date"],
+            current_value_usd=current_value_usd,
+            vested_value_usd=vested_value_usd,
+            unvested_value_usd=unvested_value_usd,
         )
         acct = accounts.get(r["account_id"])
         if acct is None:
             acct = EquityGrantAccount(
-                account_id=r["account_id"], account_name=r["account_name"], grants=[]
+                account_id=r["account_id"],
+                account_name=r["account_name"],
+                currency=cur,
+                fx_rate_to_usd=rate,
+                grants=[],
             )
             accounts[r["account_id"]] = acct
         acct.grants.append(entry)
@@ -3634,8 +4010,8 @@ def list_equity_grants(conn: sqlite3.Connection = Depends(get_db)):
     return EquityGrantsOut(
         accounts=list(accounts.values()),
         summary=EquityGrantsSummary(
-            total_vested_value=round(total_vested, 2),
-            total_unvested_value=round(total_unvested, 2),
+            total_vested_value=_cents(total_vested),
+            total_unvested_value=_cents(total_unvested),
             # 'YYYY-MM-DD' strings sort lexicographically in date order.
             next_vest_date=min(next_vest_dates) if next_vest_dates else None,
         ),
@@ -3659,9 +4035,10 @@ def list_insurance_policies(conn: sqlite3.Connection = Depends(get_db)):
     coverage with assets. Summary totals: term coverage, whole-life coverage,
     and whole-life cash value.
     """
+    rates = _fx_rate_map(conn)
     rows = conn.execute(
         """
-        SELECT p.*, a.name AS account_name
+        SELECT p.*, a.name AS account_name, a.currency AS currency
         FROM insurance_policies p
         JOIN accounts a ON a.id = p.account_id
         ORDER BY a.name, p.insured_name, p.id
@@ -3689,13 +4066,28 @@ def list_insurance_policies(conn: sqlite3.Connection = Depends(get_db)):
     total_disability_monthly_benefit = 0.0
     whole_life_account_ids: set[int] = set()
     for r in rows:
+        cur = r["currency"] or "USD"
+        rate = rates.get(cur, 1.0)
+        face_usd = (
+            _convert_usd(r["face_amount"], cur, rates) if r["face_amount"] is not None else None
+        )
+        monthly_usd = (
+            _convert_usd(r["monthly_benefit"], cur, rates)
+            if r["monthly_benefit"] is not None
+            else None
+        )
+        premium_usd = (
+            _convert_usd(r["annual_premium"], cur, rates)
+            if r["annual_premium"] is not None
+            else None
+        )
         if r["policy_type"] == "term":
-            total_term_coverage += r["face_amount"] or 0.0
+            total_term_coverage += face_usd or 0.0
         elif r["policy_type"] == "whole_life":
-            total_whole_life_coverage += r["face_amount"] or 0.0
+            total_whole_life_coverage += face_usd or 0.0
             whole_life_account_ids.add(r["account_id"])
         else:  # disability: monthly income replacement, never lump-sum coverage
-            total_disability_monthly_benefit += r["monthly_benefit"] or 0.0
+            total_disability_monthly_benefit += monthly_usd or 0.0
         entry = InsurancePolicyEntry(
             id=r["id"],
             policy_number=r["policy_number"],
@@ -3708,13 +4100,20 @@ def list_insurance_policies(conn: sqlite3.Connection = Depends(get_db)):
             effective_date=r["effective_date"],
             status=r["status"],
             as_of_date=r["as_of_date"],
+            face_amount_usd=face_usd,
+            monthly_benefit_usd=monthly_usd,
+            annual_premium_usd=premium_usd,
         )
         acct = accounts.get(r["account_id"])
         if acct is None:
+            native_cv = _cents(cash_value_by_account.get(r["account_id"], 0.0))
             acct = InsurancePolicyAccount(
                 account_id=r["account_id"],
                 account_name=r["account_name"],
-                cash_value=round(cash_value_by_account.get(r["account_id"], 0.0), 2),
+                currency=cur,
+                fx_rate_to_usd=rate,
+                native_cash_value=native_cv,
+                cash_value=_convert_usd(native_cv, cur, rates),
                 policies=[],
             )
             accounts[r["account_id"]] = acct
@@ -3838,15 +4237,34 @@ def rental_summary(
     gross_yield_pct = round(annualized_income / property_value * 100, 2) if property_value else None
     net_yield_pct = round(annualized_profit / property_value * 100, 2) if property_value else None
 
+    rates = _fx_rate_map(conn)
+    cur = account["currency"] or "USD"
+    rate = rates.get(cur, 1.0)
+    property_value_usd = (
+        _convert_usd(property_value, cur, rates) if property_value is not None else None
+    )
+
     return {
-        "account": {"id": account["id"], "name": account["name"], "owner": account["owner"]},
+        "currency": cur,
+        "fx_rate_to_usd": rate,
+        "account": {
+            "id": account["id"],
+            "name": account["name"],
+            "owner": account["owner"],
+            "currency": cur,
+            "fx_rate_to_usd": rate,
+        },
         "year": year,
         "property_value": property_value,
+        "property_value_usd": property_value_usd,
         "purchase_price": purchase_price,
         "monthly_rent_target": monthly_rent_target,
         "ytd_income": income_total,
+        "ytd_income_usd": _convert_usd(income_total, cur, rates),
         "ytd_expenses": expense_total,
+        "ytd_expenses_usd": _convert_usd(expense_total, cur, rates),
         "ytd_net_profit": net_profit,
+        "ytd_net_profit_usd": _convert_usd(net_profit, cur, rates),
         "annualized_income": annualized_income,
         "annualized_expenses": annualized_expenses,
         "annualized_net_profit": annualized_profit,
@@ -3879,16 +4297,21 @@ def create_or_update_networth(
         """,
         (snapshot.month, snapshot.account_id, snapshot.balance),
     )
+    rates = _fx_rate_map(conn)
     row = conn.execute(
         """
-        SELECT n.*, a.name AS account_name, a.type AS account_type
+        SELECT n.*, a.name AS account_name, a.type AS account_type, a.currency AS currency
         FROM net_worth_snapshots n
         JOIN accounts a ON a.id = n.account_id
         WHERE n.month = ? AND n.account_id = ?
         """,
         (snapshot.month, snapshot.account_id),
     ).fetchone()
-    return NetWorthSnapshotOut(**row_to_dict(row))
+    d = row_to_dict(row)
+    cur = d.get("currency") or "USD"
+    d["currency"] = cur
+    d["balance_usd"] = _convert_usd(d["balance"], cur, rates)
+    return NetWorthSnapshotOut(**d)
 
 
 # ---------------------------------------------------------------------------
@@ -3939,9 +4362,10 @@ def _retirement_buckets(conn: sqlite3.Connection) -> RetirementAccountsOut:
     brokerage): retirement-relevant money even though it isn't tax-advantaged.
     Those accounts contribute to the total but aren't listed individually.
     """
+    rates = _fx_rate_map(conn)
     rows = conn.execute(
         """
-        SELECT a.id, a.name, a.type, a.tax_treatment, a.owner,
+        SELECT a.id, a.name, a.type, a.tax_treatment, a.owner, a.currency,
                (SELECT n.balance FROM net_worth_snapshots n
                 WHERE n.account_id = a.id ORDER BY n.month DESC LIMIT 1) AS balance
         FROM accounts a
@@ -3954,59 +4378,78 @@ def _retirement_buckets(conn: sqlite3.Connection) -> RetirementAccountsOut:
     accounts: list[RetirementAccountEntry] = []
     pretax_total = roth_total = taxable_total = 0.0
     for r in rows:
-        balance = r["balance"]
+        cur = r["currency"] or "USD"
+        rate = rates.get(cur, 1.0)
+        raw_balance = r["balance"]
+        usd_balance = _convert_usd(raw_balance, cur, rates) if raw_balance is not None else None
         if r["type"] == "retirement":
             source_rows = breakdowns.get(r["id"], [])
+            sources_out: list[ContributionSourceEntry] = []
             if source_rows:
-                pretax_balance = round(
-                    sum(s["balance"] for s in source_rows if s["tax_bucket"] == "pretax"), 2
-                )
-                roth_balance = round(
-                    sum(s["balance"] for s in source_rows if s["tax_bucket"] == "roth"), 2
-                )
+                pretax_balance = 0.0
+                roth_balance = 0.0
+                native_source_total = 0.0
+                for s in source_rows:
+                    src_native = s["balance"]
+                    src_usd = _convert_usd(src_native, cur, rates)
+                    native_source_total += src_native
+                    if s["tax_bucket"] == "pretax":
+                        pretax_balance += src_usd
+                    else:
+                        roth_balance += src_usd
+                    sources_out.append(
+                        ContributionSourceEntry(
+                            source_name=s["source_name"],
+                            balance=src_usd,
+                            native_balance=src_native,
+                            tax_bucket=s["tax_bucket"],
+                        )
+                    )
+                pretax_balance = _cents(pretax_balance)
+                roth_balance = _cents(roth_balance)
                 # The source rows ARE the balance; a lump snapshot (if any)
                 # would double-count against them, so the account's effective
                 # balance is the sum of its sources.
-                balance = round(pretax_balance + roth_balance, 2)
-            elif balance is not None and r["tax_treatment"] == "roth":
-                pretax_balance, roth_balance = 0.0, balance
-            elif balance is not None:
+                usd_balance = _cents(pretax_balance + roth_balance)
+                native_balance: Optional[float] = _cents(native_source_total)
+            elif usd_balance is not None and r["tax_treatment"] == "roth":
+                pretax_balance, roth_balance = 0.0, usd_balance
+                native_balance = raw_balance
+            elif usd_balance is not None:
                 # Default unclassified retirement money to pretax — that's
                 # what this household actually holds (401k + Trad IRAs).
-                pretax_balance, roth_balance = balance, 0.0
+                pretax_balance, roth_balance = usd_balance, 0.0
+                native_balance = raw_balance
             else:
                 pretax_balance = roth_balance = 0.0
+                native_balance = None
             accounts.append(
                 RetirementAccountEntry(
                     id=r["id"],
                     name=r["name"],
                     tax_treatment=r["tax_treatment"],
                     owner=r["owner"],
-                    balance=balance,
-                    needs_snapshot=balance is None,
+                    balance=usd_balance,
+                    needs_snapshot=usd_balance is None,
                     pretax_balance=pretax_balance,
                     roth_balance=roth_balance,
                     has_source_breakdown=bool(source_rows),
-                    sources=[
-                        ContributionSourceEntry(
-                            source_name=s["source_name"],
-                            balance=s["balance"],
-                            tax_bucket=s["tax_bucket"],
-                        )
-                        for s in source_rows
-                    ],
+                    sources=sources_out,
+                    currency=cur,
+                    fx_rate_to_usd=rate,
+                    native_balance=native_balance,
                 )
             )
             pretax_total += pretax_balance
             roth_total += roth_balance
-        elif balance is not None:  # type == 'investment'
-            taxable_total += balance
+        elif usd_balance is not None:  # type == 'investment'
+            taxable_total += usd_balance
 
     return RetirementAccountsOut(
         accounts=accounts,
-        pretax_total=round(pretax_total, 2),
-        roth_total=round(roth_total, 2),
-        taxable_investable_total=round(taxable_total, 2),
+        pretax_total=_cents(pretax_total),
+        roth_total=_cents(roth_total),
+        taxable_investable_total=_cents(taxable_total),
         has_linked_accounts=len(rows) > 0,
     )
 
@@ -4077,10 +4520,19 @@ def _prepare_retirement_projection_inputs(
     spending = household["retirement_spending_monthly"]
     # Each grant's unvested units are assumed to vest in full on its next
     # vest date (the statements list one date per award).
+    rates = _fx_rate_map(conn)
     rsu_by_year: dict[int, float] = {}
-    for g in conn.execute("SELECT * FROM equity_grants WHERE unvested_quantity > 0").fetchall():
+    for g in conn.execute(
+        """
+        SELECT g.*, a.currency AS currency
+        FROM equity_grants g
+        JOIN accounts a ON a.id = g.account_id
+        WHERE g.unvested_quantity > 0
+        """
+    ).fetchall():
         year = int((g["next_vest_date"] or str(this_year + 1))[:4])
-        rsu_by_year[year] = rsu_by_year.get(year, 0.0) + _grant_split_values(g)[1]
+        unvested_usd = _convert_usd(_grant_split_values(g)[1], g["currency"] or "USD", rates)
+        rsu_by_year[year] = _cents(rsu_by_year.get(year, 0.0) + unvested_usd)
     rsu_vests = sorted(rsu_by_year.items())
     projection_kwargs = dict(
         people=[{f: p[f] for f in _PERSON_FIELDS} for p in people],
@@ -4570,22 +5022,24 @@ def _month_range(month: str) -> tuple[str, str]:
 
 
 def _home_net_worth(conn: sqlite3.Connection) -> Optional[dict]:
+    rates = _fx_rate_map(conn)
     rows = conn.execute(
         """
-        SELECT n.account_id, n.month, n.balance, a.type AS account_type
+        SELECT n.account_id, n.month, n.balance, a.type AS account_type, a.currency AS currency
         FROM net_worth_snapshots n JOIN accounts a ON a.id = n.account_id
         ORDER BY n.month, a.name
         """
     ).fetchall()
     if not rows:
         return None
-    as_of = rows[-1]["month"]
+    converted_rows = [_attach_fx_to_snapshot(row_to_dict(r), rates) for r in rows]
+    as_of = converted_rows[-1]["month"]
 
     def worth_at(month: str) -> Optional[float]:
         # Each account at its latest balance dated `month` or earlier, so an
         # account not yet updated this month still counts at its last one.
         # Rows come in GET /api/networth's order, so the sums match it.
-        latest = {r["account_id"]: r for r in rows if r["month"] <= month}
+        latest = {r["account_id"]: r for r in converted_rows if r["month"] <= month}
         if not latest:
             return None
         assets, liabilities, _ = net_worth_totals(list(latest.values()))
@@ -5212,32 +5666,37 @@ def get_plan_report(conn: sqlite3.Connection = Depends(get_db)):
     ("/api/report/plan" is not in _AUTH_EXEMPT_PATHS).
     """
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rates = _fx_rate_map(conn)
 
     snap_rows = conn.execute(
         """
-        SELECT n.account_id, n.month, n.balance, a.name AS account_name, a.type AS account_type
+        SELECT n.account_id, n.month, n.balance, a.name AS account_name,
+               a.type AS account_type, a.currency AS currency
         FROM net_worth_snapshots n
         JOIN accounts a ON a.id = n.account_id
         ORDER BY n.month, a.name
         """
     ).fetchall()
-    as_of_month = snap_rows[-1]["month"] if snap_rows else None
-    latest_by_account: dict[int, sqlite3.Row] = {}
-    for row in snap_rows:
+    converted_snaps = [_attach_fx_to_snapshot(row_to_dict(r), rates) for r in snap_rows]
+    as_of_month = converted_snaps[-1]["month"] if converted_snaps else None
+    latest_by_account: dict[int, dict] = {}
+    for row in converted_snaps:
         latest_by_account[row["account_id"]] = row
 
     assets_total, liabilities_total, asset_totals_by_type = net_worth_totals(
         list(latest_by_account.values())
     )
-    by_type = [{"type": t, "total": round(v, 2)} for t, v in sorted(asset_totals_by_type.items())]
+    by_type = [{"type": t, "total": _cents(v)} for t, v in sorted(asset_totals_by_type.items())]
     if liabilities_total:
-        by_type.append({"type": "liabilities", "total": round(-liabilities_total, 2)})
+        by_type.append({"type": "liabilities", "total": _cents(-liabilities_total)})
 
     account_rows = conn.execute(
-        "SELECT id, name, type, owner, beneficiary, tax_treatment FROM accounts ORDER BY name"
+        "SELECT id, name, type, owner, beneficiary, tax_treatment, currency "
+        "FROM accounts ORDER BY name"
     ).fetchall()
     accounts_out = []
     for a in account_rows:
+        cur = a["currency"] or "USD"
         snap = latest_by_account.get(a["id"])
         accounts_out.append(
             {
@@ -5247,8 +5706,10 @@ def get_plan_report(conn: sqlite3.Connection = Depends(get_db)):
                 "owner": a["owner"],
                 "beneficiary": a["beneficiary"],
                 "tax_treatment": a["tax_treatment"],
-                "balance": round(snap["balance"], 2) if snap else None,
-                "net_worth_contribution": round(net_worth_value(snap), 2) if snap else None,
+                "currency": cur,
+                "native_balance": _cents(snap["balance"]) if snap else None,
+                "balance": _cents(snap["balance_usd"]) if snap else None,
+                "net_worth_contribution": _cents(net_worth_value(snap)) if snap else None,
                 "as_of_month": snap["month"] if snap else None,
                 "is_liability": a["type"] in LIABILITY_TYPES,
                 "needs_snapshot": snap is None,
