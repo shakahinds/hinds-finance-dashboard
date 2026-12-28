@@ -254,6 +254,22 @@ CREATE TABLE IF NOT EXISTS retirement_contribution_sources (
     UNIQUE(account_id, month, source_name)
 );
 
+CREATE TABLE IF NOT EXISTS retirement_scenarios (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    notes TEXT NOT NULL DEFAULT '',
+    annual_return_pct REAL NOT NULL,
+    inflation_pct REAL NOT NULL,
+    retirement_spending_monthly REAL,
+    roth_conversion_strategy TEXT NOT NULL DEFAULT 'none',
+    roth_conversion_bracket_pct REAL NOT NULL DEFAULT 22,
+    roth_conversion_annual REAL NOT NULL DEFAULT 0,
+    roth_conversion_stop_age INTEGER,
+    people_overrides_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS insurance_policies (
     id INTEGER PRIMARY KEY,
     account_id INTEGER NOT NULL REFERENCES accounts(id),
