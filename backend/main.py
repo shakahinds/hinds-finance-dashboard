@@ -8,6 +8,7 @@ import os
 import random
 import re
 import sqlite3
+import statistics
 import tempfile
 import threading
 import uuid
@@ -169,13 +170,22 @@ class AccountPatch(BaseModel):
     beneficiary: Optional[str] = None
 
 
+DEFAULT_CATEGORY_NAMES: frozenset[str] = frozenset(name for name, _ in database.DEFAULT_CATEGORIES)
+
+
 class CategoryIn(BaseModel):
     name: str
     is_income: bool = False
 
 
+class CategoryPatch(BaseModel):
+    name: Optional[str] = None
+    is_income: Optional[bool] = None
+
+
 class CategoryOut(CategoryIn):
     id: int
+    is_default: bool = False
 
 
 class CategoryRuleIn(BaseModel):
@@ -1788,23 +1798,145 @@ def delete_account(account_id: int, conn: sqlite3.Connection = Depends(get_db)):
 # ---------------------------------------------------------------------------
 
 
+def _normalize_category_name(name: str) -> str:
+    cleaned = name.strip()
+    if not cleaned:
+        raise HTTPException(status_code=422, detail="Category name cannot be empty")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise HTTPException(
+            status_code=422, detail="Category name cannot contain control characters"
+        )
+    if len(cleaned) > 80:
+        raise HTTPException(status_code=422, detail="Category name must be 80 characters or fewer")
+    return cleaned
+
+
+def _category_out(row: sqlite3.Row) -> CategoryOut:
+    return CategoryOut(
+        id=row["id"],
+        name=row["name"],
+        is_income=bool(row["is_income"]),
+        is_default=row["name"] in DEFAULT_CATEGORY_NAMES,
+    )
+
+
 @app.get("/api/categories", response_model=list[CategoryOut])
 def list_categories(conn: sqlite3.Connection = Depends(get_db)):
-    rows = conn.execute("SELECT * FROM categories ORDER BY name").fetchall()
-    return [CategoryOut(id=r["id"], name=r["name"], is_income=bool(r["is_income"])) for r in rows]
+    rows = conn.execute(
+        "SELECT id, name, is_income FROM categories ORDER BY name COLLATE NOCASE, name"
+    ).fetchall()
+    return [_category_out(r) for r in rows]
 
 
 @app.post("/api/categories", response_model=CategoryOut)
 def create_category(category: CategoryIn, conn: sqlite3.Connection = Depends(get_db)):
+    name = _normalize_category_name(category.name)
+    dup = conn.execute("SELECT id FROM categories WHERE LOWER(name) = LOWER(?)", (name,)).fetchone()
+    if dup is not None:
+        raise HTTPException(status_code=400, detail="Category name already exists")
     try:
         cur = conn.execute(
             "INSERT INTO categories (name, is_income) VALUES (?, ?)",
-            (category.name, int(category.is_income)),
+            (name, int(category.is_income)),
         )
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=400, detail="Category name already exists")
-    row = conn.execute("SELECT * FROM categories WHERE id = ?", (cur.lastrowid,)).fetchone()
-    return CategoryOut(id=row["id"], name=row["name"], is_income=bool(row["is_income"]))
+    row = conn.execute(
+        "SELECT id, name, is_income FROM categories WHERE id = ?", (cur.lastrowid,)
+    ).fetchone()
+    return _category_out(row)
+
+
+@app.patch("/api/categories/{category_id}", response_model=CategoryOut)
+def update_category(
+    category_id: int,
+    patch: CategoryPatch,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    existing = conn.execute(
+        "SELECT id, name, is_income FROM categories WHERE id = ?", (category_id,)
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Category not found")
+    if existing["name"] in DEFAULT_CATEGORY_NAMES:
+        raise HTTPException(status_code=400, detail="Default categories cannot be modified")
+
+    updates = patch.model_dump(exclude_unset=True)
+    if "name" in updates:
+        if updates["name"] is None:
+            raise HTTPException(status_code=422, detail="Category name cannot be empty")
+        new_name = _normalize_category_name(updates["name"])
+        dup = conn.execute(
+            "SELECT id FROM categories WHERE LOWER(name) = LOWER(?) AND id != ?",
+            (new_name, category_id),
+        ).fetchone()
+        if dup is not None:
+            raise HTTPException(status_code=400, detail="Category name already exists")
+        updates["name"] = new_name
+    if "is_income" in updates:
+        if updates["is_income"] is None:
+            raise HTTPException(status_code=422, detail="is_income cannot be null")
+        updates["is_income"] = int(updates["is_income"])
+
+    if updates:
+        assignments = ", ".join(f"{col} = ?" for col in updates)
+        try:
+            conn.execute(
+                f"UPDATE categories SET {assignments} WHERE id = ?",
+                (*updates.values(), category_id),
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=400, detail="Category name already exists")
+        if "name" in updates and updates["name"] != existing["name"]:
+            conn.execute(
+                "UPDATE transactions SET category = ? WHERE category = ?",
+                (updates["name"], existing["name"]),
+            )
+
+    row = conn.execute(
+        "SELECT id, name, is_income FROM categories WHERE id = ?", (category_id,)
+    ).fetchone()
+    return _category_out(row)
+
+
+@app.delete("/api/categories/{category_id}")
+def delete_category(category_id: int, conn: sqlite3.Connection = Depends(get_db)):
+    existing = conn.execute(
+        "SELECT id, name, is_income FROM categories WHERE id = ?", (category_id,)
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Category not found")
+    if existing["name"] in DEFAULT_CATEGORY_NAMES:
+        raise HTTPException(status_code=400, detail="Default categories cannot be deleted")
+
+    tx_count = conn.execute(
+        "SELECT COUNT(*) AS n FROM transactions WHERE category = ?", (existing["name"],)
+    ).fetchone()["n"]
+    if tx_count > 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot delete: {tx_count} transactions reference this category",
+        )
+    budget_count = conn.execute(
+        "SELECT COUNT(*) AS n FROM budgets WHERE category_id = ? AND ROUND(amount, 2) > 0",
+        (category_id,),
+    ).fetchone()["n"]
+    if budget_count > 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot delete: {budget_count} budgets reference this category",
+        )
+    rule_count = conn.execute(
+        "SELECT COUNT(*) AS n FROM category_rules WHERE category_id = ?", (category_id,)
+    ).fetchone()["n"]
+    if rule_count > 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot delete: {rule_count} category rules reference this category",
+        )
+
+    conn.execute("DELETE FROM categories WHERE id = ?", (category_id,))
+    return {"status": "ok"}
 
 
 # ---------------------------------------------------------------------------
@@ -6268,3 +6400,631 @@ def put_debt_paydown_override(
         (account_id, apr_clean, pmt_clean, now),
     )
     return {"account_id": account_id, "apr_pct": apr_clean, "monthly_payment": pmt_clean}
+
+
+# ---------------------------------------------------------------------------
+# Recurring charges & subscriptions (Spec 027)
+# ---------------------------------------------------------------------------
+
+_RECURRING_STRIP_CHARS = " -*/,:;#._"
+_RECURRING_NOISE_PATTERNS = (
+    # ISO dates
+    re.compile(r"(?:[\s,\-/]+|^)\d{4}[-/]\d{1,2}[-/]\d{1,2}\b"),
+    # US dates with year
+    re.compile(r"(?:[\s,\-/]+|^)\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b"),
+    # Trailing short MM/DD date
+    re.compile(r"(?:\s+on)?[\s,\-]+\d{1,2}/\d{1,2}$"),
+    # Trailing month-name date
+    re.compile(
+        r"(?:[\s,\-]+)(?:jan|january|feb|february|mar|march|apr|april|may|jun|june|"
+        r"jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december)"
+        r"\.?\s+(?:\d{1,2}(?:,?\s+\d{2,4})?|\d{4})$"
+    ),
+    # Card / account suffixes
+    re.compile(r"\b(?:card|acct|account)\s*(?:no\.?|num\.?|#)?\s*(?:x+|\*+)?\d{4}\b"),
+    re.compile(r"\bending\s+(?:in\s+)?\d{4}\b"),
+    re.compile(r"(?:\*{2,}|x{2,})\d{3,4}\b"),
+    re.compile(r"\bx\d{4}\b"),
+    # Asterisk reference codes containing at least one digit
+    re.compile(r"\s*\*[a-z0-9-]*\d[a-z0-9-]*\b"),
+    # Labeled store/reference/invoice/order/id numbers
+    re.compile(
+        r"\b(?:store|str|loc|location|branch|ref|reference|conf|confirmation|"
+        r"inv|invoice|order|ord|txn|trans|id|no|num)\.?\s*#?\s*[a-z0-9-]*\d[a-z0-9-]*\b"
+    ),
+    # Hash-prefixed numbers
+    re.compile(r"#\s*[a-z0-9-]*\d[a-z0-9-]*\b"),
+    # Trailing standalone 4+ digit reference tokens
+    re.compile(r"(?:[\s\-/]+)\d{4,}$"),
+)
+
+
+def normalize_merchant_key(description: str) -> str:
+    """Normalize a transaction description into a stable lowercase merchant key."""
+    raw = " ".join((description or "").lower().split())
+    if not raw:
+        return ""
+    cleaned = raw
+    for _ in range(5):
+        prev = cleaned
+        for pattern in _RECURRING_NOISE_PATTERNS:
+            cleaned = pattern.sub(" ", cleaned)
+        cleaned = " ".join(cleaned.split()).strip(_RECURRING_STRIP_CHARS)
+        if cleaned == prev:
+            break
+    return cleaned if cleaned else raw
+
+
+def format_merchant_name(key: str) -> str:
+    """Capitalize the first character of each space-separated token in a merchant key."""
+    return " ".join(w[0].upper() + w[1:] for w in key.split(" ") if w)
+
+
+class RecurringPriceChangeOut(BaseModel):
+    prior_amount: float
+    current_amount: float
+    delta_amount: float
+    delta_pct: float
+    annual_impact: float
+
+
+class RecurringSeriesOut(BaseModel):
+    merchant_key: str
+    merchant_name: str
+    cadence: Literal["monthly", "yearly"]
+    amount_type: Literal["fixed", "variable"]
+    latest_amount: float
+    monthly_equivalent: float
+    annualized_cost: float
+    first_charge_date: str
+    last_charge_date: str
+    occurrence_count: int
+    category: str
+    account_name: str
+    is_new: bool
+    price_change: Optional[RecurringPriceChangeOut] = None
+
+
+class RecurringDismissedItemOut(BaseModel):
+    merchant_key: str
+    merchant_name: str
+    dismissed_at: str
+    cadence: Optional[str] = None
+    latest_amount: Optional[float] = None
+    annualized_cost: Optional[float] = None
+    last_charge_date: Optional[str] = None
+
+
+class RecurringSpendingOut(BaseModel):
+    as_of_date: Optional[str]
+    total_monthly_equivalent: float
+    total_yearly_cost: float
+    active_count: int
+    fixed_count: int
+    variable_count: int
+    new_count: int
+    price_change_count: int
+    dismissed_count: int
+    series: list[RecurringSeriesOut]
+    dismissed: list[RecurringDismissedItemOut]
+
+
+class RecurringDismissIn(BaseModel):
+    merchant_key: str
+    merchant_name: Optional[str] = None
+
+
+class RecurringDismissedOut(BaseModel):
+    merchant_key: str
+    merchant_name: str
+    dismissed_at: str
+
+
+class _RecurringCharge(NamedTuple):
+    tx_date: date
+    tx_id: int
+    amount: float
+    category: str
+    account_name: str
+
+
+def _trailing_cadence_run(
+    rows: list[_RecurringCharge], min_gap: int, max_gap: int
+) -> list[_RecurringCharge]:
+    """Return the maximal contiguous trailing run whose adjacent gaps lie in [min_gap, max_gap]."""
+    run = [rows[-1]]
+    for idx in range(len(rows) - 2, -1, -1):
+        gap = (run[-1].tx_date - rows[idx].tx_date).days
+        if min_gap <= gap <= max_gap:
+            run.append(rows[idx])
+        else:
+            break
+    run.reverse()
+    return run
+
+
+def _detect_recurring_series(conn: sqlite3.Connection) -> tuple[Optional[date], list[dict]]:
+    income_categories = _income_categories(conn)
+    db_rows = conn.execute(
+        f"""
+        SELECT t.id, t.date, t.description, t.amount, t.category,
+               a.type AS account_type, a.name AS account_name
+        FROM transactions t JOIN accounts a ON a.id = t.account_id
+        WHERE a.type IN {_BANK_TYPES_SQL}
+        ORDER BY t.id
+        """
+    ).fetchall()
+
+    grouped: dict[str, list[_RecurringCharge]] = {}
+    as_of_date: Optional[date] = None
+
+    for r in db_rows:
+        counted = classify_transaction(
+            r["account_type"],
+            r["amount"],
+            r["category"],
+            r["description"],
+            income_categories,
+            count_rental_costs=True,
+        )
+        if counted is None or counted.kind != SPENDING or counted.amount <= 0:
+            continue
+        raw_date = (r["date"] or "")[:10]
+        try:
+            tx_date = date.fromisoformat(raw_date)
+        except ValueError:
+            continue
+        key = normalize_merchant_key(r["description"] or "")
+        if not key:
+            continue
+        if as_of_date is None or tx_date > as_of_date:
+            as_of_date = tx_date
+        category = counted.category or UNCATEGORIZED
+        grouped.setdefault(key, []).append(
+            _RecurringCharge(tx_date, r["id"], counted.amount, category, r["account_name"])
+        )
+
+    if as_of_date is None:
+        return None, []
+
+    detected: list[dict] = []
+    for key, rows in grouped.items():
+        if len(rows) < 2:
+            continue
+        rows.sort(key=lambda c: (c.tx_date, c.tx_id))
+
+        cadence: Optional[Literal["monthly", "yearly"]] = None
+        run: list[_RecurringCharge] = []
+
+        m_run = _trailing_cadence_run(rows, 25, 35)
+        if (as_of_date - m_run[-1].tx_date).days <= 45 and (
+            len(m_run) >= 3 or (len(m_run) == 2 and (as_of_date - m_run[1].tx_date).days <= 60)
+        ):
+            cadence = "monthly"
+            run = m_run
+        else:
+            y_run = _trailing_cadence_run(rows, 350, 380)
+            if len(y_run) >= 2 and (as_of_date - y_run[-1].tx_date).days <= 400:
+                cadence = "yearly"
+                run = y_run
+
+        if cadence is None:
+            continue
+
+        latest_amount = round(run[-1].amount, 2)
+        prior_amounts = [c.amount for c in run[:-1]]
+        prior_amount = round(statistics.median(prior_amounts[-3:]), 2)
+        latest_cents = round(latest_amount * 100)
+        prior_cents = round(prior_amount * 100)
+        delta_cents = latest_cents - prior_cents
+
+        price_change: Optional[dict] = None
+        if prior_cents > 0 and delta_cents >= 100 and delta_cents * 100 >= prior_cents * 5:
+            delta_amount = round(delta_cents / 100.0, 2)
+            delta_pct = round((delta_cents / prior_cents) * 100.0, 1)
+            annual_impact = round(delta_amount * 12, 2) if cadence == "monthly" else delta_amount
+            price_change = {
+                "prior_amount": prior_amount,
+                "current_amount": latest_amount,
+                "delta_amount": delta_amount,
+                "delta_pct": delta_pct,
+                "annual_impact": annual_impact,
+            }
+
+        spread_vals = (
+            prior_amounts
+            if (price_change is not None and len(run) >= 3)
+            else [c.amount for c in run]
+        )
+        spread_cents = round(max(spread_vals) * 100) - round(min(spread_vals) * 100)
+        median_half_cents = round(statistics.median(spread_vals) * 200)
+        amount_type: Literal["fixed", "variable"] = (
+            "fixed" if spread_cents * 20 <= median_half_cents else "variable"
+        )
+
+        if cadence == "monthly":
+            monthly_equivalent = latest_amount
+            annualized_cost = round(latest_amount * 12, 2)
+        else:
+            monthly_equivalent = round(latest_amount / 12.0, 2)
+            annualized_cost = latest_amount
+
+        detected.append(
+            {
+                "merchant_key": key,
+                "merchant_name": format_merchant_name(key),
+                "cadence": cadence,
+                "amount_type": amount_type,
+                "latest_amount": latest_amount,
+                "monthly_equivalent": monthly_equivalent,
+                "annualized_cost": annualized_cost,
+                "first_charge_date": run[0].tx_date.isoformat(),
+                "last_charge_date": run[-1].tx_date.isoformat(),
+                "occurrence_count": len(run),
+                "category": run[-1].category,
+                "account_name": run[-1].account_name,
+                "is_new": (as_of_date - run[1].tx_date).days <= 60,
+                "price_change": price_change,
+            }
+        )
+
+    return as_of_date, detected
+
+
+@app.get("/api/spending/recurring", response_model=RecurringSpendingOut)
+def get_spending_recurring(conn: sqlite3.Connection = Depends(get_db)):
+    """Detect active monthly/yearly recurring charges and return summary KPIs and dismissed list."""
+    as_of_date, detected = _detect_recurring_series(conn)
+    detected_by_key = {s["merchant_key"]: s for s in detected}
+
+    dismissed_rows = conn.execute(
+        """
+        SELECT merchant_key, merchant_name, dismissed_at
+        FROM recurring_dismissed_merchants
+        ORDER BY dismissed_at DESC, merchant_key ASC
+        """
+    ).fetchall()
+    dismissed_keys = {r["merchant_key"] for r in dismissed_rows}
+
+    series = sorted(
+        (s for s in detected if s["merchant_key"] not in dismissed_keys),
+        key=lambda s: (-s["annualized_cost"], s["merchant_key"]),
+    )
+
+    dismissed = []
+    for r in dismissed_rows:
+        match = detected_by_key.get(r["merchant_key"])
+        dismissed.append(
+            {
+                "merchant_key": r["merchant_key"],
+                "merchant_name": r["merchant_name"],
+                "dismissed_at": r["dismissed_at"],
+                "cadence": match["cadence"] if match else None,
+                "latest_amount": match["latest_amount"] if match else None,
+                "annualized_cost": match["annualized_cost"] if match else None,
+                "last_charge_date": match["last_charge_date"] if match else None,
+            }
+        )
+
+    total_yearly_cost = round(sum(s["annualized_cost"] for s in series), 2)
+    total_monthly_equivalent = round(total_yearly_cost / 12.0, 2)
+
+    return {
+        "as_of_date": as_of_date.isoformat() if as_of_date else None,
+        "total_monthly_equivalent": total_monthly_equivalent,
+        "total_yearly_cost": total_yearly_cost,
+        "active_count": len(series),
+        "fixed_count": sum(1 for s in series if s["amount_type"] == "fixed"),
+        "variable_count": sum(1 for s in series if s["amount_type"] == "variable"),
+        "new_count": sum(1 for s in series if s["is_new"]),
+        "price_change_count": sum(1 for s in series if s["price_change"] is not None),
+        "dismissed_count": len(dismissed),
+        "series": series,
+        "dismissed": dismissed,
+    }
+
+
+@app.post("/api/spending/recurring/dismiss", response_model=RecurringDismissedOut)
+def dismiss_recurring_merchant(
+    body: RecurringDismissIn, conn: sqlite3.Connection = Depends(get_db)
+):
+    """Persistently dismiss a merchant key from active recurring charges."""
+    normalized_key = normalize_merchant_key(body.merchant_key)
+    if not normalized_key:
+        raise HTTPException(status_code=422, detail="merchant_key must not be empty")
+    merchant_name = (body.merchant_name or "").strip() or format_merchant_name(normalized_key)
+    dismissed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn.execute(
+        """
+        INSERT INTO recurring_dismissed_merchants (merchant_key, merchant_name, dismissed_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(merchant_key) DO UPDATE SET
+            merchant_name = excluded.merchant_name,
+            dismissed_at = excluded.dismissed_at
+        """,
+        (normalized_key, merchant_name, dismissed_at),
+    )
+    return {
+        "merchant_key": normalized_key,
+        "merchant_name": merchant_name,
+        "dismissed_at": dismissed_at,
+    }
+
+
+@app.delete("/api/spending/recurring/dismiss")
+def restore_recurring_merchant(
+    merchant_key: str = Query(...), conn: sqlite3.Connection = Depends(get_db)
+):
+    """Restore a previously dismissed merchant key to active recurring charges."""
+    normalized_key = normalize_merchant_key(merchant_key)
+    if not normalized_key:
+        raise HTTPException(status_code=422, detail="merchant_key must not be empty")
+    cursor = conn.execute(
+        "DELETE FROM recurring_dismissed_merchants WHERE merchant_key = ?",
+        (normalized_key,),
+    )
+    if cursor.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Dismissed merchant not found")
+    return {"status": "ok", "merchant_key": normalized_key}
+
+
+# ---------------------------------------------------------------------------
+# Monthly check-in checklist (Spec 018)
+# ---------------------------------------------------------------------------
+
+_CHECKIN_BANK_TYPES = {"checking", "savings", "credit"}
+_AS_OF_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+class CheckinSkipIn(BaseModel):
+    skipped: bool
+
+
+class CheckinDismissalIn(BaseModel):
+    month: str = Field(..., pattern=_MONTH_PATTERN)
+    dismissed: bool
+
+
+def _parse_checkin_as_of(as_of: Optional[str]) -> date:
+    """Validate optional YYYY-MM-DD as_of query param; default to local today."""
+    if as_of is None:
+        return date.today()
+    if not _AS_OF_DATE_RE.fullmatch(as_of):
+        raise HTTPException(status_code=422, detail="as_of must be YYYY-MM-DD")
+    try:
+        return date.fromisoformat(as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="as_of must be a valid calendar date") from exc
+
+
+@app.get("/api/checkin")
+def get_checkin(
+    month: Optional[str] = Query(None, pattern=_MONTH_PATTERN),
+    as_of: Optional[str] = Query(None),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    today = _parse_checkin_as_of(as_of)
+    current_month = f"{today.year:04d}-{today.month:02d}"
+    last_month = _shift_month(current_month, -1)
+    default_month = last_month if today.day <= 7 else current_month
+    target_month = month if month is not None else default_month
+    m_start, m_end = _month_range(target_month)
+
+    account_rows = conn.execute(
+        "SELECT id, name, type, owner, beneficiary FROM accounts ORDER BY name, id"
+    ).fetchall()
+    skipped_ids = {
+        int(row["account_id"])
+        for row in conn.execute("SELECT account_id FROM checkin_skips").fetchall()
+    }
+    dismissed = (
+        conn.execute("SELECT 1 FROM checkin_dismissals WHERE month = ?", (target_month,)).fetchone()
+        is not None
+    )
+
+    tx_counts = {
+        int(row["account_id"]): int(row["cnt"])
+        for row in conn.execute(
+            """
+            SELECT account_id, COUNT(*) AS cnt
+            FROM transactions
+            WHERE date >= ? AND date < ?
+            GROUP BY account_id
+            """,
+            (m_start, m_end),
+        ).fetchall()
+    }
+    target_month_uncat = int(
+        conn.execute(
+            """
+            SELECT COUNT(*) FROM transactions
+            WHERE date >= ? AND date < ?
+              AND COALESCE(category, '') IN ('', 'Uncategorized')
+            """,
+            (m_start, m_end),
+        ).fetchone()[0]
+    )
+    overall_uncat = int(
+        conn.execute(
+            """
+            SELECT COUNT(*) FROM transactions
+            WHERE COALESCE(category, '') IN ('', 'Uncategorized')
+            """
+        ).fetchone()[0]
+    )
+
+    target_balances = {
+        int(row["account_id"])
+        for row in conn.execute(
+            "SELECT account_id FROM net_worth_snapshots WHERE month = ?",
+            (target_month,),
+        ).fetchall()
+    }
+    latest_snaps = {
+        int(row["account_id"]): row
+        for row in conn.execute(
+            """
+            SELECT s.account_id, s.month, s.balance
+            FROM net_worth_snapshots s
+            INNER JOIN (
+                SELECT account_id, MAX(month) AS max_month
+                FROM net_worth_snapshots
+                GROUP BY account_id
+            ) latest ON latest.account_id = s.account_id AND latest.max_month = s.month
+            """
+        ).fetchall()
+    }
+
+    accounts_out: list[dict[str, object]] = []
+    statements_done = 0
+    statements_total = 0
+    balances_done = 0
+    balances_total = 0
+    skipped_accounts_count = 0
+
+    for acct in account_rows:
+        acct_id = int(acct["id"])
+        acct_type = str(acct["type"])
+        is_skipped = acct_id in skipped_ids
+        requires_statement = acct_type in _CHECKIN_BANK_TYPES
+        tx_count = tx_counts.get(acct_id, 0)
+        has_statement: Optional[bool] = (tx_count > 0) if requires_statement else None
+        has_balance = acct_id in target_balances
+
+        snap = latest_snaps.get(acct_id)
+        if snap is not None:
+            latest_balance_month: Optional[str] = str(snap["month"])
+            latest_balance = _display_balance(
+                {"balance": float(snap["balance"])}, acct_type in LIABILITY_TYPES
+            )
+            balance_age_days: Optional[int] = max(
+                0, (today - _month_end(latest_balance_month)).days
+            )
+            if balance_age_days <= 30:
+                balance_age_status = "fresh"
+            elif balance_age_days <= 60:
+                balance_age_status = "aging"
+            else:
+                balance_age_status = "stale"
+        else:
+            latest_balance_month = None
+            latest_balance = None
+            balance_age_days = None
+            balance_age_status = "missing"
+
+        if is_skipped:
+            skipped_accounts_count += 1
+        else:
+            if requires_statement:
+                statements_total += 1
+                if has_statement:
+                    statements_done += 1
+            balances_total += 1
+            if has_balance:
+                balances_done += 1
+
+        accounts_out.append(
+            {
+                "account_id": acct_id,
+                "account_name": str(acct["name"]),
+                "account_type": acct_type,
+                "owner": acct["owner"],
+                "beneficiary": acct["beneficiary"],
+                "skipped": is_skipped,
+                "requires_statement": requires_statement,
+                "has_statement": has_statement,
+                "transaction_count": tx_count,
+                "has_balance": has_balance,
+                "latest_balance_month": latest_balance_month,
+                "latest_balance": latest_balance,
+                "balance_age_days": balance_age_days,
+                "balance_age_status": balance_age_status,
+            }
+        )
+
+    categorization_active = sum(tx_counts.values()) > 0
+    categorization_done = target_month_uncat == 0
+    total_items = statements_total + balances_total + (1 if categorization_active else 0)
+    completed_items = (
+        statements_done
+        + balances_done
+        + (1 if (categorization_active and categorization_done) else 0)
+    )
+    all_caught_up = len(accounts_out) > 0 and completed_items == total_items
+    if not accounts_out:
+        completion_pct = 0
+    elif completed_items == total_items:
+        completion_pct = 100
+    else:
+        completion_pct = min(99, int(round(100 * completed_items / total_items)))
+
+    return {
+        "as_of_date": today.isoformat(),
+        "current_month": current_month,
+        "last_month": last_month,
+        "default_month": default_month,
+        "target_month": target_month,
+        "dismissed": dismissed,
+        "all_caught_up": all_caught_up,
+        "summary": {
+            "completed_items": completed_items,
+            "total_items": total_items,
+            "completion_pct": completion_pct,
+            "statements_done": statements_done,
+            "statements_total": statements_total,
+            "balances_done": balances_done,
+            "balances_total": balances_total,
+            "skipped_accounts_count": skipped_accounts_count,
+            "categorization_active": categorization_active,
+            "categorization_done": categorization_done,
+        },
+        "uncategorized": {
+            "target_month_count": target_month_uncat,
+            "overall_count": overall_uncat,
+        },
+        "accounts": accounts_out,
+    }
+
+
+@app.put("/api/checkin/skips/{account_id}")
+def put_checkin_skip(
+    account_id: int,
+    payload: CheckinSkipIn,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    acct = conn.execute("SELECT id FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if acct is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+    if payload.skipped:
+        now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        conn.execute(
+            """
+            INSERT INTO checkin_skips (account_id, skipped_at)
+            VALUES (?, ?)
+            ON CONFLICT(account_id) DO UPDATE SET skipped_at = excluded.skipped_at
+            """,
+            (account_id, now),
+        )
+    else:
+        conn.execute("DELETE FROM checkin_skips WHERE account_id = ?", (account_id,))
+    return {"account_id": account_id, "skipped": payload.skipped}
+
+
+@app.put("/api/checkin/dismissal")
+def put_checkin_dismissal(
+    payload: CheckinDismissalIn,
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    if payload.dismissed:
+        now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        conn.execute(
+            """
+            INSERT INTO checkin_dismissals (month, dismissed_at)
+            VALUES (?, ?)
+            ON CONFLICT(month) DO UPDATE SET dismissed_at = excluded.dismissed_at
+            """,
+            (payload.month, now),
+        )
+    else:
+        conn.execute("DELETE FROM checkin_dismissals WHERE month = ?", (payload.month,))
+    return {"month": payload.month, "dismissed": payload.dismissed}
