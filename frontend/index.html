@@ -2134,6 +2134,212 @@
   .ds-card-header h2 {
     margin-bottom: 0;
   }
+  /* ── Plan Coach (Spec 022) ── */
+  .coach-home-card { margin-top: 1rem; padding: 1.25rem; }
+  .coach-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.85rem;
+  }
+  .coach-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+  .coach-heading h2 { margin: 0; font-size: 1.05rem; }
+  .coach-summary-pills {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+  }
+  .coach-summary-count {
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+  .coach-badge {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    padding: 0.16rem 0.5rem;
+    border-radius: 999px;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .coach-badge-action {
+    background: rgba(255, 69, 58, 0.16);
+    color: var(--bad);
+    border: 1px solid rgba(255, 69, 58, 0.35);
+  }
+  .coach-badge-opportunity {
+    background: rgba(10, 132, 255, 0.16);
+    color: var(--accent);
+    border: 1px solid rgba(10, 132, 255, 0.35);
+  }
+  .coach-badge-info {
+    background: rgba(255, 159, 10, 0.16);
+    color: var(--warn);
+    border: 1px solid rgba(255, 159, 10, 0.35);
+  }
+  .coach-badge-passing {
+    background: rgba(48, 209, 88, 0.16);
+    color: var(--good);
+    border: 1px solid rgba(48, 209, 88, 0.35);
+  }
+  .coach-badge-muted {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--muted);
+    border: 1px solid var(--border);
+  }
+  .coach-domain-pill {
+    font-size: 0.72rem;
+    color: var(--muted);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border);
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .coach-filters {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.9rem;
+  }
+  .coach-filter-btn {
+    font-size: 0.78rem;
+    font-weight: 500;
+    padding: 0.3rem 0.65rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .coach-filter-btn:hover { color: var(--text); border-color: var(--accent); }
+  .coach-filter-btn.active {
+    background: rgba(10, 132, 255, 0.16);
+    border-color: rgba(10, 132, 255, 0.45);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .coach-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+  }
+  .coach-alert {
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 0.85rem 1rem;
+  }
+  .coach-alert-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.4rem;
+  }
+  .coach-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .coach-alert-title {
+    font-weight: 600;
+    font-size: 0.95rem;
+    margin: 0.15rem 0 0.25rem;
+    color: var(--text);
+  }
+  .coach-alert-body {
+    font-size: 0.86rem;
+    line-height: 1.45;
+    color: var(--muted);
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .coach-alert-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+    margin-top: 0.65rem;
+  }
+  .coach-btn-sm {
+    font-size: 0.78rem;
+    font-weight: 500;
+    padding: 0.28rem 0.65rem;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .coach-btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+  .coach-btn-primary {
+    border-color: rgba(10, 132, 255, 0.45);
+    background: rgba(10, 132, 255, 0.14);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .coach-btn-primary:hover { background: rgba(10, 132, 255, 0.24); }
+  .coach-footer {
+    margin-top: 0.8rem;
+    display: flex;
+    justify-content: flex-end;
+  }
+  .coach-clear-line {
+    font-size: 0.9rem;
+    color: var(--good);
+    font-weight: 500;
+  }
+  .coach-secondary {
+    margin-top: 1rem;
+    border-top: 1px solid var(--border);
+    padding-top: 0.75rem;
+  }
+  .coach-secondary > summary {
+    cursor: pointer;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--muted);
+    list-style: none;
+    user-select: none;
+    padding: 0.25rem 0;
+  }
+  .coach-secondary > summary::-webkit-details-marker { display: none; }
+  .coach-secondary > summary::before { content: '▸ '; display: inline-block; width: 1em; }
+  .coach-secondary[open] > summary::before { content: '▾ '; }
+  .coach-secondary-section { margin-top: 0.75rem; }
+  .coach-secondary-heading {
+    font-size: 0.76rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    margin: 0 0 0.5rem;
+  }
+  .coach-empty-note {
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin: 0.25rem 0;
+  }
 </style>
 </head>
 <body>
@@ -2231,6 +2437,7 @@
         <div class="card" id="home-retirement"></div>
         <div class="card home-wide" id="home-attention"></div>
       </div>
+      <div id="home-coach" class="card coach-home-card"></div>
       <div class="card" id="home-error" style="display:none;">
         <p>Could not load the overview.</p>
         <button class="btn" onclick="loadHomeTab()">Retry</button>
@@ -2873,6 +3080,28 @@
         <div class="stat-box"><div class="label">Money lasts</div><div class="value" id="ret-lasts">—</div><div class="label" id="ret-lasts-sub"></div></div>
         <div class="stat-box"><div class="label">Chance of success</div><div class="value" id="ret-success">—</div><div class="label" id="ret-success-sub"></div></div>
         <div class="stat-box"><div class="label">Balance at retirement (today's $)</div><div class="value" id="ret-at-retirement">—</div><div class="label" id="ret-at-retirement-sub"></div></div>
+      </div>
+
+      <div class="card" id="ret-coach-card" style="margin-top:1.5rem;">
+        <div class="coach-header">
+          <div class="coach-heading">
+            <h2>🧭 Plan Coach</h2>
+            <div class="coach-summary-pills" id="ret-coach-summary"></div>
+          </div>
+        </div>
+        <div class="coach-filters" id="ret-coach-filters"></div>
+        <div id="ret-coach-active" class="coach-list"></div>
+        <details id="ret-coach-secondary" class="coach-secondary">
+          <summary id="ret-coach-secondary-summary">Dismissed &amp; Passing checks</summary>
+          <div class="coach-secondary-section">
+            <h3 class="coach-secondary-heading">Dismissed &amp; Snoozed</h3>
+            <div id="ret-coach-dismissed" class="coach-list"></div>
+          </div>
+          <div class="coach-secondary-section">
+            <h3 class="coach-secondary-heading">Passing &amp; Needs Data</h3>
+            <div id="ret-coach-passing" class="coach-list"></div>
+          </div>
+        </details>
       </div>
 
       <div class="card" id="ret-pattern-card" style="display:none; margin-top:1.5rem;">
@@ -7463,6 +7692,7 @@
   async function loadHomeTab() {
     const load = ++homeLoad;
     loadCheckinCard();
+    loadPlanCoach();
     document.getElementById('home-error').style.display = 'none';
     document.getElementById('home-grid').style.display = '';
     HOME_BLOCKS.forEach(key => setHomeBlock(key, '<div class="home-line home-muted">Loading…</div>'));
@@ -7612,6 +7842,282 @@
         const [tab, month] = target(item);
         return `<li class="home-line">${homeLink(text(item), tab, month)}</li>`;
       }).join('')}</ul>`);
+  }
+
+  // ═══════════════════════════════════════════
+  //  PLAN COACH (Spec 022)
+  // ═══════════════════════════════════════════
+  let planCoachLoadSeq = 0;
+  let planCoachLastData = null;
+  let planCoachSelectedDomain = 'all';
+
+  const PLAN_COACH_DOMAINS = [
+    ['all', 'All'],
+    ['retirement_tax', 'Retirement & Tax'],
+    ['investments', 'Investments'],
+    ['cash_flow', 'Cash Flow & Budget'],
+    ['debt', 'Debt'],
+  ];
+
+  function planCoachBadgeHtml(item) {
+    if (item.state === 'passing') {
+      return item.has_data
+        ? '<span class="coach-badge coach-badge-passing">Passing</span>'
+        : '<span class="coach-badge coach-badge-muted">Needs data</span>';
+    }
+    const cls = item.severity === 'action'
+      ? 'coach-badge-action'
+      : item.severity === 'opportunity'
+        ? 'coach-badge-opportunity'
+        : 'coach-badge-info';
+    return `<span class="coach-badge ${cls}">${escapeHtml(item.severity_label)}</span>`;
+  }
+
+  function planCoachFormatDate(iso) {
+    if (!iso) return '';
+    const [y, m, d] = iso.split('-').map(Number);
+    if (!y || !m || !d) return iso;
+    return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  }
+
+  function planCoachFindItem(ruleKey) {
+    if (!planCoachLastData) return null;
+    const all = [
+      ...(planCoachLastData.active || []),
+      ...(planCoachLastData.dismissed || []),
+      ...(planCoachLastData.passing || []),
+    ];
+    return all.find(x => x.rule_key === ruleKey) || null;
+  }
+
+  function planCoachJumpByKey(ruleKey) {
+    const item = planCoachFindItem(ruleKey);
+    if (item && item.jump) jumpToPlanCoachTarget(item.jump);
+  }
+
+  function planCoachSetDomain(domain) {
+    planCoachSelectedDomain = domain;
+    if (planCoachLastData) renderRetirementPlanCoach(planCoachLastData);
+  }
+
+  function planCoachAlertHtml(item, { showActions = true, showRestore = false } = {}) {
+    const keyAttr = escapeHtml(item.rule_key);
+    const jumpLabel = escapeHtml((item.jump && item.jump.label) || 'View');
+    let stateBadge = '';
+    if (item.state === 'dismissed') {
+      stateBadge = '<span class="coach-badge coach-badge-muted">Dismissed</span>';
+    } else if (item.state === 'snoozed') {
+      const untilTxt = planCoachFormatDate(item.snoozed_until);
+      stateBadge = `<span class="coach-badge coach-badge-muted">Snoozed until ${escapeHtml(untilTxt)}</span>`;
+    }
+    let actionsHtml = '';
+    if (showActions) {
+      actionsHtml =
+        `<div class="coach-alert-actions">` +
+        `<button type="button" class="coach-btn-sm coach-btn-primary" data-rule-key="${keyAttr}" onclick="planCoachJumpByKey(this.dataset.ruleKey)">${jumpLabel} →</button>` +
+        `<button type="button" class="coach-btn-sm" data-rule-key="${keyAttr}" onclick="setPlanCoachRuleState(this.dataset.ruleKey, 'snooze')">Snooze 90d</button>` +
+        `<button type="button" class="coach-btn-sm" data-rule-key="${keyAttr}" onclick="setPlanCoachRuleState(this.dataset.ruleKey, 'dismiss')">Dismiss</button>` +
+        `</div>`;
+    } else if (showRestore) {
+      actionsHtml =
+        `<div class="coach-alert-actions">` +
+        `<button type="button" class="coach-btn-sm coach-btn-primary" data-rule-key="${keyAttr}" onclick="restorePlanCoachRule(this.dataset.ruleKey)">Restore</button>` +
+        (item.jump ? `<button type="button" class="coach-btn-sm" data-rule-key="${keyAttr}" onclick="planCoachJumpByKey(this.dataset.ruleKey)">${jumpLabel} →</button>` : '') +
+        `</div>`;
+    } else if (item.jump) {
+      actionsHtml =
+        `<div class="coach-alert-actions">` +
+        `<button type="button" class="coach-btn-sm" data-rule-key="${keyAttr}" onclick="planCoachJumpByKey(this.dataset.ruleKey)">${jumpLabel} →</button>` +
+        `</div>`;
+    }
+    return (
+      `<div class="coach-alert" data-coach-rule-key="${keyAttr}">` +
+      `<div class="coach-alert-header">` +
+      `<div class="coach-meta">${planCoachBadgeHtml(item)}${stateBadge}<span class="coach-domain-pill">${escapeHtml(item.domain_label)}</span></div>` +
+      `</div>` +
+      `<div class="coach-alert-title">${escapeHtml(item.title)}</div>` +
+      `<p class="coach-alert-body">${escapeHtml(item.explanation)}</p>` +
+      actionsHtml +
+      `</div>`
+    );
+  }
+
+  function renderHomePlanCoach(data) {
+    const container = document.getElementById('home-coach');
+    if (!container || !data) return;
+    const active = data.active || [];
+    const s = data.summary || {};
+    const top3 = active.slice(0, 3);
+    const header =
+      `<div class="coach-header">` +
+      `<div class="coach-heading"><h2>🧭 Plan Coach</h2>` +
+      `<span class="coach-summary-count">${active.length} active</span></div>` +
+      `<button type="button" class="coach-btn-sm" onclick="openPlanCoachOnRetirement()">View all checks →</button>` +
+      `</div>`;
+
+    if (active.length === 0) {
+      const passingCount = s.passing_count || 0;
+      const suppressedCount = (s.dismissed_count || 0) + (s.snoozed_count || 0);
+      container.innerHTML =
+        header +
+        `<div class="coach-clear-line">All active Plan Coach checks are clear (${passingCount} passing${suppressedCount ? ` · ${suppressedCount} dismissed/snoozed` : ''}).</div>`;
+      return;
+    }
+
+    const extra = active.length - top3.length;
+    const footer = extra > 0
+      ? `<div class="coach-footer"><button type="button" class="coach-btn-sm coach-btn-primary" onclick="openPlanCoachOnRetirement()">+ ${extra} more alert${extra === 1 ? '' : 's'} — View all in Retirement →</button></div>`
+      : '';
+    container.innerHTML =
+      header +
+      `<div class="coach-list">${top3.map(item => planCoachAlertHtml(item, { showActions: true })).join('')}</div>` +
+      footer;
+  }
+
+  function renderRetirementPlanCoach(data) {
+    const summaryEl = document.getElementById('ret-coach-summary');
+    const filtersEl = document.getElementById('ret-coach-filters');
+    const activeEl = document.getElementById('ret-coach-active');
+    const secondarySummaryEl = document.getElementById('ret-coach-secondary-summary');
+    const dismissedEl = document.getElementById('ret-coach-dismissed');
+    const passingEl = document.getElementById('ret-coach-passing');
+    if (!summaryEl || !activeEl || !data) return;
+
+    const s = data.summary || {};
+    summaryEl.innerHTML =
+      `<span class="coach-summary-count">${s.action_count || 0} Action</span>` +
+      `<span class="coach-summary-count">${s.opportunity_count || 0} Opportunity</span>` +
+      `<span class="coach-summary-count">${s.info_count || 0} Info</span>` +
+      `<span class="coach-summary-count">${s.passing_count || 0} Passing</span>`;
+
+    if (filtersEl) {
+      const allActive = data.active || [];
+      filtersEl.innerHTML = PLAN_COACH_DOMAINS.map(([key, label]) => {
+        const count = key === 'all'
+          ? allActive.length
+          : allActive.filter(item => item.domain === key).length;
+        const activeCls = planCoachSelectedDomain === key ? ' active' : '';
+        return `<button type="button" class="coach-filter-btn${activeCls}" data-coach-domain="${key}" onclick="planCoachSetDomain(this.dataset.coachDomain)">${escapeHtml(label)} (${count})</button>`;
+      }).join('');
+    }
+
+    const filteredActive = planCoachSelectedDomain === 'all'
+      ? (data.active || [])
+      : (data.active || []).filter(item => item.domain === planCoachSelectedDomain);
+    activeEl.innerHTML = filteredActive.length
+      ? filteredActive.map(item => planCoachAlertHtml(item, { showActions: true })).join('')
+      : `<div class="coach-clear-line">${planCoachSelectedDomain === 'all' ? 'All active Plan Coach checks are clear.' : 'No active alerts in this domain.'}</div>`;
+
+    const dismissed = data.dismissed || [];
+    const passing = data.passing || [];
+    if (secondarySummaryEl) {
+      const suppressedCount = dismissed.length;
+      secondarySummaryEl.textContent =
+        `Dismissed & Passing checks (${suppressedCount} dismissed/snoozed · ${passing.length} passing)`;
+    }
+    if (dismissedEl) {
+      dismissedEl.innerHTML = dismissed.length
+        ? dismissed.map(item => planCoachAlertHtml(item, { showActions: false, showRestore: true })).join('')
+        : '<p class="coach-empty-note">No dismissed or snoozed alerts.</p>';
+    }
+    if (passingEl) {
+      passingEl.innerHTML = passing.length
+        ? passing.map(item => planCoachAlertHtml(item, { showActions: false })).join('')
+        : '<p class="coach-empty-note">No passing checks yet.</p>';
+    }
+  }
+
+  async function loadPlanCoach() {
+    const seq = ++planCoachLoadSeq;
+    try {
+      const data = await apiFetch('/api/plan-coach');
+      if (seq !== planCoachLoadSeq) return null;
+      planCoachLastData = data;
+      renderHomePlanCoach(data);
+      renderRetirementPlanCoach(data);
+      return data;
+    } catch (e) {
+      if (seq !== planCoachLoadSeq) return null;
+      const homeEl = document.getElementById('home-coach');
+      if (homeEl && !planCoachLastData) {
+        homeEl.innerHTML =
+          '<div class="coach-header"><div class="coach-heading"><h2>🧭 Plan Coach</h2></div></div>' +
+          '<p class="coach-empty-note">Could not load Plan Coach checks right now.</p>';
+      }
+      return null;
+    }
+  }
+
+  async function setPlanCoachRuleState(ruleKey, action) {
+    try {
+      await apiFetch(`/api/plan-coach/rules/${encodeURIComponent(ruleKey)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ action }),
+      });
+      showToast(action === 'snooze' ? 'Snoozed for 90 days.' : 'Alert dismissed.');
+      await loadPlanCoach();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function restorePlanCoachRule(ruleKey) {
+    try {
+      await apiFetch(`/api/plan-coach/rules/${encodeURIComponent(ruleKey)}`, {
+        method: 'DELETE',
+      });
+      showToast('Alert restored.');
+      await loadPlanCoach();
+    } catch (e) { /* toast already shown */ }
+  }
+
+  async function openPlanCoachOnRetirement() {
+    await showTab('retirement');
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const card = document.getElementById('ret-coach-card');
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function jumpToPlanCoachTarget(jump) {
+    if (!jump || !jump.tab) return;
+    if (jump.tab === 'backup') {
+      await openDataSettingsSection(jump.section_id || 'plan-report-card');
+      return;
+    }
+    if (jump.tab === 'budget') {
+      if (jump.month) {
+        const monthEl = document.getElementById('budget-month');
+        if (monthEl) monthEl.value = jump.month;
+      }
+      await showTab('budget');
+      return;
+    }
+    if (jump.tab === 'investments') {
+      await showTab('investments');
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      if (jump.account_id) {
+        await selectInvestmentAccountRow(jump.account_id);
+        const wrap = document.getElementById('holdings-table-wrap');
+        if (wrap) wrap.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        const tbl = document.getElementById('inv-accounts-table');
+        if (tbl) tbl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      return;
+    }
+    await showTab(jump.tab);
+    if (jump.section_id) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const targetEl = document.getElementById(jump.section_id);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (['SELECT', 'INPUT', 'TEXTAREA'].includes(targetEl.tagName)) {
+          targetEl.focus({ preventScroll: true });
+        }
+      }
+    }
   }
 
   // ═══════════════════════════════════════════
@@ -10002,6 +10508,7 @@
   const fmtShort = v => formatCompactMoney(v, 'USD');
 
   async function loadRetirementTab() {
+    loadPlanCoach();
     try {
       const [accountsData, data, baseline] = await Promise.all([
         apiFetch(`${API}/retirement/accounts`),
@@ -11662,6 +12169,7 @@
       loadRetirementScenarios();
       const accountsData = await apiFetch(`${API}/retirement/accounts`);
       renderRetirementAccounts(accountsData, data);
+      loadPlanCoach();
     } catch (e) {
       statusEl.textContent = `⚠️ ${e.message}`;
       statusEl.className = 'status-msg error';
