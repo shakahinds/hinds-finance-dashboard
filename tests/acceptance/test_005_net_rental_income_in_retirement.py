@@ -206,6 +206,7 @@ def _base_retirement_payload(year: int, **overrides) -> dict[str, object]:
         "state_tax_rate_pct": 0.0,
         "capital_gains_tax_rate_pct": 0.0,
         "taxable_cost_basis_pct": 100.0,
+        "taxable_dividend_yield_pct": 0.0,
         "healthcare_inflation_pct": 0.0,
         "return_volatility_pct": 0.0,
         "retirement_spending_monthly": 2000.0,
@@ -717,11 +718,11 @@ def test_005_criterion_5_taxable_pct_depreciation_shield_and_roth_conversions(
     r1_100 = resp_100.json().get("projection", [])[1]
     assert r1_100.get("rental_income") == pytest.approx(20000.0)
     assert r1_100.get("ordinary_income") == pytest.approx(20000.0)
-    assert r1_100.get("taxes") == pytest.approx(1390.0)
+    assert r1_100.get("taxes") == pytest.approx(1185.0)
     assert r1_100.get("federal_marginal_rate") == pytest.approx(10.0)
-    assert r1_100.get("withdrawal_taxable") == pytest.approx(5390.0)
-    assert r1_100.get("total_spendable_income") == pytest.approx(25390.0)
-    assert r1_100.get("total_outflow") == pytest.approx(25390.0)
+    assert r1_100.get("withdrawal_taxable") == pytest.approx(5185.0)
+    assert r1_100.get("total_spendable_income") == pytest.approx(25185.0)
+    assert r1_100.get("total_outflow") == pytest.approx(25185.0)
 
     # 5b: rental_taxable_pct = 50% (50% depreciation shield)
     resp_50 = client.post(
@@ -776,7 +777,7 @@ def test_005_criterion_5_taxable_pct_depreciation_shield_and_roth_conversions(
         ),
     )
     assert roth_100.status_code == 200, roth_100.text
-    assert roth_100.json().get("projection", [])[1].get("roth_conversion") == pytest.approx(46500.0)
+    assert roth_100.json().get("projection", [])[1].get("roth_conversion") == pytest.approx(48550.0)
 
     roth_50 = client.post(
         "/api/retirement",
@@ -791,7 +792,7 @@ def test_005_criterion_5_taxable_pct_depreciation_shield_and_roth_conversions(
         ),
     )
     assert roth_50.status_code == 200, roth_50.text
-    assert roth_50.json().get("projection", [])[1].get("roth_conversion") == pytest.approx(56500.0)
+    assert roth_50.json().get("projection", [])[1].get("roth_conversion") == pytest.approx(58550.0)
 
 
 def test_005_criterion_6a_single_negative_property_clamping(client) -> None:

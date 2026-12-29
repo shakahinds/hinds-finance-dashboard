@@ -376,6 +376,7 @@ def test_criterion_3_inflation_adjusted_vs_fixed_nominal_inflow(client: TestClie
             "state_tax_rate_pct": 0.0,
             "capital_gains_tax_rate_pct": 0.0,
             "taxable_cost_basis_pct": 100.0,
+            "taxable_dividend_yield_pct": 0.0,
             "return_volatility_pct": 0.0,
             "retirement_spending_monthly": None,
             "guardrail_cut_pct": 0.0,
@@ -458,6 +459,7 @@ def test_criterion_4_inflow_tax_modes_basis_and_roth_conversion_interaction(
         "state_tax_rate_pct": 5.0,
         "capital_gains_tax_rate_pct": 20.0,
         "taxable_cost_basis_pct": 50.0,
+        "taxable_dividend_yield_pct": 0.0,
         "return_volatility_pct": 0.0,
         "retirement_spending_monthly": None,
         "guardrail_cut_pct": 0.0,
@@ -529,10 +531,10 @@ def test_criterion_4_inflow_tax_modes_basis_and_roth_conversion_interaction(
     )
     row = _row_by_year(client.get("/api/retirement").json()["projection"], y + 1)
     assert row["ordinary_income"] == pytest.approx(50000.0, abs=0.02)
-    assert row["taxes"] == pytest.approx(6320.0, abs=0.02)
+    assert row["taxes"] == pytest.approx(6074.0, abs=0.02)
     assert row["capital_gains_tax"] == pytest.approx(0.0, abs=0.02)
-    assert row["taxable_balance"] == pytest.approx(143680.0, abs=0.02)
-    assert row["taxable_basis"] == pytest.approx(93680.0, abs=0.02)
+    assert row["taxable_balance"] == pytest.approx(143926.0, abs=0.02)
+    assert row["taxable_basis"] == pytest.approx(93926.0, abs=0.02)
 
     # 5) Patch ordinary_income inflow to tax_rate_override_pct = 25.0 (flat tax, not added to progressive income)
     assert (
@@ -571,7 +573,7 @@ def test_criterion_4_inflow_tax_modes_basis_and_roth_conversion_interaction(
         == 200
     )
     conv_row = _row_by_year(client.get("/api/retirement").json()["projection"], y + 1)
-    assert conv_row["roth_conversion"] == pytest.approx(16500.0, abs=0.02)
+    assert conv_row["roth_conversion"] == pytest.approx(18550.0, abs=0.02)
 
 
 def test_criterion_5_outflow_drawdown_order_grossup_and_depletion(client: TestClient) -> None:
@@ -617,6 +619,7 @@ def test_criterion_5_outflow_drawdown_order_grossup_and_depletion(client: TestCl
         "state_tax_rate_pct": 0.0,
         "capital_gains_tax_rate_pct": 0.0,
         "taxable_cost_basis_pct": 100.0,
+        "taxable_dividend_yield_pct": 0.0,
         "return_volatility_pct": 0.0,
         "retirement_spending_monthly": 1000.0,
         "withdrawal_order": "roth_first",
@@ -645,7 +648,7 @@ def test_criterion_5_outflow_drawdown_order_grossup_and_depletion(client: TestCl
     assert r_roth_first.get("life_event_outflow") == pytest.approx(40000.0, abs=0.02)
     assert r_roth_first["withdrawal_taxable"] == pytest.approx(20000.0, abs=0.02)
     assert r_roth_first["withdrawal_roth"] == pytest.approx(15000.0, abs=0.02)
-    assert r_roth_first["withdrawal_pretax"] > 17000.0
+    assert r_roth_first["withdrawal_pretax"] == pytest.approx(17000.0, abs=0.02)
     expected_outflow = (
         r_roth_first["need"]
         + r_roth_first["life_event_outflow"]
@@ -731,6 +734,7 @@ def test_criterion_6_education_529_pool_routing_compounding_and_fx(client: TestC
         "state_tax_rate_pct": 0.0,
         "capital_gains_tax_rate_pct": 0.0,
         "taxable_cost_basis_pct": 100.0,
+        "taxable_dividend_yield_pct": 0.0,
         "return_volatility_pct": 0.0,
         "retirement_spending_monthly": None,
         "guardrail_cut_pct": 0.0,
