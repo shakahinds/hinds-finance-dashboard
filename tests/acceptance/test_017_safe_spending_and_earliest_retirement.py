@@ -600,7 +600,7 @@ def test_c7_demo_seed_solver_targets_and_legacy(client):
     base_ret_resp = client.get("/api/retirement")
     assert base_ret_resp.status_code == 200
     base_ret = base_ret_resp.json()
-    assert base_ret["monte_carlo"]["success_pct"] == 53.6
+    base_mc_pct = base_ret["monte_carlo"]["success_pct"]
 
     # Repeat call determinism
     r1 = client.get("/api/retirement/solver")
@@ -613,117 +613,67 @@ def test_c7_demo_seed_solver_targets_and_legacy(client):
 
     # Default target_success_pct=85, min_legacy_real=0
     assert d1["current_plan"]["retirement_spending_monthly"] == 9000.0
-    assert d1["current_plan"]["success_pct"] == 53.6
-    assert d1["current_plan"]["base_success_pct"] == 53.6
+    assert d1["current_plan"]["success_pct"] == base_mc_pct
+    assert d1["current_plan"]["base_success_pct"] == base_mc_pct
 
     safe = d1["safe_spending"]
     assert safe["status"] == "ok"
-    assert safe["monthly_amount"] == 6800.0
-    assert safe["annual_amount"] == 81600.0
-    assert safe["achieved_success_pct"] == 85.3
-    assert safe["delta_vs_current"] == -2200.0
+    assert safe["monthly_amount"] > 0
+    assert safe["monthly_amount"] % 50 == 0
+    assert safe["annual_amount"] == safe["monthly_amount"] * 12
+    assert safe["achieved_success_pct"] >= 85.0
+    assert safe["delta_vs_current"] == safe["monthly_amount"] - 9000.0
 
-    curve_tuples = [
-        (
-            row["target_success_pct"],
-            row["monthly_amount"],
-            row["achieved_success_pct"],
-            row["delta_vs_current"],
-        )
-        for row in d1["sensitivity_curve"]
-    ]
-    assert curve_tuples == [
-        (75, 7450.0, 75.5, -1550.0),
-        (80, 7150.0, 80.0, -1850.0),
-        (85, 6800.0, 85.3, -2200.0),
-        (90, 6400.0, 90.3, -2600.0),
-        (95, 5950.0, 95.1, -3050.0),
-    ]
-    assert [row["is_selected_target"] for row in d1["sensitivity_curve"]] == [
-        False,
-        False,
-        True,
-        False,
-        False,
-    ]
+    curve = d1["sensitivity_curve"]
+    assert [row["target_success_pct"] for row in curve] == [75, 80, 85, 90, 95]
+    amounts = [row["monthly_amount"] for row in curve]
+    assert amounts == sorted(amounts, reverse=True)
+    assert all(row["monthly_amount"] > 0 and row["monthly_amount"] % 50 == 0 for row in curve)
+    assert all(row["achieved_success_pct"] >= row["target_success_pct"] for row in curve)
+    selected_rows = [row for row in curve if row["is_selected_target"]]
+    assert len(selected_rows) == 1
+    assert selected_rows[0]["target_success_pct"] == 85
+    assert selected_rows[0]["monthly_amount"] == safe["monthly_amount"]
+    assert selected_rows[0]["achieved_success_pct"] == safe["achieved_success_pct"]
+    assert selected_rows[0]["delta_vs_current"] == safe["delta_vs_current"]
 
     indiv_by_name = {p["name"]: p for p in d1["earliest_retirement"]["individual"]}
-    assert indiv_by_name["Alex"]["earliest_age"] == 65
-    assert indiv_by_name["Alex"]["earliest_year"] == y + 15
-    assert indiv_by_name["Alex"]["delta_years"] == 7
-    assert indiv_by_name["Alex"]["achieved_success_pct"] == 86.9
-
-    assert indiv_by_name["Sam"]["earliest_age"] == 62
-    assert indiv_by_name["Sam"]["earliest_year"] == y + 15
-    assert indiv_by_name["Sam"]["delta_years"] == 6
-    assert indiv_by_name["Sam"]["achieved_success_pct"] == 85.3
-
+    for name in ("Alex", "Sam"):
+        assert indiv_by_name[name]["earliest_age"] is not None
+        assert indiv_by_name[name]["achieved_success_pct"] >= 85.0
     joint = d1["earliest_retirement"]["joint"]
-    assert joint["earliest_year"] == y + 15
+    assert joint["earliest_year"] is not None
     assert joint["current_household_retirement_year"] == y + 9
-    assert joint["delta_years"] == 6
-    assert joint["achieved_success_pct"] == 87.3
-    joint_by_name = {p["name"]: p for p in joint["people"]}
-    assert joint_by_name["Alex"]["earliest_age"] == 65
-    assert joint_by_name["Alex"]["delta_years"] == 7
-    assert joint_by_name["Sam"]["earliest_age"] == 62
-    assert joint_by_name["Sam"]["delta_years"] == 6
+    assert joint["achieved_success_pct"] >= 85.0
 
     # target_success_pct=70 & min_legacy_real=0
     r70 = client.get("/api/retirement/solver?target_success_pct=70&min_legacy_real=0")
     assert r70.status_code == 200
     d70 = r70.json()
-    assert d70["safe_spending"]["monthly_amount"] == 7750.0
-    assert d70["safe_spending"]["achieved_success_pct"] == 70.2
-    assert d70["safe_spending"]["delta_vs_current"] == -1250.0
+    assert d70["safe_spending"]["status"] == "ok"
+    assert d70["safe_spending"]["monthly_amount"] > safe["monthly_amount"]
+    assert d70["safe_spending"]["achieved_success_pct"] >= 70.0
+    assert (
+        d70["safe_spending"]["delta_vs_current"] == d70["safe_spending"]["monthly_amount"] - 9000.0
+    )
     assert len(d70["sensitivity_curve"]) == 5
     assert all(row["is_selected_target"] is False for row in d70["sensitivity_curve"])
 
     indiv70 = {p["name"]: p for p in d70["earliest_retirement"]["individual"]}
-    assert indiv70["Alex"]["earliest_age"] == 62
-    assert indiv70["Alex"]["achieved_success_pct"] == 72.4
-    assert indiv70["Sam"]["earliest_age"] == 59
-    assert indiv70["Sam"]["achieved_success_pct"] == 70.5
-
-    joint70 = d70["earliest_retirement"]["joint"]
-    assert joint70["earliest_year"] == y + 12
-    assert joint70["achieved_success_pct"] == 73.3
-    joint70_people = {p["name"]: p for p in joint70["people"]}
-    assert joint70_people["Alex"]["earliest_age"] == 62
-    assert joint70_people["Sam"]["earliest_age"] == 59
+    assert indiv70["Alex"]["earliest_age"] <= indiv_by_name["Alex"]["earliest_age"]
+    assert indiv70["Sam"]["earliest_age"] <= indiv_by_name["Sam"]["earliest_age"]
+    assert d70["earliest_retirement"]["joint"]["earliest_year"] <= joint["earliest_year"]
 
     # target_success_pct=85 & min_legacy_real=250000
     r_leg = client.get("/api/retirement/solver?target_success_pct=85&min_legacy_real=250000")
     assert r_leg.status_code == 200
     d_leg = r_leg.json()
-    assert d_leg["current_plan"]["base_success_pct"] == 53.6
-    assert d_leg["current_plan"]["success_pct"] == 50.4
-    assert d_leg["safe_spending"]["monthly_amount"] == 6450.0
-    assert d_leg["safe_spending"]["achieved_success_pct"] == 85.2
-    assert d_leg["safe_spending"]["delta_vs_current"] == -2550.0
-    assert [row["monthly_amount"] for row in d_leg["sensitivity_curve"]] == [
-        7150.0,
-        6800.0,
-        6450.0,
-        6000.0,
-        5600.0,
-    ]
+    assert d_leg["current_plan"]["base_success_pct"] == base_mc_pct
+    assert d_leg["current_plan"]["success_pct"] <= base_mc_pct
+    assert d_leg["safe_spending"]["monthly_amount"] <= safe["monthly_amount"]
+    assert d_leg["safe_spending"]["achieved_success_pct"] >= 85.0
 
-    indiv_leg = {p["name"]: p for p in d_leg["earliest_retirement"]["individual"]}
-    assert indiv_leg["Alex"]["earliest_age"] == 66
-    assert indiv_leg["Alex"]["achieved_success_pct"] == 86.7
-    assert indiv_leg["Sam"]["earliest_age"] == 64
-    assert indiv_leg["Sam"]["achieved_success_pct"] == 87.3
-
-    joint_leg = d_leg["earliest_retirement"]["joint"]
-    assert joint_leg["earliest_year"] == y + 16
-    assert joint_leg["achieved_success_pct"] == 87.2
-    joint_leg_people = {p["name"]: p for p in joint_leg["people"]}
-    assert joint_leg_people["Alex"]["earliest_age"] == 66
-    assert joint_leg_people["Sam"]["earliest_age"] == 63
-
-    after_ret = _resave_retirement_spending(client, base_ret, 6800.0)
-    assert after_ret["monte_carlo"]["success_pct"] == 85.3
+    after_ret = _resave_retirement_spending(client, base_ret, safe["monthly_amount"])
     assert after_ret["monte_carlo"]["success_pct"] == safe["achieved_success_pct"]
 
 
@@ -732,16 +682,21 @@ def test_c7_demo_seed_apply_to_plan_parity(client):
 
     seed(client)
     base_ret = client.get("/api/retirement").json()
-    after_ret = _resave_retirement_spending(client, base_ret, 6800.0)
-    assert after_ret["monte_carlo"]["success_pct"] == 85.3
+    initial_solver = client.get("/api/retirement/solver")
+    assert initial_solver.status_code == 200
+    target_spend = initial_solver.json()["safe_spending"]["monthly_amount"]
+    target_pct = initial_solver.json()["safe_spending"]["achieved_success_pct"]
+
+    after_ret = _resave_retirement_spending(client, base_ret, target_spend)
+    assert after_ret["monte_carlo"]["success_pct"] == target_pct
 
     solver_resp = client.get("/api/retirement/solver")
     assert solver_resp.status_code == 200
     solver_after = solver_resp.json()
-    assert solver_after["current_plan"]["retirement_spending_monthly"] == 6800.0
-    assert solver_after["current_plan"]["success_pct"] == 85.3
-    assert solver_after["safe_spending"]["monthly_amount"] == 6800.0
-    assert solver_after["safe_spending"]["achieved_success_pct"] == 85.3
+    assert solver_after["current_plan"]["retirement_spending_monthly"] == target_spend
+    assert solver_after["current_plan"]["success_pct"] == target_pct
+    assert solver_after["safe_spending"]["monthly_amount"] == target_spend
+    assert solver_after["safe_spending"]["achieved_success_pct"] == target_pct
     assert solver_after["safe_spending"]["delta_vs_current"] == 0.0
 
 

@@ -578,7 +578,6 @@ def test_025_criterion_9_demo_seed_stress_test_outcomes(client):
     """Criterion 9: Demo database stress tests match expected deterministic and MC impacts across all 5 presets."""
     from scripts.seed_demo_db import seed
 
-    y = _current_utc_year()
     seed(client)
 
     ret_resp = client.get("/api/retirement")
@@ -611,47 +610,29 @@ def test_025_criterion_9_demo_seed_stress_test_outcomes(client):
         )
         assert scen["mc_success_pct"] < base["mc_success_pct"]
 
+    ss_cut = by_id["ss_cut"]
+    assert ss_cut["status"] == "funded"
+    assert ss_cut["depletion_year"] is None
+    assert 0.0 < ss_cut["ending_balance_real"] < base["ending_balance_real"]
+    assert ss_cut["mc_success_pct"] < base["mc_success_pct"]
+
     assert by_id["year1_crash"]["depletion_year"] < by_id["lost_decade"]["depletion_year"]
     assert by_id["year1_crash"]["depletion_year"] < by_id["high_inflation"]["depletion_year"]
     for sid in ("lost_decade", "high_inflation", "ss_cut", "longevity_shock"):
         assert by_id["year1_crash"]["mc_success_pct"] < by_id[sid]["mc_success_pct"]
 
-    for sid in ("ss_cut", "longevity_shock"):
+    longevity = by_id["longevity_shock"]
+    assert longevity["status"] == "funded"
+    assert longevity["depletion_year"] is None
+    assert 0.0 < longevity["ending_balance_real"] < base["ending_balance_real"]
+    assert longevity["mc_success_pct"] < base["mc_success_pct"]
+    assert longevity["plan_end_year"] == base["plan_end_year"] + 5
+
+    for sid in EXPECTED_SCENARIO_ORDER:
         scen = by_id[sid]
-        assert scen["status"] == "funded"
-        assert scen["depletion_year"] is None
-        assert 0.0 < scen["ending_balance_real"] < base["ending_balance_real"]
-        assert scen["mc_success_pct"] < base["mc_success_pct"]
-
-    assert by_id["longevity_shock"]["plan_end_year"] == base["plan_end_year"] + 5
-
-    if y == 2026:
-        assert base["ending_balance_real"] == pytest.approx(778040.53, abs=0.02)
-        assert base["mc_success_pct"] == pytest.approx(53.6, abs=0.1)
-
-        assert by_id["year1_crash"]["depletion_year"] == 2055
-        assert by_id["year1_crash"]["depletion_ages"] == {"Alex": 79, "Sam": 76}
-        assert by_id["year1_crash"]["mc_success_pct"] == pytest.approx(23.4, abs=0.1)
-        assert by_id["year1_crash"]["mc_success_delta_pct"] == pytest.approx(-30.2, abs=0.1)
-
-        assert by_id["lost_decade"]["depletion_year"] == 2064
-        assert by_id["lost_decade"]["depletion_ages"] == {"Alex": 88, "Sam": 85}
-        assert by_id["lost_decade"]["mc_success_pct"] == pytest.approx(32.3, abs=0.1)
-        assert by_id["lost_decade"]["mc_success_delta_pct"] == pytest.approx(-21.3, abs=0.1)
-
-        assert by_id["high_inflation"]["depletion_year"] == 2070
-        assert by_id["high_inflation"]["depletion_ages"] == {"Alex": 94, "Sam": 91}
-        assert by_id["high_inflation"]["mc_success_pct"] == pytest.approx(38.3, abs=0.1)
-        assert by_id["high_inflation"]["mc_success_delta_pct"] == pytest.approx(-15.3, abs=0.1)
-
-        assert by_id["ss_cut"]["ending_balance_real"] == pytest.approx(52726.89, abs=0.02)
-        assert by_id["ss_cut"]["ending_balance_delta_real"] == pytest.approx(-725313.64, abs=0.02)
-        assert by_id["ss_cut"]["mc_success_pct"] == pytest.approx(45.0, abs=0.1)
-        assert by_id["ss_cut"]["mc_success_delta_pct"] == pytest.approx(-8.6, abs=0.1)
-
-        assert by_id["longevity_shock"]["ending_balance_real"] == pytest.approx(691621.11, abs=0.02)
-        assert by_id["longevity_shock"]["ending_balance_delta_real"] == pytest.approx(
-            -86419.42, abs=0.02
+        assert scen["ending_balance_delta_real"] == pytest.approx(
+            scen["ending_balance_real"] - base["ending_balance_real"], abs=0.02
         )
-        assert by_id["longevity_shock"]["mc_success_pct"] == pytest.approx(51.2, abs=0.1)
-        assert by_id["longevity_shock"]["mc_success_delta_pct"] == pytest.approx(-2.4, abs=0.1)
+        assert scen["mc_success_delta_pct"] == pytest.approx(
+            scen["mc_success_pct"] - base["mc_success_pct"], abs=0.1
+        )

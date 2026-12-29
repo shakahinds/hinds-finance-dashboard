@@ -52,6 +52,7 @@ def _household_payload(**overrides) -> dict:
         "state_tax_rate_pct": 0.0,
         "capital_gains_tax_rate_pct": 0.0,
         "taxable_cost_basis_pct": 100.0,
+        "taxable_dividend_yield_pct": 0.0,
         "healthcare_inflation_pct": 0.0,
         "return_volatility_pct": 0.0,
         "retirement_spending_monthly": 0.0,

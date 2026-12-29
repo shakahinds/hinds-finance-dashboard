@@ -10,6 +10,8 @@ person is (year - birth_year) in it.
 
 from datetime import datetime, timezone
 
+import pytest
+
 import backend.database as database
 
 THIS_YEAR = datetime.now(timezone.utc).year
@@ -40,6 +42,7 @@ def _plan(client, people, spending=None, **extra):
         "inflation_pct": 0.0,
         "state_tax_rate_pct": 0.0,
         "capital_gains_tax_rate_pct": 0.0,
+        "taxable_dividend_yield_pct": 0.0,
         "heir_tax_rate_pct": 22.0,
         "retirement_spending_monthly": spending,
         "return_volatility_pct": 0.0,
@@ -75,9 +78,9 @@ def test_money_runs_out_after_100_months_of_spending(client):
 
 
 def test_withdrawal_order_and_pretax_gross_up_through_brackets(client):
-    # Need $36,000: $4,200 from taxable, then $31,800 net from pretax. Single:
-    # $16,100 tax-free, $12,400 at 10% (nets $11,160), rest at 12%:
-    # $4,540 / 0.88 = $5,159.09 → $33,659.09 gross, $1,859.09 tax. Roth untouched.
+    # Need $36,000: $4,200 from taxable, then $31,800 net from pretax. Single age 65:
+    # $18,150 tax-free ($16,100 + $2,050 65+ deduction), $12,400 at 10% (nets $11,160),
+    # rest at 12%: $2,490 / 0.88 = $2,829.55 → $33,379.55 gross, $1,579.55 tax. Roth untouched.
     _account(client, "Brokerage", "investment", "taxable", "Shaka", 4200.0)
     _account(client, "401k", "retirement", "pretax", "Shaka", 100000.0)
     _account(client, "Roth IRA", "retirement", "roth", "Shaka", 50000.0)
@@ -85,15 +88,15 @@ def test_withdrawal_order_and_pretax_gross_up_through_brackets(client):
 
     row = _row(data, 1)
     assert row["withdrawal_taxable"] == 4200.0
-    assert row["withdrawal_pretax"] == 33659.09
-    assert row["taxes"] == 1859.09
+    assert row["withdrawal_pretax"] == 33379.55
+    assert row["taxes"] == 1579.55
     assert row["federal_marginal_rate"] == 12.0
     assert row["withdrawal_roth"] == 0.0
-    assert row["pretax_balance"] == 66340.91
+    assert row["pretax_balance"] == 66620.45
     assert row["roth_balance"] == 50000.0
     assert row["flags"] == []
-    # Year 2 has no taxable left: $16,100 + $12,400 + $8,740 / 0.88.
-    assert _row(data, 2)["withdrawal_pretax"] == round(16100 + 12400 + 8740 / 0.88, 2)
+    # Year 2 has no taxable left: $18,150 + $12,400 + $6,690 / 0.88.
+    assert _row(data, 2)["withdrawal_pretax"] == round(18150 + 12400 + 6690 / 0.88, 2)
 
 
 def test_state_tax_applies_to_pretax_withdrawals(client):
@@ -506,10 +509,10 @@ def test_conversion_comparison_depends_on_the_heirs_tax_rate(client):
 
 
 def test_bracket_fill_leaves_room_for_pretax_spending_withdrawals(client):
-    # No brokerage: the $24,000 need comes from pretax first — $16,100
-    # tax-free plus $7,900 net at 10% = $24,877.78 gross. The 12% fill then
-    # converts only what's left below $66,500 ($41,622.22), and its $4,922.22
-    # tax is withheld from the converted money, so income tops out at the
+    # No brokerage: the $24,000 need comes from pretax first — $18,150
+    # tax-free (includes $2,050 65+ deduction) plus $5,850 net at 10% = $24,650.00 gross.
+    # The 12% fill then converts only what's left below $68,550 ($43,900.00), and its
+    # $5,150.00 tax is withheld from the converted money, so income tops out at the
     # 12% bracket instead of stacking into 22%.
     _account(client, "401k", "retirement", "pretax", "Shaka", 1000000.0)
     data = _plan(
@@ -521,14 +524,14 @@ def test_bracket_fill_leaves_room_for_pretax_spending_withdrawals(client):
     )
 
     row = _row(data, 1)
-    assert row["withdrawal_pretax"] == 24877.78
-    assert row["roth_conversion"] == 41622.22
-    assert row["ordinary_income"] == 66500.0
+    assert row["withdrawal_pretax"] == 24650.0
+    assert row["roth_conversion"] == 43900.0
+    assert row["ordinary_income"] == 68550.0
     assert row["federal_marginal_rate"] == 12.0
-    assert row["taxes"] == 5800.0  # federal tax on $66,500 of income
-    assert row["withdrawal_roth"] == 4922.22
-    assert row["roth_balance"] == 36700.0
-    assert row["pretax_balance"] == 933500.0
+    assert row["taxes"] == 5800.0  # federal tax on $50,400 of taxable income
+    assert row["withdrawal_roth"] == 5150.0
+    assert row["roth_balance"] == 38750.0
+    assert row["pretax_balance"] == 931450.0
 
 
 def test_roth_first_withdrawal_order(client):
@@ -762,3 +765,107 @@ def test_ltc_duration_one_year_boundary_and_stress_description(client):
     st = client.get("/api/retirement/stress-tests").json()
     assert st["ltc_duration_years_tested"] == 1
     assert "final 1 year of each spouse's plan" in st["ltc_scenario"]["description"]
+
+
+def test_migrate_retirement_tax_detail_columns_idempotent():
+    import sqlite3
+
+    from backend.database import _migrate_retirement_tax_detail_columns
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE retirement_assumptions (id INTEGER PRIMARY KEY)")
+    conn.execute("INSERT INTO retirement_assumptions (id) VALUES (1)")
+
+    _migrate_retirement_tax_detail_columns(conn)
+    _migrate_retirement_tax_detail_columns(conn)  # idempotent
+
+    row = dict(conn.execute("SELECT * FROM retirement_assumptions").fetchone())
+    assert row["taxable_dividend_yield_pct"] == 1.5
+    assert row["senior_bonus_deduction_enabled"] == 0
+    conn.close()
+
+
+def test_tax_detail_helpers_boundaries():
+    from backend.main import (
+        compute_niit,
+        irmaa_tier_and_surcharge,
+        senior_bonus_deduction,
+    )
+
+    # Senior bonus: year window, disabled, zero seniors, and full phaseout floor
+    assert senior_bonus_deduction(2024, "single", 1, 50_000.0, True) == 0.0
+    assert senior_bonus_deduction(2025, "single", 1, 50_000.0, True) == 6000.0
+    assert senior_bonus_deduction(2028, "mfj", 2, 150_000.0, True) == 12000.0
+    assert senior_bonus_deduction(2029, "single", 1, 50_000.0, True) == 0.0
+    assert senior_bonus_deduction(2027, "single", 1, 50_000.0, False) == 0.0
+    assert senior_bonus_deduction(2027, "single", 0, 50_000.0, True) == 0.0
+    assert senior_bonus_deduction(2027, "single", 1, 200_000.0, True) == 0.0
+
+    # NIIT: non-positive NII, below threshold, excess-limited, NII-limited
+    assert compute_niit(0.0, 300_000.0, "single") == 0.0
+    assert compute_niit(-100.0, 300_000.0, "single") == 0.0
+    assert compute_niit(20_000.0, 200_000.0, "single") == 0.0
+    assert compute_niit(50_000.0, 230_000.0, "single") == pytest.approx(1140.0)
+    assert compute_niit(20_000.0, 300_000.0, "mfj") == pytest.approx(760.0)
+
+    # IRMAA strict Tier 4 / Tier 5 boundaries (Single: 500k, MFJ: 750k)
+    assert irmaa_tier_and_surcharge(499_999.99, "single", 1.0) == (4, 6355.20)
+    assert irmaa_tier_and_surcharge(500_000.0, "single", 1.0) == (5, 6936.00)
+    assert irmaa_tier_and_surcharge(749_999.99, "mfj", 1.0) == (4, 6355.20)
+    assert irmaa_tier_and_surcharge(750_000.0, "mfj", 1.0) == (5, 6936.00)
+
+
+def test_life_event_magi_nii_and_prog_event_tax_reconciliation(client):
+    y = datetime.now(timezone.utc).year
+    _account(client, "Brokerage", "investment", "taxable", "Shaka", 100_000.0)
+    person = [_person("Shaka", 64, 64, life_expectancy=68)]
+
+    # Flat-override ordinary inflow -> enters MAGI, NOT NII
+    # Capital gains inflow -> enters both MAGI and NII
+    r1 = client.post(
+        "/api/retirement/life-events",
+        json={
+            "name": "Flat bonus",
+            "direction": "inflow",
+            "amount": 180_000.0,
+            "start_year": y + 1,
+            "end_year": y + 1,
+            "inflation_adjusted": False,
+            "tax_mode": "ordinary_income",
+            "tax_rate_override_pct": 25.0,
+        },
+    )
+    assert r1.status_code in (200, 201), r1.text
+    r2 = client.post(
+        "/api/retirement/life-events",
+        json={
+            "name": "Property sale",
+            "direction": "inflow",
+            "amount": 50_000.0,
+            "start_year": y + 1,
+            "end_year": y + 1,
+            "inflation_adjusted": False,
+            "tax_mode": "capital_gains",
+            "tax_rate_override_pct": 15.0,
+        },
+    )
+    assert r2.status_code in (200, 201), r2.text
+
+    data = _plan(
+        client,
+        person,
+        spending=0.0,
+        annual_return_pct=0.0,
+        inflation_pct=0.0,
+        state_tax_rate_pct=0.0,
+        capital_gains_tax_rate_pct=0.0,
+        taxable_cost_basis_pct=100.0,
+        taxable_dividend_yield_pct=0.0,
+        senior_bonus_deduction_enabled=True,
+    )
+    row1 = _row(data, 1)
+    assert row1["magi"] == pytest.approx(230_000.0, abs=0.02)
+    # Only the $50k capital gains inflow is NII; excess over $200k Single is $30k
+    assert row1["niit_tax"] == pytest.approx(0.038 * 30_000.0, abs=0.02)
+    assert row1["ordinary_income"] == pytest.approx(0.0, abs=0.02)

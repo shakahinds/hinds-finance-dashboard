@@ -240,7 +240,9 @@ CREATE TABLE IF NOT EXISTS retirement_assumptions (
     rental_income_end_age INTEGER DEFAULT NULL,
     ltc_enabled INTEGER NOT NULL DEFAULT 0,
     ltc_annual_cost REAL NOT NULL DEFAULT 85000,
-    ltc_duration_years INTEGER NOT NULL DEFAULT 2
+    ltc_duration_years INTEGER NOT NULL DEFAULT 2,
+    taxable_dividend_yield_pct REAL NOT NULL DEFAULT 1.5,
+    senior_bonus_deduction_enabled INTEGER NOT NULL DEFAULT 0
 );
 
 -- One row per person in the household plan; name matches accounts.owner.
@@ -756,6 +758,17 @@ def _migrate_retirement_healthcare_columns(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE retirement_people ADD COLUMN medicare_monthly REAL NOT NULL DEFAULT 0"
         )
+
+
+def _migrate_retirement_tax_detail_columns(conn: sqlite3.Connection) -> None:
+    """Add dividend yield and senior bonus deduction columns to older databases."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(retirement_assumptions)")}
+    for name, ddl in [
+        ("taxable_dividend_yield_pct", "REAL NOT NULL DEFAULT 1.5"),
+        ("senior_bonus_deduction_enabled", "INTEGER NOT NULL DEFAULT 0"),
+    ]:
+        if name not in columns:
+            conn.execute(f"ALTER TABLE retirement_assumptions ADD COLUMN {name} {ddl}")
 
 
 def _migrate_retirement_people(conn: sqlite3.Connection) -> None:
@@ -1367,6 +1380,7 @@ def init_db(seed_users: bool = True) -> None:
         _migrate_retirement_effective_tax_rate(conn)
         _migrate_retirement_drawdown_columns(conn)
         _migrate_retirement_healthcare_columns(conn)
+        _migrate_retirement_tax_detail_columns(conn)
         _migrate_retirement_rental_columns(conn)
         _migrate_retirement_people(conn)
         _migrate_sessions_last_active_at(conn)

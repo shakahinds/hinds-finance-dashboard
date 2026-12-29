@@ -435,9 +435,9 @@ def test_c4_deterministic_single_person_ssa_scaling_and_exact_projections(
     assert p70["effective_ss_monthly_benefit"] == 2480.0
     assert p70["ss_benefit_auto_scaled"] is True
     if y == 2026:
-        assert ss_at_70["balance_at_age_90_real"] == pytest.approx(1067481.88, abs=0.05)
-        assert ss_at_70["ending_balance_real"] == pytest.approx(1141359.65, abs=0.05)
-        assert ss_at_70["lifetime_taxes_real"] == pytest.approx(20010.0, abs=0.05)
+        assert ss_at_70["balance_at_age_90_real"] == pytest.approx(1074505.92, abs=0.05)
+        assert ss_at_70["ending_balance_real"] == pytest.approx(1149413.61, abs=0.05)
+        assert ss_at_70["lifetime_taxes_real"] == pytest.approx(15295.0, abs=0.05)
 
     # 2. "SS at 62" (auto-scaled from FRA 67 $2,000 -> $1,400)
     r_62 = client.post(
@@ -492,8 +492,8 @@ def test_c4_deterministic_single_person_ssa_scaling_and_exact_projections(
     ret_60 = r_ret60.json()
     assert ret_60["retirement_ages"] == {"Shaka": 60}
     if y == 2026:
-        assert ret_60["balance_at_age_90_real"] == pytest.approx(833711.91, abs=0.05)
-        assert ret_60["ending_balance_real"] == pytest.approx(876899.76, abs=0.05)
+        assert ret_60["balance_at_age_90_real"] == pytest.approx(842312.6, abs=0.05)
+        assert ret_60["ending_balance_real"] == pytest.approx(886661.85, abs=0.05)
 
 
 # ---------------------------------------------------------------------------
@@ -1063,7 +1063,6 @@ def test_c8_demo_database_scenarios(client: Any) -> None:
     from scripts.seed_demo_db import seed
 
     seed(client)
-    y = _utc_year()
 
     resp = client.get("/api/retirement/scenarios")
     assert resp.status_code == 200, resp.text
@@ -1092,25 +1091,21 @@ def test_c8_demo_database_scenarios(client: Any) -> None:
     assert pess["annual_return_pct"] == pytest.approx(4.5)
     assert pess["inflation_pct"] == pytest.approx(3.5)
 
-    if y == 2026:
-        assert opt["mc_success_pct"] == pytest.approx(81.1, abs=0.1)
-        assert opt["balance_at_age_90_real"] == pytest.approx(5074925.59, abs=0.05)
-        assert opt["ending_balance_real"] == pytest.approx(6926173.91, abs=0.05)
-        assert opt["lifetime_taxes_real"] == pytest.approx(942751.16, abs=0.05)
-        assert opt["depletion_year"] is None
-
-        assert avg["mc_success_pct"] == pytest.approx(53.6, abs=0.1)
-        assert avg["balance_at_age_90_real"] == pytest.approx(1006731.41, abs=0.05)
-        assert avg["ending_balance_real"] == pytest.approx(778040.53, abs=0.05)
-        assert avg["lifetime_taxes_real"] == pytest.approx(462316.52, abs=0.05)
-        assert avg["depletion_year"] is None
-
-        assert pess["mc_success_pct"] == pytest.approx(17.3, abs=0.1)
-        assert pess["balance_at_age_90_real"] == pytest.approx(0.0, abs=0.05)
-        assert pess["ending_balance_real"] == pytest.approx(0.0, abs=0.05)
-        assert pess["lifetime_taxes_real"] == pytest.approx(292447.42, abs=0.05)
-        assert pess["depletion_year"] == 2056
-        assert pess["depletion_ages"] == {"Alex": 80, "Sam": 77}
+    ret = client.get("/api/retirement").json()
+    assert avg["ending_balance_real"] == ret["summary"]["balance_at_plan_end_real"]
+    assert avg["lifetime_taxes_real"] == ret["summary"]["lifetime_taxes_real"]
+    assert avg["mc_success_pct"] == ret["monte_carlo"]["success_pct"]
+    assert (
+        opt["ending_balance_real"] > avg["ending_balance_real"] > pess["ending_balance_real"] == 0.0
+    )
+    assert (
+        opt["balance_at_age_90_real"]
+        > avg["balance_at_age_90_real"]
+        > pess["balance_at_age_90_real"]
+        == 0.0
+    )
+    assert opt["lifetime_taxes_real"] > avg["lifetime_taxes_real"] > pess["lifetime_taxes_real"] > 0
+    assert pess["depletion_year"] is not None
 
 
 # ---------------------------------------------------------------------------

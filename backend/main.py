@@ -698,6 +698,14 @@ class RetirementAssumptionsIn(BaseModel):
         2,
         description="Number of final years of each person's life expectancy with LTC costs (1–10).",
     )
+    taxable_dividend_yield_pct: float = Field(
+        1.5,
+        description="Annual qualified dividend yield (%) on the taxable brokerage bucket (0–20; 0 = off).",
+    )
+    senior_bonus_deduction_enabled: bool = Field(
+        False,
+        description="Include the temporary 2025–2028 $6,000 senior bonus deduction per spouse age 65+.",
+    )
     people: list[RetirementPersonIn] = Field(..., min_length=1)
 
 
@@ -794,6 +802,12 @@ class RetirementProjectionYear(BaseModel):
     withdrawal_roth: float = 0.0
     taxes: float = 0.0
     capital_gains_tax: float = 0.0
+    dividend_income: float = 0.0
+    dividend_tax: float = 0.0
+    niit_tax: float = 0.0
+    irmaa_surcharge: float = 0.0
+    magi: float = 0.0
+    senior_deduction: float = 0.0
     penalties: float = 0.0
     shortfall: float = 0.0
     living_spending: float = 0.0
@@ -822,6 +836,10 @@ class RetirementSummary(BaseModel):
     first_penalty_year: Optional[int] = None
     income_coverage_pct: Optional[float] = None
     lifetime_taxes_real: float
+    lifetime_niit_real: float = 0.0
+    lifetime_irmaa_real: float = 0.0
+    lifetime_dividend_tax_real: float = 0.0
+    irmaa_cliff_years: int = 0
     lifetime_healthcare_real: float
     lifetime_pre_medicare_real: float
     lifetime_medicare_real: float
@@ -1548,6 +1566,50 @@ FEDERAL_BRACKETS = {
     ],
 }
 STANDARD_DEDUCTION = {"mfj": 32200, "single": 16100}
+DEFAULT_TAXABLE_DIVIDEND_YIELD_PCT = 1.5
+
+# Permanent IRS 65+ additional standard deduction (2026, indexed to inflation).
+SENIOR_STD_DEDUCTION = {"mfj": 1650.0, "single": 2050.0}
+
+# Temporary 2025–2028 OBBBA senior bonus deduction (unindexed, sunsets after 2028).
+SENIOR_BONUS_DEDUCTION_PER_PERSON = 6000.0
+SENIOR_BONUS_PHASEOUT_START = {"mfj": 150000.0, "single": 75000.0}
+SENIOR_BONUS_PHASEOUT_RATE = 0.06
+SENIOR_BONUS_FIRST_YEAR = 2025
+SENIOR_BONUS_LAST_YEAR = 2028
+
+# Net Investment Income Tax (IRC § 1411, statutory unindexed thresholds).
+NIIT_RATE = 0.038
+NIIT_THRESHOLD = {"mfj": 250000.0, "single": 200000.0}
+
+# 2026 CMS Medicare Part B + Part D IRMAA surcharges per person per year
+# (above standard Part B $202.90/mo). Each tuple is:
+#   (upper_magi_limit_2026, strict_upper, annual_surcharge_per_person_2026)
+# Monthly Part B + Part D surcharges:
+#   Tier 0: $0.00 + $0.00  = $0.00/mo   ($0.00/yr)
+#   Tier 1: $81.20 + $14.50 = $95.70/mo  ($1,148.40/yr)
+#   Tier 2: $202.90 + $37.50 = $240.40/mo ($2,884.80/yr)
+#   Tier 3: $324.60 + $60.40 = $385.00/mo ($4,620.00/yr)
+#   Tier 4: $446.30 + $83.30 = $529.60/mo ($6,355.20/yr)
+#   Tier 5: $487.00 + $91.00 = $578.00/mo ($6,936.00/yr)
+IRMAA_TIERS = {
+    "mfj": (
+        (218000.0, False, 0.0),
+        (274000.0, False, 1148.40),
+        (342000.0, False, 2884.80),
+        (410000.0, False, 4620.00),
+        (750000.0, True, 6355.20),
+        (float("inf"), False, 6936.00),
+    ),
+    "single": (
+        (109000.0, False, 0.0),
+        (137000.0, False, 1148.40),
+        (171000.0, False, 2884.80),
+        (205000.0, False, 4620.00),
+        (500000.0, True, 6355.20),
+        (float("inf"), False, 6936.00),
+    ),
+}
 # Social Security counted as federal ordinary income (the maximum share; this
 # household's other retirement income puts it there). States like NJ don't tax it.
 SS_TAXABLE_SHARE = 0.85
@@ -1569,18 +1631,23 @@ def spending_smile_change(age: float, annual_spending: float) -> float:
 
 
 @lru_cache(maxsize=512)
-def _ordinary_segments(status: str, scale: float) -> tuple[tuple[float, float], ...]:
+def _ordinary_segments(
+    status: str, scale: float, extra_deduction: float = 0.0
+) -> tuple[tuple[float, float], ...]:
     """(top of segment in ordinary income, federal marginal rate): 0% up to
-    the standard deduction, then each bracket, all scaled for inflation."""
-    deduction = STANDARD_DEDUCTION[status] * scale
+    the standard deduction (+ any 65+ additional/bonus deduction), then each
+    bracket, all scaled for inflation."""
+    deduction = STANDARD_DEDUCTION[status] * scale + extra_deduction
     return ((deduction, 0.0),) + tuple(
         (deduction + top * scale, rate) for top, rate in FEDERAL_BRACKETS[status]
     )
 
 
-def federal_tax(ordinary_income: float, status: str, scale: float) -> float:
+def federal_tax(
+    ordinary_income: float, status: str, scale: float, extra_deduction: float = 0.0
+) -> float:
     tax, floor = 0.0, 0.0
-    for top, rate in _ordinary_segments(status, scale):
+    for top, rate in _ordinary_segments(status, scale, extra_deduction):
         if ordinary_income <= floor:
             break
         tax += (min(ordinary_income, top) - floor) * rate
@@ -1588,15 +1655,29 @@ def federal_tax(ordinary_income: float, status: str, scale: float) -> float:
     return tax
 
 
-def federal_marginal_rate(ordinary_income: float, status: str, scale: float) -> float:
+def federal_marginal_rate(
+    ordinary_income: float, status: str, scale: float, extra_deduction: float = 0.0
+) -> float:
     """Rate on the last dollar of ordinary_income (0 within the deduction)."""
-    return next(rate for top, rate in _ordinary_segments(status, scale) if ordinary_income <= top)
+    return next(
+        rate
+        for top, rate in _ordinary_segments(status, scale, extra_deduction)
+        if ordinary_income <= top
+    )
 
 
-def bracket_room(ordinary_income: float, bracket_rate: float, status: str, scale: float) -> float:
+def bracket_room(
+    ordinary_income: float,
+    bracket_rate: float,
+    status: str,
+    scale: float,
+    extra_deduction: float = 0.0,
+) -> float:
     """Ordinary income that can be added before leaving the bracket_rate bracket."""
     top = next(
-        t for t, rate in _ordinary_segments(status, scale) if abs(rate - bracket_rate) < 1e-9
+        t
+        for t, rate in _ordinary_segments(status, scale, extra_deduction)
+        if abs(rate - bracket_rate) < 1e-9
     )
     return max(0.0, top - ordinary_income)
 
@@ -1608,12 +1689,13 @@ def _gross_for_net(
     scale: float,
     other_rate: float,
     cap: float,
+    extra_deduction: float = 0.0,
 ) -> float:
     """Smallest pretax withdrawal W (≤ cap) whose after-tax amount
     W − (federal tax increase) − other_rate·W covers needed_net, walking the
     federal brackets up from base_income. other_rate = state tax + penalty."""
     withdrawn, income, left = 0.0, base_income, needed_net
-    for top, rate in _ordinary_segments(status, scale):
+    for top, rate in _ordinary_segments(status, scale, extra_deduction):
         if left <= 1e-9 or withdrawn >= cap:
             break
         if income >= top:
@@ -1626,6 +1708,37 @@ def _gross_for_net(
         income += take
         left -= take * per_dollar
     return withdrawn
+
+
+def senior_bonus_deduction(
+    year: int, status: str, seniors_65_plus: int, magi: float, enabled: bool
+) -> float:
+    """Temporary 2025–2028 OBBBA $6,000 senior bonus deduction (unindexed)."""
+    if (
+        not enabled
+        or seniors_65_plus <= 0
+        or not (SENIOR_BONUS_FIRST_YEAR <= year <= SENIOR_BONUS_LAST_YEAR)
+    ):
+        return 0.0
+    excess = max(0.0, magi - SENIOR_BONUS_PHASEOUT_START[status])
+    per_person = max(0.0, SENIOR_BONUS_DEDUCTION_PER_PERSON - SENIOR_BONUS_PHASEOUT_RATE * excess)
+    return per_person * seniors_65_plus
+
+
+def compute_niit(net_investment_income: float, magi: float, status: str) -> float:
+    """3.8% Net Investment Income Tax above unindexed statutory thresholds."""
+    if net_investment_income <= 0:
+        return 0.0
+    return NIIT_RATE * min(net_investment_income, max(0.0, magi - NIIT_THRESHOLD[status]))
+
+
+def irmaa_tier_and_surcharge(magi: float, status: str, scale: float) -> tuple[int, float]:
+    """Return (tier_index, annual_surcharge_per_person) for 2026 CMS IRMAA tiers."""
+    for idx, (limit, strict_upper, base_annual) in enumerate(IRMAA_TIERS[status]):
+        threshold = limit * scale
+        if (magi < threshold) if strict_upper else (magi <= threshold):
+            return idx, base_annual * scale
+    return len(IRMAA_TIERS[status]) - 1, IRMAA_TIERS[status][-1][2] * scale
 
 
 _FLOW_KEYS = (
@@ -1649,6 +1762,12 @@ _FLOW_KEYS = (
     "withdrawal_roth",
     "taxes",
     "capital_gains_tax",
+    "dividend_income",
+    "dividend_tax",
+    "niit_tax",
+    "irmaa_surcharge",
+    "magi",
+    "senior_deduction",
     "penalties",
     "shortfall",
     "living_spending",
@@ -1716,6 +1835,8 @@ def compute_projection(
     ltc_enabled: bool = False,
     ltc_annual_cost: float = DEFAULT_LTC_ANNUAL_COST,
     ltc_duration_years: int = DEFAULT_LTC_DURATION_YEARS,
+    taxable_dividend_yield_pct: float = DEFAULT_TAXABLE_DIVIDEND_YIELD_PCT,
+    senior_bonus_deduction_enabled: bool = False,
 ) -> list:
     """Deterministic year-by-year household projection from today until the
     last person reaches their life expectancy.
@@ -1836,6 +1957,7 @@ def compute_projection(
         rows = [row(0, cur_age, "accumulation", {})]
     smile = 1.0  # real spending multiplier, starting at the first drawdown year
     guardrail_start: Optional[float] = None  # real portfolio at household retirement
+    magi_history: dict[int, float] = {}
     for i in range(1, years + 1):
         ages = [a + i for a in cur_age]
         alive = [ages[k] <= people[k]["life_expectancy"] for k in range(n)]
@@ -1930,10 +2052,33 @@ def compute_projection(
                 rmd_total += amount
 
         yr = this_year + i
+
+        # Senior deduction & Medicare counts for this year.
+        seniors_65_plus = min(
+            sum(1 for k in survivors if ages[k] >= MEDICARE_AGE), 2 if status == "mfj" else 1
+        )
+        perm_senior_ded = SENIOR_STD_DEDUCTION[status] * seniors_65_plus * scale
+        irmaa_eligible = sum(1 for k in range(n) if retired[k] and ages[k] >= MEDICARE_AGE)
+
+        # Yearly taxable dividends computed on start-of-year balance BEFORE rsu_vest lands.
+        # Ex-dividend price drop does not reduce cost basis (dividends are part of total return).
+        dividend_income = taxable * (taxable_dividend_yield_pct / 100.0)
+        taxable -= dividend_income
+        dividend_tax = dividend_income * cg_tax_rate
+
+        # Start-of-year 2-year-lookback IRMAA (i in (1, 2) resolves from current-year MAGI).
+        if i >= 3:
+            _, per_person_irmaa = irmaa_tier_and_surcharge(magi_history[i - 2], status, scale)
+            irmaa_surcharge = irmaa_eligible * per_person_irmaa
+        else:
+            irmaa_surcharge = 0.0
+
         active_events = [ev for ev in enabled_events if ev["start_year"] <= yr <= ev["end_year"]]
         life_event_inflow = 0.0
         life_event_outflow = 0.0
         life_event_ordinary_income = 0.0
+        life_event_flat_ordinary_income = 0.0
+        life_event_cg_income = 0.0
         life_event_flat_tax = 0.0
         life_event_cg_tax = 0.0
         life_event_529_eligible = 0.0
@@ -1951,9 +2096,11 @@ def compute_projection(
                         life_event_ordinary_income += gross
                         is_prog_ord = True
                     else:
+                        life_event_flat_ordinary_income += gross
                         ev_tax = gross * (float(override) / 100.0)
                         life_event_flat_tax += ev_tax
                 elif tax_mode == "capital_gains":
+                    life_event_cg_income += gross
                     rate = (float(override) / 100.0) if override is not None else cg_tax_rate
                     ev_tax = gross * rate
                     life_event_cg_tax += ev_tax
@@ -1966,23 +2113,26 @@ def compute_projection(
 
         base_non_event_income = rmd_total + other + taxable_rental + SS_TAXABLE_SHARE * ss
         income = base_non_event_income + life_event_ordinary_income
-        fed_tax_with_events = federal_tax(income, status, scale)
-        prog_event_tax = (
-            (
-                (fed_tax_with_events - federal_tax(base_non_event_income, status, scale))
-                + state * life_event_ordinary_income
-            )
-            if (not mc_only and life_event_ordinary_income > 0)
-            else 0.0
+        base_magi = (
+            income + life_event_flat_ordinary_income + life_event_cg_income + dividend_income
         )
+        bonus_ded = senior_bonus_deduction(
+            yr, status, seniors_65_plus, base_magi, senior_bonus_deduction_enabled
+        )
+        extra_ded = perm_senior_ded + bonus_ded
+        fed_tax_charged = federal_tax(income, status, scale, extra_deduction=extra_ded)
         taxes = (
-            fed_tax_with_events
+            fed_tax_charged
             + state * (rmd_total + other + taxable_rental + life_event_ordinary_income)
             + life_event_flat_tax
             + life_event_cg_tax
+            + dividend_tax
+            + irmaa_surcharge
         )
         penalties = wd_taxable = wd_pretax = wd_roth = 0.0
+        realized_gains = 0.0
         cg_tax = life_event_cg_tax
+        niit_tax = 0.0
         wd_529 = (
             min(education_529, life_event_529_eligible)
             if life_event_529_eligible > 0 and education_529 > 0
@@ -1992,7 +2142,7 @@ def compute_projection(
         penalized: set[str] = set()
 
         def draw_taxable(gap: float) -> float:
-            nonlocal taxable, basis, taxes, cg_tax, wd_taxable
+            nonlocal taxable, basis, taxes, cg_tax, wd_taxable, realized_gains
             if gap <= 0 or taxable <= 0:
                 return gap
             gain_share = max(0.0, 1 - basis / taxable)
@@ -2000,13 +2150,14 @@ def compute_projection(
             w = min(taxable, gap / net_factor)
             basis -= w * basis / taxable
             taxable -= w
+            realized_gains += w * gain_share
             taxes += w * gain_share * cg_tax_rate
             cg_tax += w * gain_share * cg_tax_rate
             wd_taxable += w
             return gap - w * net_factor
 
         def draw_pretax(gap: float) -> float:
-            nonlocal income, taxes, penalties, wd_pretax
+            nonlocal income, taxes, penalties, wd_pretax, fed_tax_charged
             total_pretax = sum(pretax)
             if gap <= 0 or total_pretax <= 0:
                 return gap
@@ -2015,17 +2166,25 @@ def compute_projection(
                 EARLY_WITHDRAWAL_PENALTY if ages[k] < PENALTY_FREE_AGE else 0.0 for k in range(n)
             ]
             pen_rate = sum(s * p for s, p in zip(shares, pen))
-            w = _gross_for_net(gap, income, status, scale, state + pen_rate, total_pretax)
-            extra = (
-                federal_tax(income + w, status, scale)
-                - federal_tax(income, status, scale)
-                + state * w
+            w = _gross_for_net(
+                gap,
+                income,
+                status,
+                scale,
+                state + pen_rate,
+                total_pretax,
+                extra_deduction=extra_ded,
             )
+            fed_extra = federal_tax(
+                income + w, status, scale, extra_deduction=extra_ded
+            ) - federal_tax(income, status, scale, extra_deduction=extra_ded)
+            extra = fed_extra + state * w
             for k in range(n):
                 pretax[k] -= w * shares[k]
                 if w > 0 and pen[k] and shares[k] > 0:
                     penalized.add(names[k])
             income += w
+            fed_tax_charged += fed_extra
             taxes += extra
             penalties += w * pen_rate
             wd_pretax += w
@@ -2050,8 +2209,9 @@ def compute_projection(
             basis += rsu_vest - rsu_tax
             flags.append(f"RSUs vest: {round(rsu_vest):,} before tax")
 
-        # 1. Spending (plus tax on RMDs and other income): taxable first, then
-        #    pretax and Roth in withdrawal_order.
+        # 1. Spending (plus tax on RMDs, dividends, and other income): taxable first,
+        #    then pretax and Roth in withdrawal_order. Hold surplus cash until after
+        #    Roth conversions and tax reconciliation so it pays taxes before selling shares.
         gap = (
             need
             + life_event_outflow
@@ -2062,11 +2222,12 @@ def compute_projection(
             - rental
             - rmd_total
             - life_event_inflow
+            - dividend_income
         )
         taxes += rsu_tax
+        surplus = 0.0
         if gap < 0:
-            taxable += -gap
-            basis += -gap
+            surplus = -gap
             gap = 0.0
         gap = draw_taxable(gap)
         if withdrawal_order == "roth_first":
@@ -2084,7 +2245,13 @@ def compute_projection(
         eligible_pretax = sum(pretax[k] for k in eligible)
         conversion = 0.0
         if eligible and roth_conversion_strategy == "fill_bracket":
-            conversion = bracket_room(income, roth_conversion_bracket_pct / 100.0, status, scale)
+            conversion = bracket_room(
+                income,
+                roth_conversion_bracket_pct / 100.0,
+                status,
+                scale,
+                extra_deduction=extra_ded,
+            )
         elif eligible and roth_conversion_strategy == "fixed":
             conversion = roth_conversion_annual * t
         conversion = min(conversion, eligible_pretax)
@@ -2093,20 +2260,117 @@ def compute_projection(
                 moved = conversion * pretax[k] / eligible_pretax
                 pretax[k] -= moved
                 roth[k] += moved
-            conversion_tax = (
-                federal_tax(income + conversion, status, scale)
-                - federal_tax(income, status, scale)
-                + state * conversion
-            )
+            fed_conv = federal_tax(
+                income + conversion, status, scale, extra_deduction=extra_ded
+            ) - federal_tax(income, status, scale, extra_deduction=extra_ded)
+            conversion_tax = fed_conv + state * conversion
             income += conversion
+            fed_tax_charged += fed_conv
             taxes += conversion_tax
-            # Pay it from taxable, else withhold it from the converted Roth
-            # money; pretax last, since that would push income past the bracket.
-            gap += draw_pretax(draw_roth(draw_taxable(conversion_tax)))
+            # Pay from surplus cash first, then taxable, else withhold from the
+            # converted Roth money; pretax last.
+            used_surplus = min(surplus, conversion_tax)
+            surplus -= used_surplus
+            rem_conv = conversion_tax - used_surplus
+            gap += draw_pretax(draw_roth(draw_taxable(rem_conv)))
+
+        # 3. Post-conversion tax reconciliation for senior bonus phaseout, NIIT,
+        #    and years 1–2 fallback IRMAA.
+        final_bonus_ded = bonus_ded
+        final_extra_ded = extra_ded
+        for _ in range(5):
+            magi = (
+                income
+                + life_event_flat_ordinary_income
+                + life_event_cg_income
+                + realized_gains
+                + dividend_income
+            )
+            nii = realized_gains + life_event_cg_income + dividend_income + taxable_rental
+            final_bonus_ded = senior_bonus_deduction(
+                yr, status, seniors_65_plus, magi, senior_bonus_deduction_enabled
+            )
+            final_extra_ded = perm_senior_ded + final_bonus_ded
+            target_fed_tax = federal_tax(income, status, scale, extra_deduction=final_extra_ded)
+            target_niit = compute_niit(nii, magi, status)
+            target_irmaa = (
+                irmaa_eligible * irmaa_tier_and_surcharge(magi, status, scale)[1]
+                if i in (1, 2)
+                else irmaa_surcharge
+            )
+            delta_due = (
+                (target_fed_tax - fed_tax_charged)
+                + (target_niit - niit_tax)
+                + (target_irmaa - irmaa_surcharge)
+            )
+            if abs(delta_due) < 0.005:
+                break
+            fed_tax_charged = target_fed_tax
+            niit_tax = target_niit
+            irmaa_surcharge = target_irmaa
+            taxes += delta_due
+            extra_ded = final_extra_ded
+            if delta_due > 0:
+                used = min(surplus, delta_due)
+                surplus -= used
+                rem = delta_due - used
+                if rem > 0:
+                    rem = draw_taxable(rem)
+                    if withdrawal_order == "roth_first":
+                        rem = draw_pretax(draw_roth(rem))
+                    else:
+                        rem = draw_roth(draw_pretax(rem))
+                    gap += rem
+            else:
+                surplus += -delta_due
+
+        # 4. Reinvest any remaining cash surplus (increases taxable balance & cost basis).
+        if surplus > 0:
+            taxable += surplus
+            basis += surplus
+
+        magi = (
+            income
+            + life_event_flat_ordinary_income
+            + life_event_cg_income
+            + realized_gains
+            + dividend_income
+        )
+        magi_history[i] = magi
+        senior_deduction = perm_senior_ded + final_bonus_ded
         ordinary_income = income
+
         for name in names:
             if name in penalized:
                 flags.append(f"{name}: 10% early-withdrawal penalty")
+
+        # IRMAA cliff warning flag when any living person is age >= 63.
+        if (retired_year or rmd_total > 0) and any(
+            alive[k] and ages[k] >= MEDICARE_AGE - 2 for k in range(n)
+        ):
+            tier_full = irmaa_tier_and_surcharge(magi, status, scale)[0]
+            if tier_full > 0:
+                causes: list[str] = []
+                if (
+                    conversion > 0
+                    and tier_full > irmaa_tier_and_surcharge(magi - conversion, status, scale)[0]
+                ):
+                    causes.append("Roth conversion")
+                if (
+                    rmd_total > 0
+                    and tier_full > irmaa_tier_and_surcharge(magi - rmd_total, status, scale)[0]
+                ):
+                    causes.append("RMD")
+                if (
+                    not causes
+                    and conversion > 0
+                    and rmd_total > 0
+                    and tier_full
+                    > irmaa_tier_and_surcharge(magi - conversion - rmd_total, status, scale)[0]
+                ):
+                    causes = ["Roth conversion", "RMD"]
+                if causes:
+                    flags.append(f"IRMAA cliff (Tier {tier_full}): {' + '.join(causes)}")
 
         shortfall = gap if gap > 0.005 else 0.0
         if shortfall:
@@ -2136,6 +2400,28 @@ def compute_projection(
             total = sum(pretax) + sum(roth) + taxable
             rows.append((this_year + i, round(total / cum_infl[i], 2), round(shortfall, 2) > 0))
             continue
+
+        prog_event_tax = (
+            (
+                (
+                    federal_tax(
+                        base_non_event_income + life_event_ordinary_income,
+                        status,
+                        scale,
+                        extra_deduction=final_extra_ded,
+                    )
+                    - federal_tax(
+                        base_non_event_income,
+                        status,
+                        scale,
+                        extra_deduction=final_extra_ded,
+                    )
+                )
+                + state * life_event_ordinary_income
+            )
+            if life_event_ordinary_income > 0
+            else 0.0
+        )
 
         row_life_events: list[dict] = []
         wd_529_left = wd_529
@@ -2181,6 +2467,7 @@ def compute_projection(
             + (rsu_vest - rsu_tax)
             + life_event_inflow
             + wd_529
+            + dividend_income
             + wd_taxable
             + wd_pretax
             + wd_roth
@@ -2214,6 +2501,12 @@ def compute_projection(
                     "withdrawal_roth": wd_roth,
                     "taxes": taxes,
                     "capital_gains_tax": cg_tax,
+                    "dividend_income": dividend_income,
+                    "dividend_tax": dividend_tax,
+                    "niit_tax": niit_tax,
+                    "irmaa_surcharge": irmaa_surcharge,
+                    "magi": magi,
+                    "senior_deduction": senior_deduction,
                     "penalties": penalties,
                     "shortfall": shortfall,
                     "total_spendable_income": total_spendable_income,
@@ -2225,7 +2518,11 @@ def compute_projection(
                     "withdrawal_529": wd_529,
                     "life_events": row_life_events,
                     "federal_marginal_rate": round(
-                        100 * federal_marginal_rate(ordinary_income, status, scale), 1
+                        100
+                        * federal_marginal_rate(
+                            ordinary_income, status, scale, extra_deduction=final_extra_ded
+                        ),
+                        1,
                     )
                     if retired_year
                     else 0.0,
@@ -2288,6 +2585,12 @@ def summarize_projection(
         "first_penalty_year": penalty["year"] if penalty else None,
         "income_coverage_pct": round(min(max(coverage), 1.0) * 100, 1) if coverage else None,
         "lifetime_taxes_real": round(sum(real("taxes")) + sum(real("penalties")), 2),
+        "lifetime_niit_real": round(sum(real("niit_tax")), 2),
+        "lifetime_irmaa_real": round(sum(real("irmaa_surcharge")), 2),
+        "lifetime_dividend_tax_real": round(sum(real("dividend_tax")), 2),
+        "irmaa_cliff_years": sum(
+            any(f.startswith("IRMAA cliff") for f in r["flags"]) for r in rows
+        ),
         "lifetime_pre_medicare_real": round(
             sum(
                 r["healthcare_pre_medicare"] / cum_infl[i - 1] for i, r in enumerate(rows) if i >= 1
@@ -9420,6 +9723,7 @@ def _prepare_retirement_projection_inputs(
 
     household = {f: data[f] for f in _HOUSEHOLD_FIELDS}
     household["ltc_enabled"] = bool(household["ltc_enabled"])
+    household["senior_bonus_deduction_enabled"] = bool(household["senior_bonus_deduction_enabled"])
     rental_summary = _compute_retirement_rental_summary(conn)
     selected_source = (
         rental_summary.trailing_12m_actual
@@ -11252,6 +11556,8 @@ def promote_retirement_scenario(scenario_id: int, conn: sqlite3.Connection = Dep
         "current_age": now_utc.year - first.birth_year,
         "retirement_age": first.retirement_age,
         **{f: getattr(assumptions, f) for f in _HOUSEHOLD_FIELDS},
+        "ltc_enabled": int(assumptions.ltc_enabled),
+        "senior_bonus_deduction_enabled": int(assumptions.senior_bonus_deduction_enabled),
         "updated_at": updated_at,
     }
     cur = conn.execute(
@@ -11291,6 +11597,8 @@ def _validate_retirement(assumptions: RetirementAssumptionsIn) -> None:
         bad("ltc_annual_cost must be >= 0")
     if not 1 <= assumptions.ltc_duration_years <= 10:
         bad("ltc_duration_years must be 1–10")
+    if not 0.0 <= assumptions.taxable_dividend_yield_pct <= 20.0:
+        bad("taxable_dividend_yield_pct must be 0–20")
     for field in (
         "state_tax_rate_pct",
         "heir_tax_rate_pct",
@@ -11378,6 +11686,7 @@ def create_retirement(
         "retirement_age": first.retirement_age,
         **{f: getattr(assumptions, f) for f in _HOUSEHOLD_FIELDS},
         "ltc_enabled": int(assumptions.ltc_enabled),
+        "senior_bonus_deduction_enabled": int(assumptions.senior_bonus_deduction_enabled),
         "updated_at": updated_at,
     }
     cur = conn.execute(
@@ -11790,6 +12099,8 @@ _PLAN_ASSUMPTION_FIELDS = (
     "ltc_enabled",
     "ltc_annual_cost",
     "ltc_duration_years",
+    "taxable_dividend_yield_pct",
+    "senior_bonus_deduction_enabled",
 )
 
 _PLAN_PERSON_FIELDS = (
