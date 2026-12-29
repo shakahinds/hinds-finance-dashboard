@@ -242,7 +242,16 @@ CREATE TABLE IF NOT EXISTS retirement_assumptions (
     ltc_annual_cost REAL NOT NULL DEFAULT 85000,
     ltc_duration_years INTEGER NOT NULL DEFAULT 2,
     taxable_dividend_yield_pct REAL NOT NULL DEFAULT 1.5,
-    senior_bonus_deduction_enabled INTEGER NOT NULL DEFAULT 0
+    senior_bonus_deduction_enabled INTEGER NOT NULL DEFAULT 0,
+    bond_tent_enabled INTEGER NOT NULL DEFAULT 0,
+    bond_tent_sleeve_type TEXT NOT NULL DEFAULT 'treasury_ladder',
+    bond_tent_years_before INTEGER NOT NULL DEFAULT 5,
+    bond_tent_years_after INTEGER NOT NULL DEFAULT 10,
+    bond_tent_peak_shift_pct REAL NOT NULL DEFAULT 40.0,
+    bond_tent_bond_return_pct REAL NOT NULL DEFAULT 4.0,
+    bond_tent_tips_real_yield_pct REAL NOT NULL DEFAULT 2.0,
+    bond_tent_bond_volatility_pct REAL NOT NULL DEFAULT 2.0,
+    bond_tent_state_tax_exempt INTEGER NOT NULL DEFAULT 1
 );
 
 -- One row per person in the household plan; name matches accounts.owner.
@@ -1348,6 +1357,28 @@ def _migrate_retirement_rental_columns(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE retirement_assumptions ADD COLUMN {name} {ddl}")
 
 
+def _migrate_retirement_bond_tent_columns(conn: sqlite3.Connection) -> None:
+    """Add optional bond-tent retirement assumption columns to older databases.
+
+    Same PRAGMA-check pattern as _migrate_retirement_rental_columns:
+    idempotent no-op for fresh and already-migrated databases.
+    """
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(retirement_assumptions)")}
+    for name, ddl in [
+        ("bond_tent_enabled", "INTEGER NOT NULL DEFAULT 0"),
+        ("bond_tent_sleeve_type", "TEXT NOT NULL DEFAULT 'treasury_ladder'"),
+        ("bond_tent_years_before", "INTEGER NOT NULL DEFAULT 5"),
+        ("bond_tent_years_after", "INTEGER NOT NULL DEFAULT 10"),
+        ("bond_tent_peak_shift_pct", "REAL NOT NULL DEFAULT 40.0"),
+        ("bond_tent_bond_return_pct", "REAL NOT NULL DEFAULT 4.0"),
+        ("bond_tent_tips_real_yield_pct", "REAL NOT NULL DEFAULT 2.0"),
+        ("bond_tent_bond_volatility_pct", "REAL NOT NULL DEFAULT 2.0"),
+        ("bond_tent_state_tax_exempt", "INTEGER NOT NULL DEFAULT 1"),
+    ]:
+        if name not in columns:
+            conn.execute(f"ALTER TABLE retirement_assumptions ADD COLUMN {name} {ddl}")
+
+
 def _migrate_categories_rollover(conn: sqlite3.Connection) -> None:
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(categories)")}
     if "rollover_enabled" not in columns:
@@ -1382,6 +1413,7 @@ def init_db(seed_users: bool = True) -> None:
         _migrate_retirement_healthcare_columns(conn)
         _migrate_retirement_tax_detail_columns(conn)
         _migrate_retirement_rental_columns(conn)
+        _migrate_retirement_bond_tent_columns(conn)
         _migrate_retirement_people(conn)
         _migrate_sessions_last_active_at(conn)
         _migrate_rental_config_columns(conn)

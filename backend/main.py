@@ -706,6 +706,42 @@ class RetirementAssumptionsIn(BaseModel):
         False,
         description="Include the temporary 2025–2028 $6,000 senior bonus deduction per spouse age 65+.",
     )
+    bond_tent_enabled: bool = Field(
+        False,
+        description="Temporarily shift toward bonds around retirement, then glide back.",
+    )
+    bond_tent_sleeve_type: str = Field(
+        "treasury_ladder",
+        description="Fixed-income sleeve: 'treasury_ladder', 'tips_ladder', 'intermediate_bond', 'cd_money_market', or 'custom'.",
+    )
+    bond_tent_years_before: int = Field(
+        5,
+        description="Ramp-in years before Year 1 of household retirement (0–20).",
+    )
+    bond_tent_years_after: int = Field(
+        10,
+        description="Glide-back years after Year 1 of household retirement (0–30).",
+    )
+    bond_tent_peak_shift_pct: float = Field(
+        40.0,
+        description="Peak % of portfolio shifted into bonds at Year 1 of retirement (0–100).",
+    )
+    bond_tent_bond_return_pct: float = Field(
+        4.0,
+        description="Expected nominal annual return (%) of non-TIPS bond sleeves (-10 to 20).",
+    )
+    bond_tent_tips_real_yield_pct: float = Field(
+        2.0,
+        description="Real yield (%) above inflation for 'tips_ladder' (-5 to 15).",
+    )
+    bond_tent_bond_volatility_pct: float = Field(
+        2.0,
+        description="Annual return std. dev. (%) of the bond sleeve (0–30).",
+    )
+    bond_tent_state_tax_exempt: bool = Field(
+        False,
+        description="Exempt taxable-bucket bond interest from state income tax (used for 'custom'; presets enforce statutory treatment).",
+    )
     people: list[RetirementPersonIn] = Field(..., min_length=1)
 
 
@@ -804,6 +840,10 @@ class RetirementProjectionYear(BaseModel):
     capital_gains_tax: float = 0.0
     dividend_income: float = 0.0
     dividend_tax: float = 0.0
+    bond_tent_shift_pct: float = 0.0
+    expected_return_pct: float = 0.0
+    bond_interest_income: float = 0.0
+    bond_interest_state_tax_saved: float = 0.0
     niit_tax: float = 0.0
     irmaa_surcharge: float = 0.0
     magi: float = 0.0
@@ -839,6 +879,7 @@ class RetirementSummary(BaseModel):
     lifetime_niit_real: float = 0.0
     lifetime_irmaa_real: float = 0.0
     lifetime_dividend_tax_real: float = 0.0
+    lifetime_bond_interest_state_tax_saved_real: float = 0.0
     irmaa_cliff_years: int = 0
     lifetime_healthcare_real: float
     lifetime_pre_medicare_real: float
@@ -942,6 +983,32 @@ class RetirementLifeEventOut(BaseModel):
     updated_at: str
 
 
+class BondTentComparisonOut(BaseModel):
+    sleeve_type: str
+    state_tax_exempt: bool
+    inflation_linked: bool
+    effective_bond_return_pct: float
+    peak_year: int
+    ramp_start_year: int
+    ramp_end_year: int
+    peak_expected_return_pct: float
+    peak_volatility_pct: float
+    lifetime_state_tax_saved_real: float
+    without_bond_tent_summary: RetirementSummary
+    without_bond_tent_success_pct: Optional[float] = None
+    without_bond_tent_p10_end_real: Optional[float] = None
+    without_bond_tent_p50_end_real: Optional[float] = None
+    with_bond_tent_success_pct: Optional[float] = None
+    with_bond_tent_p10_end_real: Optional[float] = None
+    with_bond_tent_p50_end_real: Optional[float] = None
+    mc_success_delta_pct: Optional[float] = None
+    p10_end_delta_real: Optional[float] = None
+    p50_end_delta_real: Optional[float] = None
+    ending_balance_delta_real: float
+    after_tax_wealth_delta_real: float
+    lifetime_taxes_delta_real: float
+
+
 class RetirementAssumptionsOut(RetirementAssumptionsIn):
     id: int
     updated_at: str
@@ -958,6 +1025,7 @@ class RetirementAssumptionsOut(RetirementAssumptionsIn):
     monte_carlo: Optional[MonteCarloResult] = None
     # The same plan with roth_conversion_strategy='none', when conversions are on.
     without_conversions: Optional[RetirementSummary] = None
+    bond_tent_comparison: Optional[BondTentComparisonOut] = None
     without_conversions_success_pct: Optional[float] = None
     # Unvested equity grants fed into the projection: (vest year, value today).
     rsu_vests: list["RsuVest"] = []
@@ -1568,6 +1636,102 @@ FEDERAL_BRACKETS = {
 STANDARD_DEDUCTION = {"mfj": 32200, "single": 16100}
 DEFAULT_TAXABLE_DIVIDEND_YIELD_PCT = 1.5
 
+BOND_TENT_SLEEVE_TYPES = {
+    "treasury_ladder",
+    "tips_ladder",
+    "intermediate_bond",
+    "cd_money_market",
+    "custom",
+}
+DEFAULT_BOND_TENT_SLEEVE_TYPE = "treasury_ladder"
+DEFAULT_BOND_TENT_YEARS_BEFORE = 5
+DEFAULT_BOND_TENT_YEARS_AFTER = 10
+DEFAULT_BOND_TENT_PEAK_SHIFT_PCT = 40.0
+DEFAULT_BOND_TENT_BOND_RETURN_PCT = 4.0
+DEFAULT_BOND_TENT_TIPS_REAL_YIELD_PCT = 2.0
+DEFAULT_BOND_TENT_BOND_VOLATILITY_PCT = 2.0
+
+
+def _bond_tent_is_state_tax_exempt(sleeve_type: str, custom_exempt: bool) -> bool:
+    if sleeve_type in ("treasury_ladder", "tips_ladder"):
+        return True
+    if sleeve_type in ("intermediate_bond", "cd_money_market"):
+        return False
+    return bool(custom_exempt)
+
+
+def bond_tent_peak_year(people: list[dict]) -> int:
+    return max(p["birth_year"] + p["retirement_age"] for p in people) + 1
+
+
+def bond_tent_schedule(
+    people: list[dict],
+    this_year: int,
+    years: int,
+    *,
+    enabled: bool,
+    sleeve_type: str = DEFAULT_BOND_TENT_SLEEVE_TYPE,
+    years_before: int,
+    years_after: int,
+    peak_shift_pct: float,
+    base_return_pct: float,
+    base_volatility_pct: float,
+    bond_return_pct: float,
+    tips_real_yield_pct: float = DEFAULT_BOND_TENT_TIPS_REAL_YIELD_PCT,
+    bond_volatility_pct: float = DEFAULT_BOND_TENT_BOND_VOLATILITY_PCT,
+    inflation_pct: float = 2.5,
+    annual_inflations: Optional[list[float]] = None,
+) -> tuple[int, list[float], list[float], list[float], list[float]]:
+    peak_year = bond_tent_peak_year(people)
+    shifts_pct: list[float] = []
+    annual_means: list[float] = []
+    annual_volatilities: list[float] = []
+    effective_bond_returns: list[float] = []
+    for j in range(years):
+        year = this_year + j + 1
+        year_infl = (
+            annual_inflations[j]
+            if (annual_inflations is not None and j < len(annual_inflations))
+            else inflation_pct
+        )
+        eff_bond_ret = (
+            (year_infl + tips_real_yield_pct) if sleeve_type == "tips_ladder" else bond_return_pct
+        )
+        if not enabled:
+            shift_pct = 0.0
+            mu = base_return_pct
+            sigma = base_volatility_pct
+        else:
+            d = year - peak_year
+            if d == 0:
+                frac = 1.0
+            elif d < 0:
+                frac = (
+                    0.0
+                    if (years_before <= 0 or d <= -years_before)
+                    else (years_before + d) / years_before
+                )
+            else:
+                frac = (
+                    0.0
+                    if (years_after <= 0 or d >= years_after)
+                    else (years_after - d) / years_after
+                )
+            w = frac * (peak_shift_pct / 100.0)
+            shift_pct = round(w * 100.0, 2)
+            mu = (1.0 - w) * base_return_pct + w * eff_bond_ret
+            sigma = (
+                0.0
+                if base_volatility_pct == 0.0
+                else math.hypot((1.0 - w) * base_volatility_pct, w * bond_volatility_pct)
+            )
+        shifts_pct.append(shift_pct)
+        annual_means.append(mu)
+        annual_volatilities.append(sigma)
+        effective_bond_returns.append(eff_bond_ret)
+    return peak_year, shifts_pct, annual_means, annual_volatilities, effective_bond_returns
+
+
 # Permanent IRS 65+ additional standard deduction (2026, indexed to inflation).
 SENIOR_STD_DEDUCTION = {"mfj": 1650.0, "single": 2050.0}
 
@@ -1764,6 +1928,8 @@ _FLOW_KEYS = (
     "capital_gains_tax",
     "dividend_income",
     "dividend_tax",
+    "bond_interest_income",
+    "bond_interest_state_tax_saved",
     "niit_tax",
     "irmaa_surcharge",
     "magi",
@@ -1837,6 +2003,14 @@ def compute_projection(
     ltc_duration_years: int = DEFAULT_LTC_DURATION_YEARS,
     taxable_dividend_yield_pct: float = DEFAULT_TAXABLE_DIVIDEND_YIELD_PCT,
     senior_bonus_deduction_enabled: bool = False,
+    bond_tent_enabled: bool = False,
+    bond_tent_sleeve_type: str = DEFAULT_BOND_TENT_SLEEVE_TYPE,
+    bond_tent_years_before: int = DEFAULT_BOND_TENT_YEARS_BEFORE,
+    bond_tent_years_after: int = DEFAULT_BOND_TENT_YEARS_AFTER,
+    bond_tent_peak_shift_pct: float = DEFAULT_BOND_TENT_PEAK_SHIFT_PCT,
+    bond_tent_bond_return_pct: float = DEFAULT_BOND_TENT_BOND_RETURN_PCT,
+    bond_tent_tips_real_yield_pct: float = DEFAULT_BOND_TENT_TIPS_REAL_YIELD_PCT,
+    bond_tent_state_tax_exempt: bool = True,
 ) -> list:
     """Deterministic year-by-year household projection from today until the
     last person reaches their life expectancy.
@@ -1922,7 +2096,35 @@ def compute_projection(
     infl = 1 + inflation_pct / 100.0
     health_infl = 1 + healthcare_inflation_pct / 100.0
     years = max(max(p["life_expectancy"] - a for p, a in zip(people, cur_age)), 0)
-    returns = annual_returns if annual_returns is not None else [annual_return_pct] * years
+    is_state_exempt = _bond_tent_is_state_tax_exempt(
+        bond_tent_sleeve_type, bond_tent_state_tax_exempt
+    )
+    if bond_tent_enabled:
+        _, shifts_pct, tent_means, _, eff_bond_rets = bond_tent_schedule(
+            people,
+            this_year,
+            years,
+            enabled=True,
+            sleeve_type=bond_tent_sleeve_type,
+            years_before=bond_tent_years_before,
+            years_after=bond_tent_years_after,
+            peak_shift_pct=bond_tent_peak_shift_pct,
+            base_return_pct=annual_return_pct,
+            base_volatility_pct=0.0,
+            bond_return_pct=bond_tent_bond_return_pct,
+            tips_real_yield_pct=bond_tent_tips_real_yield_pct,
+            bond_volatility_pct=0.0,
+            inflation_pct=inflation_pct,
+            annual_inflations=annual_inflations,
+        )
+    else:
+        shifts_pct = []
+        tent_means = []
+        eff_bond_rets = []
+    if annual_returns is not None:
+        returns = annual_returns
+    else:
+        returns = tent_means if bond_tent_enabled else [annual_return_pct] * years
     cum_infl = _cumulative_inflation(years, inflation_pct, annual_inflations)
     base_tax_scale = infl ** max(this_year - TAX_BASE_YEAR, 0)
 
@@ -1943,6 +2145,8 @@ def compute_projection(
             "roth_by_person": {nm: round(v, 2) for nm, v in zip(names, roth)},
             "pretax_balance_after_tax": round(sum(pretax) * (1 - heir_rate), 2),
             "education_529_balance": round(education_529, 2),
+            "bond_tent_shift_pct": flows.pop("bond_tent_shift_pct", 0.0),
+            "expected_return_pct": flows.pop("expected_return_pct", 0.0),
             "federal_marginal_rate": flows.pop("federal_marginal_rate", 0.0),
             "life_events": flows.pop("life_events", []),
             "flags": flows.pop("flags", []),
@@ -2060,11 +2264,18 @@ def compute_projection(
         perm_senior_ded = SENIOR_STD_DEDUCTION[status] * seniors_65_plus * scale
         irmaa_eligible = sum(1 for k in range(n) if retired[k] and ages[k] >= MEDICARE_AGE)
 
-        # Yearly taxable dividends computed on start-of-year balance BEFORE rsu_vest lands.
-        # Ex-dividend price drop does not reduce cost basis (dividends are part of total return).
-        dividend_income = taxable * (taxable_dividend_yield_pct / 100.0)
-        taxable -= dividend_income
+        # Yearly taxable bond interest & dividends computed on start-of-year balance BEFORE rsu_vest lands.
+        # Interest and dividends are part of total return paid out as cash; cost basis is unchanged.
+        w_shift = shifts_pct[i - 1] / 100.0 if bond_tent_enabled else 0.0
+        bond_yield_rate = (
+            min(1.0, max(0.0, eff_bond_rets[i - 1] / 100.0)) if bond_tent_enabled else 0.0
+        )
+        bond_interest_income = taxable * w_shift * bond_yield_rate
+        dividend_income = taxable * (1.0 - w_shift) * (taxable_dividend_yield_pct / 100.0)
+        taxable -= dividend_income + bond_interest_income
         dividend_tax = dividend_income * cg_tax_rate
+        state_taxable_bond_interest = 0.0 if is_state_exempt else bond_interest_income
+        bond_interest_state_tax_saved = state * bond_interest_income if is_state_exempt else 0.0
 
         # Start-of-year 2-year-lookback IRMAA (i in (1, 2) resolves from current-year MAGI).
         if i >= 3:
@@ -2111,7 +2322,9 @@ def compute_projection(
             if not mc_only:
                 active_event_calcs.append((ev, gross, ev_tax, is_prog_ord))
 
-        base_non_event_income = rmd_total + other + taxable_rental + SS_TAXABLE_SHARE * ss
+        base_non_event_income = (
+            rmd_total + other + taxable_rental + SS_TAXABLE_SHARE * ss + bond_interest_income
+        )
         income = base_non_event_income + life_event_ordinary_income
         base_magi = (
             income + life_event_flat_ordinary_income + life_event_cg_income + dividend_income
@@ -2123,7 +2336,14 @@ def compute_projection(
         fed_tax_charged = federal_tax(income, status, scale, extra_deduction=extra_ded)
         taxes = (
             fed_tax_charged
-            + state * (rmd_total + other + taxable_rental + life_event_ordinary_income)
+            + state
+            * (
+                rmd_total
+                + other
+                + taxable_rental
+                + life_event_ordinary_income
+                + state_taxable_bond_interest
+            )
             + life_event_flat_tax
             + life_event_cg_tax
             + dividend_tax
@@ -2223,6 +2443,7 @@ def compute_projection(
             - rmd_total
             - life_event_inflow
             - dividend_income
+            - bond_interest_income
         )
         taxes += rsu_tax
         surplus = 0.0
@@ -2286,7 +2507,13 @@ def compute_projection(
                 + realized_gains
                 + dividend_income
             )
-            nii = realized_gains + life_event_cg_income + dividend_income + taxable_rental
+            nii = (
+                realized_gains
+                + life_event_cg_income
+                + dividend_income
+                + taxable_rental
+                + bond_interest_income
+            )
             final_bonus_ded = senior_bonus_deduction(
                 yr, status, seniors_65_plus, magi, senior_bonus_deduction_enabled
             )
@@ -2468,6 +2695,7 @@ def compute_projection(
             + life_event_inflow
             + wd_529
             + dividend_income
+            + bond_interest_income
             + wd_taxable
             + wd_pretax
             + wd_roth
@@ -2503,6 +2731,10 @@ def compute_projection(
                     "capital_gains_tax": cg_tax,
                     "dividend_income": dividend_income,
                     "dividend_tax": dividend_tax,
+                    "bond_interest_income": bond_interest_income,
+                    "bond_interest_state_tax_saved": bond_interest_state_tax_saved,
+                    "bond_tent_shift_pct": shifts_pct[i - 1] if bond_tent_enabled else 0.0,
+                    "expected_return_pct": round(returns[i - 1], 2),
                     "niit_tax": niit_tax,
                     "irmaa_surcharge": irmaa_surcharge,
                     "magi": magi,
@@ -2588,6 +2820,9 @@ def summarize_projection(
         "lifetime_niit_real": round(sum(real("niit_tax")), 2),
         "lifetime_irmaa_real": round(sum(real("irmaa_surcharge")), 2),
         "lifetime_dividend_tax_real": round(sum(real("dividend_tax")), 2),
+        "lifetime_bond_interest_state_tax_saved_real": round(
+            sum(real("bond_interest_state_tax_saved")), 2
+        ),
         "irmaa_cliff_years": sum(
             any(f.startswith("IRMAA cliff") for f in r["flags"]) for r in rows
         ),
@@ -2635,6 +2870,37 @@ def _freeze_projection_value(val):
     return val
 
 
+def _mc_schedule_for_kwargs(
+    kwargs: dict,
+    years: int,
+    mean_return_pct: float,
+    volatility_pct: float,
+    bond_volatility_pct: float,
+) -> tuple[Optional[tuple[float, ...]], Optional[tuple[float, ...]]]:
+    if not kwargs.get("bond_tent_enabled"):
+        return None, None
+    _, _, mus, sigs, _ = bond_tent_schedule(
+        kwargs["people"],
+        kwargs["this_year"],
+        years,
+        enabled=True,
+        sleeve_type=kwargs.get("bond_tent_sleeve_type", DEFAULT_BOND_TENT_SLEEVE_TYPE),
+        years_before=kwargs.get("bond_tent_years_before", DEFAULT_BOND_TENT_YEARS_BEFORE),
+        years_after=kwargs.get("bond_tent_years_after", DEFAULT_BOND_TENT_YEARS_AFTER),
+        peak_shift_pct=kwargs.get("bond_tent_peak_shift_pct", DEFAULT_BOND_TENT_PEAK_SHIFT_PCT),
+        base_return_pct=mean_return_pct,
+        base_volatility_pct=volatility_pct,
+        bond_return_pct=kwargs.get("bond_tent_bond_return_pct", DEFAULT_BOND_TENT_BOND_RETURN_PCT),
+        tips_real_yield_pct=kwargs.get(
+            "bond_tent_tips_real_yield_pct", DEFAULT_BOND_TENT_TIPS_REAL_YIELD_PCT
+        ),
+        bond_volatility_pct=bond_volatility_pct,
+        inflation_pct=kwargs.get("inflation_pct", 2.5),
+        annual_inflations=kwargs.get("annual_inflations"),
+    )
+    return tuple(mus), tuple(sigs)
+
+
 @lru_cache(maxsize=256)
 def _run_monte_carlo_cached(
     frozen_kwargs: tuple,
@@ -2644,6 +2910,8 @@ def _run_monte_carlo_cached(
     runs: int,
     return_overrides: Optional[tuple[tuple[int, float], ...]] = None,
     base_years: Optional[int] = None,
+    annual_means: Optional[tuple[float, ...]] = None,
+    annual_volatilities: Optional[tuple[float, ...]] = None,
 ) -> tuple[float, tuple[tuple[int, float, float, float], ...]]:
     kwargs: dict = {}
     for k, v in frozen_kwargs:
@@ -2662,9 +2930,23 @@ def _run_monte_carlo_cached(
 
     overrides = dict(return_overrides) if return_overrides else {}
 
-    # With 0% volatility, every Gaussian draw equals mean_return_pct identically.
+    def _mu(j: int) -> float:
+        return (
+            annual_means[j]
+            if (annual_means is not None and j < len(annual_means))
+            else mean_return_pct
+        )
+
+    def _sig(j: int) -> float:
+        return (
+            annual_volatilities[j]
+            if (annual_volatilities is not None and j < len(annual_volatilities))
+            else volatility_pct
+        )
+
+    # With 0% volatility, every Gaussian draw equals mean_return_pct (or annual_means[j]) identically.
     if volatility_pct == 0.0:
-        returns = [mean_return_pct] * years
+        returns = [_mu(j) for j in range(years)]
         for idx, val in overrides.items():
             if 0 <= idx < years:
                 returns[idx] = val
@@ -2675,13 +2957,10 @@ def _run_monte_carlo_cached(
 
     rng = random.Random(MONTE_CARLO_SEED)
     draw_base = years if base_years is None else min(base_years, years)
-    paths = [
-        [rng.gauss(mean_return_pct, volatility_pct) for _ in range(draw_base)] for _ in range(runs)
-    ]
+    paths = [[rng.gauss(_mu(j), _sig(j)) for j in range(draw_base)] for _ in range(runs)]
     if years > draw_base:
-        extra = years - draw_base
         for path in paths:
-            path.extend(rng.gauss(mean_return_pct, volatility_pct) for _ in range(extra))
+            path.extend(rng.gauss(_mu(j), _sig(j)) for j in range(draw_base, years))
     if overrides:
         for path in paths:
             for idx, val in overrides.items():
@@ -2718,6 +2997,8 @@ def run_monte_carlo(
     runs: int = MONTE_CARLO_RUNS,
     return_overrides: Optional[tuple[tuple[int, float], ...]] = None,
     base_years: Optional[int] = None,
+    annual_means: Optional[tuple[float, ...]] = None,
+    annual_volatilities: Optional[tuple[float, ...]] = None,
 ) -> dict:
     """Run compute_projection over `runs` random return sequences (normal
     annual returns, mean_return_pct ± volatility_pct). A run succeeds when it
@@ -2726,8 +3007,18 @@ def run_monte_carlo(
     frozen = _freeze_projection_value(projection_kwargs)
     norm_overrides = tuple(sorted(return_overrides)) if return_overrides else None
     norm_base_years = None if (base_years is None or base_years == years) else base_years
+    norm_means = tuple(annual_means) if annual_means is not None else None
+    norm_vols = tuple(annual_volatilities) if annual_volatilities is not None else None
     success_pct, bands = _run_monte_carlo_cached(
-        frozen, years, mean_return_pct, volatility_pct, runs, norm_overrides, norm_base_years
+        frozen,
+        years,
+        mean_return_pct,
+        volatility_pct,
+        runs,
+        norm_overrides,
+        norm_base_years,
+        norm_means,
+        norm_vols,
     )
     return {
         "runs": runs,
@@ -9724,6 +10015,10 @@ def _prepare_retirement_projection_inputs(
     household = {f: data[f] for f in _HOUSEHOLD_FIELDS}
     household["ltc_enabled"] = bool(household["ltc_enabled"])
     household["senior_bonus_deduction_enabled"] = bool(household["senior_bonus_deduction_enabled"])
+    household["bond_tent_enabled"] = bool(household["bond_tent_enabled"])
+    household["bond_tent_state_tax_exempt"] = _bond_tent_is_state_tax_exempt(
+        household["bond_tent_sleeve_type"], bool(household["bond_tent_state_tax_exempt"])
+    )
     rental_summary = _compute_retirement_rental_summary(conn)
     selected_source = (
         rental_summary.trailing_12m_actual
@@ -9774,7 +10069,13 @@ def _prepare_retirement_projection_inputs(
         **{
             f: v
             for f, v in household.items()
-            if f not in ("return_volatility_pct", "include_rental_income", "rental_income_source")
+            if f
+            not in (
+                "return_volatility_pct",
+                "bond_tent_bond_volatility_pct",
+                "include_rental_income",
+                "rental_income_source",
+            )
         },
     )
     return {
@@ -9829,16 +10130,24 @@ def _build_retirement_out(
             household["capital_gains_tax_rate_pct"],
             household["heir_tax_rate_pct"],
         )
-        mc = (
-            run_monte_carlo(
+        if spending is not None:
+            annual_means, annual_volatilities = _mc_schedule_for_kwargs(
+                kwargs,
+                len(rows) - 1,
+                household["annual_return_pct"],
+                household["return_volatility_pct"],
+                household["bond_tent_bond_volatility_pct"],
+            )
+            mc = run_monte_carlo(
                 kwargs,
                 years=len(rows) - 1,
                 mean_return_pct=household["annual_return_pct"],
                 volatility_pct=household["return_volatility_pct"],
+                annual_means=annual_means,
+                annual_volatilities=annual_volatilities,
             )
-            if spending is not None
-            else None
-        )
+        else:
+            mc = None
         return rows, summary, mc
 
     projection, summary, monte_carlo = run(projection_kwargs)
@@ -9846,6 +10155,79 @@ def _build_retirement_out(
     if comparisons and household["roth_conversion_strategy"] != "none":
         _, without, without_mc = run({**projection_kwargs, "roth_conversion_strategy": "none"})
         without_success = without_mc["success_pct"] if without_mc else None
+    bond_tent_comparison = None
+    if comparisons and household["bond_tent_enabled"]:
+        _, without_bt_summary, without_bt_mc = run(
+            {**projection_kwargs, "bond_tent_enabled": False}
+        )
+        sleeve_type = household["bond_tent_sleeve_type"]
+        state_tax_exempt = household["bond_tent_state_tax_exempt"]
+        inflation_linked = sleeve_type == "tips_ladder"
+        eff_bond_ret = (
+            (household["inflation_pct"] + household["bond_tent_tips_real_yield_pct"])
+            if inflation_linked
+            else household["bond_tent_bond_return_pct"]
+        )
+        peak_year = bond_tent_peak_year(projection_kwargs["people"])
+        ramp_start_year = peak_year - household["bond_tent_years_before"]
+        ramp_end_year = peak_year + household["bond_tent_years_after"]
+        peak_w = household["bond_tent_peak_shift_pct"] / 100.0
+        peak_expected_return_pct = round(
+            (1.0 - peak_w) * household["annual_return_pct"] + peak_w * eff_bond_ret, 2
+        )
+        peak_volatility_pct = (
+            0.0
+            if household["return_volatility_pct"] == 0.0
+            else round(
+                math.hypot(
+                    (1.0 - peak_w) * household["return_volatility_pct"],
+                    peak_w * household["bond_tent_bond_volatility_pct"],
+                ),
+                2,
+            )
+        )
+        has_mc = monte_carlo is not None and without_bt_mc is not None
+        with_success = monte_carlo["success_pct"] if has_mc else None
+        without_bt_success = without_bt_mc["success_pct"] if has_mc else None
+        with_p10 = monte_carlo["bands_real"][-1]["p10"] if has_mc else None
+        without_bt_p10 = without_bt_mc["bands_real"][-1]["p10"] if has_mc else None
+        with_p50 = monte_carlo["bands_real"][-1]["p50"] if has_mc else None
+        without_bt_p50 = without_bt_mc["bands_real"][-1]["p50"] if has_mc else None
+        bond_tent_comparison = BondTentComparisonOut(
+            sleeve_type=sleeve_type,
+            state_tax_exempt=state_tax_exempt,
+            inflation_linked=inflation_linked,
+            effective_bond_return_pct=round(eff_bond_ret, 2),
+            peak_year=peak_year,
+            ramp_start_year=ramp_start_year,
+            ramp_end_year=ramp_end_year,
+            peak_expected_return_pct=peak_expected_return_pct,
+            peak_volatility_pct=peak_volatility_pct,
+            lifetime_state_tax_saved_real=summary["lifetime_bond_interest_state_tax_saved_real"],
+            without_bond_tent_summary=without_bt_summary,
+            without_bond_tent_success_pct=without_bt_success,
+            without_bond_tent_p10_end_real=without_bt_p10,
+            without_bond_tent_p50_end_real=without_bt_p50,
+            with_bond_tent_success_pct=with_success,
+            with_bond_tent_p10_end_real=with_p10,
+            with_bond_tent_p50_end_real=with_p50,
+            mc_success_delta_pct=round(with_success - without_bt_success, 1) if has_mc else None,
+            p10_end_delta_real=round(with_p10 - without_bt_p10, 2) if has_mc else None,
+            p50_end_delta_real=round(with_p50 - without_bt_p50, 2) if has_mc else None,
+            ending_balance_delta_real=round(
+                summary["balance_at_plan_end_real"]
+                - without_bt_summary["balance_at_plan_end_real"],
+                2,
+            ),
+            after_tax_wealth_delta_real=round(
+                summary["after_tax_wealth_at_plan_end_real"]
+                - without_bt_summary["after_tax_wealth_at_plan_end_real"],
+                2,
+            ),
+            lifetime_taxes_delta_real=round(
+                summary["lifetime_taxes_real"] - without_bt_summary["lifetime_taxes_real"], 2
+            ),
+        )
     other_pattern = None
     if comparisons and spending is not None:
         pattern = "constant" if household["spending_pattern"] == "smile" else "smile"
@@ -9896,6 +10278,7 @@ def _build_retirement_out(
         monte_carlo=monte_carlo,
         without_conversions=without,
         without_conversions_success_pct=without_success,
+        bond_tent_comparison=bond_tent_comparison,
         other_spending_pattern=other_pattern,
         rsu_vests=[{"year": y, "value": round(v, 2)} for y, v in rsu_vests],
     )
@@ -10110,15 +10493,21 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
             ltc_scenario=None,
         )
 
+    mean_ret = household["annual_return_pct"]
+    vol = household["return_volatility_pct"]
+    bond_vol = household["bond_tent_bond_volatility_pct"]
+    base_means, base_vols = _mc_schedule_for_kwargs(
+        projection_kwargs, base_years, mean_ret, vol, bond_vol
+    )
     base_mc = run_monte_carlo(
         projection_kwargs,
         years=base_years,
-        mean_return_pct=household["annual_return_pct"],
-        volatility_pct=household["return_volatility_pct"],
+        mean_return_pct=mean_ret,
+        volatility_pct=vol,
+        annual_means=base_means,
+        annual_volatilities=base_vols,
     )
     ret_idx = first_dd - 1 if first_dd is not None else None
-    mean_ret = household["annual_return_pct"]
-    vol = household["return_volatility_pct"]
 
     def build_scenario(
         scen_id: str,
@@ -10143,6 +10532,9 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
             household["heir_tax_rate_pct"],
             annual_inflations=annual_inflations,
         )
+        scen_means, scen_vols = _mc_schedule_for_kwargs(
+            scen_kwargs, scen_years, mean_ret, vol, bond_vol
+        )
         scen_mc = run_monte_carlo(
             scen_kwargs,
             years=scen_years,
@@ -10150,6 +10542,8 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
             volatility_pct=vol,
             return_overrides=return_overrides,
             base_years=mc_base_years,
+            annual_means=scen_means,
+            annual_volatilities=scen_vols,
         )
         return StressTestScenarioOut(
             id=scen_id,
@@ -10178,7 +10572,7 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
     crash_returns: Optional[list[float]] = None
     if ret_idx is not None and 0 <= ret_idx < base_years:
         crash_overrides = ((ret_idx, -35.0),)
-        crash_returns = [mean_ret] * base_years
+        crash_returns = list(base_means) if base_means is not None else [mean_ret] * base_years
         crash_returns[ret_idx] = -35.0
     scenarios.append(
         build_scenario(
@@ -10197,7 +10591,7 @@ def get_retirement_stress_tests(conn: sqlite3.Connection = Depends(get_db)):
     if ret_idx is not None and 0 <= ret_idx < base_years:
         window = range(ret_idx, min(ret_idx + 10, base_years))
         decade_overrides = tuple((idx, 2.0) for idx in window)
-        decade_returns = [mean_ret] * base_years
+        decade_returns = list(base_means) if base_means is not None else [mean_ret] * base_years
         for idx in window:
             decade_returns[idx] = 2.0
     scenarios.append(
@@ -10455,9 +10849,22 @@ def _solve_spending_curve_cached(
     volatility_pct: float,
     min_legacy_real: float,
     include_70: bool,
+    bond_volatility_pct: float = DEFAULT_BOND_TENT_BOND_VOLATILITY_PCT,
 ) -> dict[int, tuple[str, Optional[float], Optional[float], float]]:
     base_kwargs = _unfreeze_projection_kwargs(frozen_kwargs)
-    paths = _generate_solver_paths(years, mean_return_pct, volatility_pct)
+    mus, sigs = _mc_schedule_for_kwargs(
+        base_kwargs, years, mean_return_pct, volatility_pct, bond_volatility_pct
+    )
+    if mus is not None and sigs is not None:
+        if volatility_pct == 0.0:
+            paths = [list(mus)]
+        else:
+            rng = random.Random(MONTE_CARLO_SEED)
+            paths = [
+                [rng.gauss(mus[j], sigs[j]) for j in range(years)] for _ in range(MONTE_CARLO_RUNS)
+            ]
+    else:
+        paths = _generate_solver_paths(years, mean_return_pct, volatility_pct)
     known: dict[int, float] = {}
     current_spending = base_kwargs.get("retirement_spending_monthly")
     initial_probe = int(current_spending // SOLVER_SPENDING_STEP) if current_spending else 20
@@ -10485,6 +10892,7 @@ def _solve_earliest_and_current_cached(
     volatility_pct: float,
     min_legacy_real: float,
     target_success_pct: int,
+    bond_volatility_pct: float = DEFAULT_BOND_TENT_BOND_VOLATILITY_PCT,
 ) -> tuple[
     Optional[float],
     Optional[float],
@@ -10499,18 +10907,42 @@ def _solve_earliest_and_current_cached(
     people = base_kwargs["people"]
     this_year = base_kwargs["this_year"]
     spending = base_kwargs.get("retirement_spending_monthly")
-    paths = _generate_solver_paths(years, mean_return_pct, volatility_pct)
+    bond_tent_on = bool(base_kwargs.get("bond_tent_enabled"))
+    if bond_tent_on:
+        if volatility_pct > 0.0:
+            rng = random.Random(MONTE_CARLO_SEED)
+            z_paths: Optional[list[list[float]]] = [
+                [rng.gauss(0.0, 1.0) for _ in range(years)] for _ in range(MONTE_CARLO_RUNS)
+            ]
+        else:
+            z_paths = None
+
+        def paths_for(cand_kwargs: dict) -> list[list[float]]:
+            mus, sigs = _mc_schedule_for_kwargs(
+                cand_kwargs, years, mean_return_pct, volatility_pct, bond_volatility_pct
+            )
+            assert mus is not None and sigs is not None
+            if z_paths is None:
+                return [list(mus)]
+            return [[mus[j] + sigs[j] * z for j, z in enumerate(zp)] for zp in z_paths]
+
+    else:
+        fixed_paths = _generate_solver_paths(years, mean_return_pct, volatility_pct)
+
+        def paths_for(_cand_kwargs: dict) -> list[list[float]]:
+            return fixed_paths
 
     if spending is None:
         indiv_none = [("no_spending_goal", None, None, None, None) for _ in people]
         joint_none = ("no_spending_goal", None, None, None, []) if len(people) >= 2 else None
         return None, None, indiv_none, joint_none
 
-    base_success_pct = _eval_solver_success_pct(base_kwargs, paths, 0.0)
+    base_paths = paths_for(base_kwargs)
+    base_success_pct = _eval_solver_success_pct(base_kwargs, base_paths, 0.0)
     current_success_pct = (
         base_success_pct
         if min_legacy_real == 0.0
-        else _eval_solver_success_pct(base_kwargs, paths, min_legacy_real)
+        else _eval_solver_success_pct(base_kwargs, base_paths, min_legacy_real)
     )
 
     # Individual earliest retirement ages
@@ -10531,7 +10963,7 @@ def _solve_earliest_and_current_cached(
             return {**base_kwargs, "people": cand_people}
 
         hi_kwargs = make_indiv_kwargs(max_age)
-        hi_pct = _eval_solver_success_pct(hi_kwargs, paths, min_legacy_real)
+        hi_pct = _eval_solver_success_pct(hi_kwargs, paths_for(hi_kwargs), min_legacy_real)
         if hi_pct < target_success_pct:
             indiv_results.append(("unreachable", None, None, None, hi_pct))
             continue
@@ -10539,18 +10971,19 @@ def _solve_earliest_and_current_cached(
         lo, hi = cur_age, max_age
         while lo < hi:
             mid = (lo + hi) // 2
+            mid_kwargs = make_indiv_kwargs(mid)
             if _eval_solver_meets_target(
-                make_indiv_kwargs(mid), paths, min_legacy_real, target_success_pct
+                mid_kwargs, paths_for(mid_kwargs), min_legacy_real, target_success_pct
             ):
                 hi = mid
             else:
                 lo = mid + 1
 
-        achieved = (
-            hi_pct
-            if lo == max_age
-            else _eval_solver_success_pct(make_indiv_kwargs(lo), paths, min_legacy_real)
-        )
+        if lo == max_age:
+            achieved = hi_pct
+        else:
+            lo_kwargs = make_indiv_kwargs(lo)
+            achieved = _eval_solver_success_pct(lo_kwargs, paths_for(lo_kwargs), min_legacy_real)
         indiv_results.append(("ok", lo, person["birth_year"] + lo, lo - planned_age, achieved))
 
     # Joint / Retire together
@@ -10573,24 +11006,28 @@ def _solve_earliest_and_current_cached(
                     cand_people[j]["retirement_age"] = cur_ages[j] + k
                 return {**base_kwargs, "people": cand_people}
 
-            hi_pct = _eval_solver_success_pct(make_joint_kwargs(max_k), paths, min_legacy_real)
+            hi_jkwargs = make_joint_kwargs(max_k)
+            hi_pct = _eval_solver_success_pct(hi_jkwargs, paths_for(hi_jkwargs), min_legacy_real)
             if hi_pct < target_success_pct:
                 joint_result = ("unreachable", None, None, hi_pct, [])
             else:
                 lo, hi = 0, max_k
                 while lo < hi:
                     mid = (lo + hi) // 2
+                    mid_jkwargs = make_joint_kwargs(mid)
                     if _eval_solver_meets_target(
-                        make_joint_kwargs(mid), paths, min_legacy_real, target_success_pct
+                        mid_jkwargs, paths_for(mid_jkwargs), min_legacy_real, target_success_pct
                     ):
                         hi = mid
                     else:
                         lo = mid + 1
-                achieved = (
-                    hi_pct
-                    if lo == max_k
-                    else _eval_solver_success_pct(make_joint_kwargs(lo), paths, min_legacy_real)
-                )
+                if lo == max_k:
+                    achieved = hi_pct
+                else:
+                    lo_jkwargs = make_joint_kwargs(lo)
+                    achieved = _eval_solver_success_pct(
+                        lo_jkwargs, paths_for(lo_jkwargs), min_legacy_real
+                    )
                 earliest_year = this_year + lo
                 joint_people = [
                     (
@@ -10658,6 +11095,7 @@ def get_retirement_solver(
             volatility_pct,
             float(min_legacy_real),
             target_success_pct,
+            bond_volatility_pct=household["bond_tent_bond_volatility_pct"],
         )
     )
 
@@ -10683,6 +11121,7 @@ def get_retirement_solver(
             volatility_pct,
             float(min_legacy_real),
             include_70=(target_success_pct == 70),
+            bond_volatility_pct=household["bond_tent_bond_volatility_pct"],
         )
 
         def _delta(monthly: Optional[float]) -> Optional[float]:
@@ -11049,16 +11488,24 @@ def _evaluate_scenario(
         household["capital_gains_tax_rate_pct"],
         household["heir_tax_rate_pct"],
     )
-    mc = (
-        run_monte_carlo(
+    if drawdown_configured:
+        scen_means, scen_vols = _mc_schedule_for_kwargs(
+            kwargs,
+            len(rows) - 1,
+            annual_return_pct,
+            household["return_volatility_pct"],
+            household["bond_tent_bond_volatility_pct"],
+        )
+        mc = run_monte_carlo(
             kwargs,
             years=len(rows) - 1,
             mean_return_pct=annual_return_pct,
             volatility_pct=household["return_volatility_pct"],
+            annual_means=scen_means,
+            annual_volatilities=scen_vols,
         )
-        if drawdown_configured
-        else None
-    )
+    else:
+        mc = None
     primary_name = base_people[0]["name"]
     age_90_row = next((r for r in rows if r["ages"].get(primary_name) == 90), None)
     mc_success = mc["success_pct"] if mc is not None else None
@@ -11558,6 +12005,12 @@ def promote_retirement_scenario(scenario_id: int, conn: sqlite3.Connection = Dep
         **{f: getattr(assumptions, f) for f in _HOUSEHOLD_FIELDS},
         "ltc_enabled": int(assumptions.ltc_enabled),
         "senior_bonus_deduction_enabled": int(assumptions.senior_bonus_deduction_enabled),
+        "bond_tent_enabled": int(assumptions.bond_tent_enabled),
+        "bond_tent_state_tax_exempt": int(
+            _bond_tent_is_state_tax_exempt(
+                assumptions.bond_tent_sleeve_type, assumptions.bond_tent_state_tax_exempt
+            )
+        ),
         "updated_at": updated_at,
     }
     cur = conn.execute(
@@ -11644,6 +12097,32 @@ def _validate_retirement(assumptions: RetirementAssumptionsIn) -> None:
         and not 1 <= assumptions.rental_income_end_age <= 120
     ):
         bad("rental_income_end_age must be 1–120")
+    if assumptions.bond_tent_sleeve_type not in BOND_TENT_SLEEVE_TYPES:
+        bad(f"bond_tent_sleeve_type must be one of {sorted(BOND_TENT_SLEEVE_TYPES)}")
+    if not 0 <= assumptions.bond_tent_years_before <= 20:
+        bad("bond_tent_years_before must be 0–20")
+    if not 0 <= assumptions.bond_tent_years_after <= 30:
+        bad("bond_tent_years_after must be 0–30")
+    if (
+        not math.isfinite(assumptions.bond_tent_peak_shift_pct)
+        or not 0.0 <= assumptions.bond_tent_peak_shift_pct <= 100.0
+    ):
+        bad("bond_tent_peak_shift_pct must be 0–100")
+    if (
+        not math.isfinite(assumptions.bond_tent_bond_return_pct)
+        or not -10.0 <= assumptions.bond_tent_bond_return_pct <= 20.0
+    ):
+        bad("bond_tent_bond_return_pct must be between -10 and 20")
+    if (
+        not math.isfinite(assumptions.bond_tent_tips_real_yield_pct)
+        or not -5.0 <= assumptions.bond_tent_tips_real_yield_pct <= 15.0
+    ):
+        bad("bond_tent_tips_real_yield_pct must be between -5 and 15")
+    if (
+        not math.isfinite(assumptions.bond_tent_bond_volatility_pct)
+        or not 0.0 <= assumptions.bond_tent_bond_volatility_pct <= 30.0
+    ):
+        bad("bond_tent_bond_volatility_pct must be 0–30")
 
 
 @app.post("/api/retirement", response_model=RetirementAssumptionsOut)
@@ -11687,6 +12166,12 @@ def create_retirement(
         **{f: getattr(assumptions, f) for f in _HOUSEHOLD_FIELDS},
         "ltc_enabled": int(assumptions.ltc_enabled),
         "senior_bonus_deduction_enabled": int(assumptions.senior_bonus_deduction_enabled),
+        "bond_tent_enabled": int(assumptions.bond_tent_enabled),
+        "bond_tent_state_tax_exempt": int(
+            _bond_tent_is_state_tax_exempt(
+                assumptions.bond_tent_sleeve_type, assumptions.bond_tent_state_tax_exempt
+            )
+        ),
         "updated_at": updated_at,
     }
     cur = conn.execute(
@@ -12101,6 +12586,15 @@ _PLAN_ASSUMPTION_FIELDS = (
     "ltc_duration_years",
     "taxable_dividend_yield_pct",
     "senior_bonus_deduction_enabled",
+    "bond_tent_enabled",
+    "bond_tent_sleeve_type",
+    "bond_tent_years_before",
+    "bond_tent_years_after",
+    "bond_tent_peak_shift_pct",
+    "bond_tent_bond_return_pct",
+    "bond_tent_tips_real_yield_pct",
+    "bond_tent_bond_volatility_pct",
+    "bond_tent_state_tax_exempt",
 )
 
 _PLAN_PERSON_FIELDS = (
