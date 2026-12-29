@@ -1281,6 +1281,9 @@
   .ret-ltc-group { margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
   .ret-ltc-toggle { display: inline-flex; align-items: center; gap: 0.55rem; min-height: 44px; font-weight: 600; cursor: pointer; }
   .ret-ltc-toggle input { width: auto; min-width: 20px; min-height: 20px; }
+  .ret-senior-bonus-group { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
+  .ret-senior-bonus-toggle { display: inline-flex; align-items: center; gap: 0.55rem; min-height: 44px; font-weight: 600; cursor: pointer; }
+  .ret-senior-bonus-toggle input { width: auto; min-width: 20px; min-height: 20px; }
   .ret-ltc-fields-dim { opacity: 0.65; }
   .ret-stress-ltc-card {
     margin-top: 0.9rem; padding: 0.85rem 1rem; border-radius: 10px;
@@ -3902,7 +3905,7 @@
           </div>
 
           <h3 style="margin:1rem 0 0.25rem;">Taxes</h3>
-          <p class="file-hint" style="margin-top:0;">Federal tax uses the 2026 brackets and standard deduction (joint while both are alive), indexed to inflation. Social Security counts 85% federally and isn't taxed by the state.</p>
+          <p class="file-hint" style="margin-top:0;">Federal tax uses 2026 brackets, standard deduction (joint while both are alive), and automatic 65+ additional deduction (indexed to inflation), plus automatic 3.8% NIIT ($250k MFJ / $200k Single, unindexed) and inflation-indexed 2026 Medicare Part B/D IRMAA surcharges (2-year MAGI lookback). Social Security counts 85% federally and isn't taxed by the state.</p>
           <div class="form-row">
             <div>
               <label for="ret-state-tax">State income tax rate (%)</label>
@@ -3928,6 +3931,17 @@
               <label for="ret-rsu-tax">Tax withheld when stock units vest (%)</label>
               <input type="number" id="ret-rsu-tax" step="0.1" value="40" required>
             </div>
+            <div>
+              <label for="ret-dividend-yield">Taxable dividend yield (%/yr, 0 = off)</label>
+              <input type="number" id="ret-dividend-yield" step="0.1" min="0" max="20" value="1.5" required>
+            </div>
+          </div>
+          <div class="ret-senior-bonus-group">
+            <label class="ret-senior-bonus-toggle" for="ret-senior-bonus">
+              <input type="checkbox" id="ret-senior-bonus">
+              <span>Include temporary 2025–2028 $6,000 senior bonus deduction (age 65+)</span>
+            </label>
+            <p class="file-hint" style="margin-top:0.25rem;">Adds up to $6,000 per spouse age 65+ for tax years 2025–2028 (phasing out at 6% above $150k MFJ / $75k Single MAGI, sunsetting after 2028). Permanent 65+ additional standard deduction ($1,650 MFJ / $2,050 Single per person, indexed) always applies automatically.</p>
           </div>
 
           <h3 style="margin:1rem 0 0.25rem;">Roth conversions</h3>
@@ -12187,6 +12201,7 @@
         document.getElementById('ret-ltc-enabled').checked = Boolean(data.ltc_enabled);
         document.getElementById('ret-ltc-annual-cost').value = data.ltc_annual_cost ?? 85000;
         document.getElementById('ret-ltc-duration-years').value = data.ltc_duration_years ?? 2;
+        document.getElementById('ret-senior-bonus').checked = Boolean(data.senior_bonus_deduction_enabled);
         updateLtcInputs();
         renderRetirementRentalPanel(retRentalSummary || data.rental_income_summary, data);
         renderRetirementProjection(data);
@@ -12194,6 +12209,8 @@
         loadRetirementStressTests();
         loadRetirementScenarios();
       } else {
+        document.getElementById('ret-dividend-yield').value = 1.5;
+        document.getElementById('ret-senior-bonus').checked = false;
         document.getElementById('ret-ltc-enabled').checked = false;
         document.getElementById('ret-ltc-annual-cost').value = 85000;
         document.getElementById('ret-ltc-duration-years').value = 2;
@@ -12228,6 +12245,7 @@
     ['ret-cost-basis', 'taxable_cost_basis_pct'],
     ['ret-conv-amount', 'roth_conversion_annual'],
     ['ret-rsu-tax', 'rsu_vest_tax_rate_pct'],
+    ['ret-dividend-yield', 'taxable_dividend_yield_pct'],
     ['ret-guardrail-cut', 'guardrail_cut_pct'],
     ['ret-guardrail-trigger', 'guardrail_trigger_pct'],
   ];
@@ -12886,11 +12904,13 @@
     const hasRentalIncome = allRows.some(r => (r.rental_income || 0) > 0);
     const hasLifeEventInflows = allRows.some(r => (r.life_event_inflow || 0) > 0);
     const has529Withdrawals = allRows.some(r => (r.withdrawal_529 || 0) > 0);
+    const hasDividends = allRows.some(r => (r.dividend_income || 0) > 0);
     const datasets = [
       spendableBar('Social Security', '#64d2ff', r => r.ss_income),
       ...(hasRentalIncome ? [spendableBar('Net rental income', '#ffd60a', r => r.rental_income || 0)] : []),
       ...(hasLifeEventInflows ? [spendableBar('Life event inflows', '#30d158', r => r.life_event_inflow || 0)] : []),
       ...(has529Withdrawals ? [spendableBar('529 withdrawals', '#5e5ce6', r => r.withdrawal_529 || 0)] : []),
+      ...(hasDividends ? [spendableBar('Taxable dividends', '#5ac8fa', r => r.dividend_income || 0)] : []),
       spendableBar('Other income / RSUs', '#1abc9c', r => r.other_income + r.rsu_vest_after_tax),
       spendableBar('RMDs', '#9b59b6', r => r.rmd),
       spendableBar('Taxable withdrawals', '#3498db', r => r.withdrawal_taxable),
@@ -12992,6 +13012,7 @@
                     ['Net rental income', r.rental_income || 0],
                     ['Life event inflows', r.life_event_inflow || 0],
                     ['529 withdrawals', r.withdrawal_529 || 0],
+                    ['Taxable dividends', r.dividend_income || 0],
                     ['Other income', r.other_income],
                     ['RSUs (after tax)', r.rsu_vest_after_tax],
                     ['RMDs', r.rmd],
@@ -13023,6 +13044,21 @@
                     const bracket = r.phase === 'drawdown' && r.federal_marginal_rate > 0
                       ? ` (${r.federal_marginal_rate}% bracket)` : '';
                     lines.push(`  Taxes: ${fmt0(r.taxes * s)}${bracket}`);
+                    if ((r.capital_gains_tax || 0) * s >= 0.5) {
+                      lines.push(`    Capital gains: ${fmt0(r.capital_gains_tax * s)}`);
+                    }
+                    if ((r.dividend_tax || 0) * s >= 0.5) {
+                      lines.push(`    Dividend tax: ${fmt0(r.dividend_tax * s)}`);
+                    }
+                    if ((r.niit_tax || 0) * s >= 0.5) {
+                      lines.push(`    NIIT (3.8%): ${fmt0(r.niit_tax * s)}`);
+                    }
+                    if ((r.irmaa_surcharge || 0) * s >= 0.5) {
+                      lines.push(`    Medicare IRMAA: ${fmt0(r.irmaa_surcharge * s)}`);
+                    }
+                  }
+                  if ((r.senior_deduction || 0) * s >= 0.5) {
+                    lines.push(`  65+ deduction: ${fmt0(r.senior_deduction * s)}`);
                   }
                   if (r.penalties * s >= 0.5) lines.push(`  Penalties: ${fmt0(r.penalties * s)}`);
                   if (r.shortfall > 0) {
@@ -13110,6 +13146,8 @@
         diff(s.after_tax_wealth_at_plan_end_real, w.after_tax_wealth_at_plan_end_real, true)],
       ['Lifetime taxes and penalties', money(s.lifetime_taxes_real), money(w.lifetime_taxes_real),
         diff(s.lifetime_taxes_real, w.lifetime_taxes_real, false)],
+      ['Lifetime IRMAA surcharges', money(s.lifetime_irmaa_real || 0), money(w.lifetime_irmaa_real || 0),
+        diff(s.lifetime_irmaa_real || 0, w.lifetime_irmaa_real || 0, false)],
       ['Largest yearly RMD', money(s.peak_rmd_real), money(w.peak_rmd_real), diff(s.peak_rmd_real, w.peak_rmd_real, false)],
       ['Total RMDs', money(s.total_rmds_real), money(w.total_rmds_real), diff(s.total_rmds_real, w.total_rmds_real, false)],
       ['Total converted to Roth', money(s.total_roth_conversions_real), money(0), ''],
@@ -13217,6 +13255,16 @@
         `<div><button type="button" class="btn secondary ret-quick-btn" onclick="applyDefaultMedicareBaseline()">Apply $500/mo Medicare baseline</button></div>`
       );
     }
+    if ((data.summary.irmaa_cliff_years || 0) > 0) {
+      const n = data.summary.irmaa_cliff_years;
+      const firstRow = (data.projection || []).find(r => (r.flags || []).some(f => f.startsWith('IRMAA cliff')));
+      const firstYear = firstRow ? firstRow.year : '';
+      warnings.push(
+        `IRMAA cliff crossed in ${n} ${n === 1 ? 'year' : 'years'} (first in ${firstYear}; ` +
+        `lifetime Medicare IRMAA surcharges ${fmt0(data.summary.lifetime_irmaa_real || 0)} in today's $). ` +
+        `Consider lowering Roth conversion targets or timing withdrawals around IRMAA brackets.`
+      );
+    }
     if (!data.people.some(p => p.ss_claim_age && p.ss_monthly_benefit)) warnings.push(
       'No Social Security entered — add each person\'s estimate from their ssa.gov statement.');
     document.getElementById('ret-warnings').innerHTML =
@@ -13227,6 +13275,20 @@
     // Compact amounts so all columns fit; hover shows the exact figure.
     const compact = v => formatCompactMoney(v, 'USD');
     const cell = v => v ? `<span title="${fmt0(v)}">${compact(v)}</span>` : '<span style="color:var(--muted);">—</span>';
+    const taxCell = p => {
+      const total = (p.taxes || 0) + (p.penalties || 0);
+      if (!total) return '<span style="color:var(--muted);">—</span>';
+      const parts = [];
+      if (p.capital_gains_tax) parts.push(`Cap gains: ${fmt0(p.capital_gains_tax)}`);
+      if (p.dividend_tax) parts.push(`Dividend tax: ${fmt0(p.dividend_tax)}`);
+      if (p.niit_tax) parts.push(`NIIT: ${fmt0(p.niit_tax)}`);
+      if (p.irmaa_surcharge) parts.push(`IRMAA: ${fmt0(p.irmaa_surcharge)}`);
+      if (p.penalties) parts.push(`Penalties: ${fmt0(p.penalties)}`);
+      if (p.magi) parts.push(`MAGI: ${fmt0(p.magi)}`);
+      if (p.senior_deduction) parts.push(`65+ ded: ${fmt0(p.senior_deduction)}`);
+      const title = parts.length ? `${fmt0(total)} (${parts.join('; ')})` : fmt0(total);
+      return `<span title="${escapeHtml(title)}">${compact(total)}</span>`;
+    };
     const healthCell = p => {
       if (!p.healthcare) return '<span style="color:var(--muted);">—</span>';
       const parts = [];
@@ -13246,6 +13308,7 @@
         : f.startsWith('RSUs vest') ? `<span style="color:var(--muted);">RSUs vest ${compact(p.rsu_vest)}</span>`
         : f.startsWith('Guardrail') ? `<span style="color:#f39c12;">${f.replace('Guardrail: spending cut', 'Guardrail -')}</span>`
         : f.startsWith('LTC:') ? `<span style="color:#ff9f0a;">${escapeHtml(f)}</span>`
+        : f.startsWith('IRMAA cliff') ? `<span style="color:#ff9f0a;">⚠️ ${escapeHtml(f)}</span>`
         : `<span style="color:var(--bad);">${f.replace(': 10% early-withdrawal penalty', ': 10% penalty')}</span>`;
       const flagNotes = p.flags.map(note);
       const leNotes = (p.life_events || []).map(ev => {
@@ -13260,7 +13323,7 @@
         <td>${p.year}</td><td>${rowAges(data, p).join('/')}</td>
         <td>${cell(p.living_spending)}</td><td>${healthCell(p)}</td><td>${cell(p.ss_income + p.other_income)}</td><td>${cell(p.rental_income)}</td><td>${cell(p.rmd)}</td>
         <td>${cell(p.roth_conversion)}</td><td>${cell(p.withdrawal_taxable)}</td><td>${cell(p.withdrawal_pretax)}</td><td>${cell(p.withdrawal_roth)}</td>
-        <td>${cell(p.taxes + p.penalties)}</td><td>${p.phase === 'drawdown' ? `${p.federal_marginal_rate}%` : cell(0)}</td><td>${cell(p.balance_real)}</td>
+        <td>${taxCell(p)}</td><td>${p.phase === 'drawdown' ? `${p.federal_marginal_rate}%` : cell(0)}</td><td>${cell(p.balance_real)}</td>
         <td>${notes}</td></tr>`;
     }).join('');
   }
@@ -14585,6 +14648,7 @@
       ltc_enabled: Boolean(document.getElementById('ret-ltc-enabled').checked),
       ltc_annual_cost: num('ret-ltc-annual-cost'),
       ltc_duration_years: parseInt(document.getElementById('ret-ltc-duration-years').value),
+      senior_bonus_deduction_enabled: Boolean(document.getElementById('ret-senior-bonus').checked),
       people: readPeopleForm(),
     };
     if (!retirementHasLinkedAccounts) payload.current_balance = num('ret-balance');
@@ -14592,7 +14656,7 @@
     const optional = ['people', 'retirement_spending_monthly', 'roth_conversion_stop_age',
       'roth_conversion_strategy', 'withdrawal_order', 'spending_pattern',
       'include_rental_income', 'rental_income_source', 'rental_income_growth_pct',
-      'rental_income_end_age', 'ltc_enabled'];
+      'rental_income_end_age', 'ltc_enabled', 'senior_bonus_deduction_enabled'];
     const scalars = Object.entries(payload).filter(([k]) => !optional.includes(k));
     const badPerson = payload.people.find(p => p.retirement_age == null);
     if (scalars.some(([, v]) => isNaN(v)) || !payload.people.length || badPerson) {
@@ -15343,6 +15407,8 @@
         ['Capital gains tax rate', reportPct(a.capital_gains_tax_rate_pct, 1)],
         ['Taxable brokerage cost basis', reportPct(a.taxable_cost_basis_pct, 1)],
         ['RSU vest tax withholding rate', reportPct(a.rsu_vest_tax_rate_pct, 1)],
+        ['Taxable dividend yield', reportPct(a.taxable_dividend_yield_pct, 1)],
+        ['2025–2028 senior bonus deduction', a.senior_bonus_deduction_enabled ? 'Included ($6,000/person 65+)' : 'Off'],
         ['Roth conversion strategy', ROTH_CONV_LABELS[a.roth_conversion_strategy] || String(a.roth_conversion_strategy || '—')],
         ['Roth conversion target bracket', reportPct(a.roth_conversion_bracket_pct, 0)],
         ['Roth conversion annual amount (today\'s $)', reportMoneyWhole(a.roth_conversion_annual)],

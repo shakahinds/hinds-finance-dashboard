@@ -124,7 +124,9 @@ def test_compute_projection_annual_inflations_at_or_after_tax_base_year():
         assert abs(row["total_spendable_income_real"] - row["total_spendable_income"] / t) <= 0.02
         assert abs(row["total_outflow_real"] - row["total_outflow"] / t) <= 0.02
         expected_income = row["rmd"] + row["other_income"] + SS_TAXABLE_SHARE * row["ss_income"]
-        expected_tax = federal_tax(expected_income, "single", cum[i])
+        expected_tax = federal_tax(
+            expected_income, "single", cum[i], extra_deduction=row["senior_deduction"]
+        )
         assert abs(row["taxes"] - expected_tax) <= 0.02
 
 
@@ -154,7 +156,9 @@ def test_compute_projection_annual_inflations_crossing_tax_base_year():
     for i, row in enumerate(full_rows[1:], start=1):
         expected_scale = 1.0 if this_year + i <= TAX_BASE_YEAR else cum[i] / cum[base_idx]
         expected_income = row["rmd"] + row["other_income"] + SS_TAXABLE_SHARE * row["ss_income"]
-        expected_tax = federal_tax(expected_income, "single", expected_scale)
+        expected_tax = federal_tax(
+            expected_income, "single", expected_scale, extra_deduction=row["senior_deduction"]
+        )
         assert abs(row["taxes"] - expected_tax) <= 0.02
         assert abs(row["balance_real"] - row["balance"] / cum[i]) <= 0.01
 

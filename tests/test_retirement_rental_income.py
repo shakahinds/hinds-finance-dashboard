@@ -105,6 +105,7 @@ def test_rental_surplus_reinvests_in_taxable_and_high_inflation_tracks_growth() 
         taxable_cost_basis_pct=100.0,
         rental_income_annual=20_000.0,
         rental_taxable_pct=0.0,
+        taxable_dividend_yield_pct=0.0,
     )
     assert rows[1]["rental_income"] == pytest.approx(20_000.0)
     assert rows[1]["withdrawal_taxable"] == pytest.approx(0.0)
