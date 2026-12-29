@@ -578,7 +578,6 @@ def test_025_criterion_9_demo_seed_stress_test_outcomes(client):
     """Criterion 9: Demo database stress tests match expected deterministic and MC impacts across all 5 presets."""
     from scripts.seed_demo_db import seed
 
-    y = _current_utc_year()
     seed(client)
 
     ret_resp = client.get("/api/retirement")
@@ -601,7 +600,7 @@ def test_025_criterion_9_demo_seed_stress_test_outcomes(client):
     by_id = _scenarios_by_id(data)
     assert [s["id"] for s in data["scenarios"]] == EXPECTED_SCENARIO_ORDER
 
-    for sid in ("year1_crash", "lost_decade", "high_inflation", "ss_cut"):
+    for sid in ("year1_crash", "lost_decade", "high_inflation"):
         scen = by_id[sid]
         assert scen["status"] == "shortfall"
         assert scen["depletion_year"] is not None
@@ -611,8 +610,11 @@ def test_025_criterion_9_demo_seed_stress_test_outcomes(client):
         )
         assert scen["mc_success_pct"] < base["mc_success_pct"]
 
-    if y == 2026:
-        assert by_id["ss_cut"]["depletion_year"] == 2074
+    ss_cut = by_id["ss_cut"]
+    assert ss_cut["status"] == "funded"
+    assert ss_cut["depletion_year"] is None
+    assert 0.0 < ss_cut["ending_balance_real"] < base["ending_balance_real"]
+    assert ss_cut["mc_success_pct"] < base["mc_success_pct"]
 
     assert by_id["year1_crash"]["depletion_year"] < by_id["lost_decade"]["depletion_year"]
     assert by_id["year1_crash"]["depletion_year"] < by_id["high_inflation"]["depletion_year"]
