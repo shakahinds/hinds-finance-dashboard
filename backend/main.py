@@ -2210,6 +2210,10 @@ def compute_projection(
     c_tax_list = [p["contrib_taxable_monthly"] for p in people]
     div_yield = taxable_dividend_yield_pct / 100.0
     if mc_only and mc_outcome_only:
+        if years == 0:
+            _pt_init = pretax[0] + pretax[1] if n == 2 else sum(pretax)
+            _rt_init = roth[0] + roth[1] if n == 2 else sum(roth)
+            return [(this_year, round(_pt_init + _rt_init + taxable, 2), False)]
         rows: list = []
     elif mc_only:
         _pt_init = pretax[0] + pretax[1] if n == 2 else sum(pretax)
