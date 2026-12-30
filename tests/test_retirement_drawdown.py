@@ -869,3 +869,131 @@ def test_life_event_magi_nii_and_prog_event_tax_reconciliation(client):
     # Only the $50k capital gains inflow is NII; excess over $200k Single is $30k
     assert row1["niit_tax"] == pytest.approx(0.038 * 30_000.0, abs=0.02)
     assert row1["ordinary_income"] == pytest.approx(0.0, abs=0.02)
+
+
+def test_migrate_retirement_bond_tent_columns_idempotent():
+    import sqlite3
+
+    from backend.database import _migrate_retirement_bond_tent_columns
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        """
+        CREATE TABLE retirement_assumptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            current_balance REAL NOT NULL
+        )
+        """
+    )
+    conn.execute("INSERT INTO retirement_assumptions (current_balance) VALUES (123456.0)")
+
+    _migrate_retirement_bond_tent_columns(conn)
+    _migrate_retirement_bond_tent_columns(conn)  # idempotent
+
+    row = dict(conn.execute("SELECT * FROM retirement_assumptions").fetchone())
+    assert row["current_balance"] == 123456.0
+    assert row["bond_tent_enabled"] == 0
+    assert row["bond_tent_sleeve_type"] == "treasury_ladder"
+    assert row["bond_tent_years_before"] == 5
+    assert row["bond_tent_years_after"] == 10
+    assert row["bond_tent_peak_shift_pct"] == 40.0
+    assert row["bond_tent_bond_return_pct"] == 4.0
+    assert row["bond_tent_tips_real_yield_pct"] == 2.0
+    assert row["bond_tent_bond_volatility_pct"] == 2.0
+    assert row["bond_tent_state_tax_exempt"] == 1
+    conn.close()
+
+
+def test_bond_tent_helpers_and_schedule_edge_cases():
+    import math
+
+    from backend.main import (
+        _bond_tent_is_state_tax_exempt,
+        bond_tent_peak_year,
+        bond_tent_schedule,
+    )
+
+    # State-tax exemption normalization by sleeve type
+    assert _bond_tent_is_state_tax_exempt("treasury_ladder", False) is True
+    assert _bond_tent_is_state_tax_exempt("tips_ladder", False) is True
+    assert _bond_tent_is_state_tax_exempt("intermediate_bond", True) is False
+    assert _bond_tent_is_state_tax_exempt("cd_money_market", True) is False
+    assert _bond_tent_is_state_tax_exempt("custom", True) is True
+    assert _bond_tent_is_state_tax_exempt("custom", False) is False
+
+    # Peak year uses the latest retiring person + 1 (Year 1 when all retired)
+    people = [
+        {"birth_year": 1970, "retirement_age": 60},  # retires end of 2030
+        {"birth_year": 1972, "retirement_age": 60},  # retires end of 2032 -> peak 2033
+    ]
+    assert bond_tent_peak_year(people) == 2033
+
+    # Disabled schedule keeps base return/vol and zero shift
+    peak, shifts, means, vols, eff_rets = bond_tent_schedule(
+        [{"birth_year": 1970, "retirement_age": 60}],  # peak 2031
+        this_year=2028,
+        years=4,
+        enabled=False,
+        sleeve_type="treasury_ladder",
+        years_before=2,
+        years_after=2,
+        peak_shift_pct=50.0,
+        base_return_pct=7.0,
+        base_volatility_pct=15.0,
+        bond_return_pct=4.0,
+        bond_volatility_pct=2.0,
+    )
+    assert peak == 2031
+    assert shifts == [0.0, 0.0, 0.0, 0.0]
+    assert means == [7.0, 7.0, 7.0, 7.0]
+    assert vols == [15.0, 15.0, 15.0, 15.0]
+    assert eff_rets == [4.0, 4.0, 4.0, 4.0]
+
+    # TIPS ladder with annual_inflations shorter than years (falls back to inflation_pct),
+    # years_before=0, years_after=0, out-of-window negative/positive d, and non-zero vol
+    peak, shifts, means, vols, eff_rets = bond_tent_schedule(
+        [{"birth_year": 1970, "retirement_age": 60}],  # peak 2031
+        this_year=2028,
+        years=5,  # years 2029..2033 -> d = [-2, -1, 0, +1, +2]
+        enabled=True,
+        sleeve_type="tips_ladder",
+        years_before=0,
+        years_after=0,
+        peak_shift_pct=40.0,
+        base_return_pct=8.0,
+        base_volatility_pct=10.0,
+        bond_return_pct=4.0,
+        tips_real_yield_pct=2.0,
+        bond_volatility_pct=4.0,
+        inflation_pct=2.5,
+        annual_inflations=[3.0, 4.0, 5.0],
+    )
+    assert peak == 2031
+    assert shifts == [0.0, 0.0, 40.0, 0.0, 0.0]
+    assert eff_rets == [5.0, 6.0, 7.0, 4.5, 4.5]
+    assert means[2] == pytest.approx(0.6 * 8.0 + 0.4 * 7.0)
+    assert vols[2] == pytest.approx(math.hypot(0.6 * 10.0, 0.4 * 4.0))
+    assert vols[0] == pytest.approx(10.0)
+    assert vols[4] == pytest.approx(10.0)
+
+    # Zero baseline volatility stays strictly 0.0 even at peak, with ramp-in/out window
+    peak, shifts, means, vols, eff_rets = bond_tent_schedule(
+        [{"birth_year": 1970, "retirement_age": 60}],  # peak 2031
+        this_year=2027,
+        years=7,  # years 2028..2034 -> d = [-3, -2, -1, 0, +1, +2, +3]
+        enabled=True,
+        sleeve_type="treasury_ladder",
+        years_before=2,
+        years_after=2,
+        peak_shift_pct=50.0,
+        base_return_pct=10.0,
+        base_volatility_pct=0.0,
+        bond_return_pct=4.0,
+        bond_volatility_pct=5.0,
+    )
+    assert peak == 2031
+    assert shifts == [0.0, 0.0, 25.0, 50.0, 25.0, 0.0, 0.0]
+    assert means == [10.0, 10.0, 8.5, 7.0, 8.5, 10.0, 10.0]
+    assert vols == [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    assert eff_rets == [4.0] * 7

@@ -1285,6 +1285,17 @@
   .ret-senior-bonus-toggle { display: inline-flex; align-items: center; gap: 0.55rem; min-height: 44px; font-weight: 600; cursor: pointer; }
   .ret-senior-bonus-toggle input { width: auto; min-width: 20px; min-height: 20px; }
   .ret-ltc-fields-dim { opacity: 0.65; }
+  .ret-bond-tent-group { margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
+  .ret-bond-tent-toggle { display: inline-flex; align-items: center; gap: 0.55rem; min-height: 44px; font-weight: 600; cursor: pointer; }
+  .ret-bond-tent-toggle input { width: auto; min-width: 20px; min-height: 20px; }
+  .ret-bond-tent-subtoggle { display: inline-flex; align-items: center; gap: 0.55rem; min-height: 44px; font-weight: 500; cursor: pointer; margin-top: 0.25rem; }
+  .ret-bond-tent-subtoggle input { width: auto; min-width: 20px; min-height: 20px; }
+  .ret-bond-tent-fields-dim { opacity: 0.65; }
+  .ret-bond-tent-table td, .ret-bond-tent-table th { font-variant-numeric: tabular-nums; }
+  @media (max-width: 700px) {
+    .ret-bond-tent-group select,
+    .ret-bond-tent-group input[type="number"] { min-height: 44px; font-size: 16px; }
+  }
   .ret-stress-ltc-card {
     margin-top: 0.9rem; padding: 0.85rem 1rem; border-radius: 10px;
     border: 1px solid var(--border); background: var(--bg);
@@ -3876,10 +3887,65 @@
               <input type="number" id="ret-volatility" step="0.1" value="12" required>
             </div>
           </div>
+          <div class="ret-bond-tent-group">
+            <label class="ret-bond-tent-toggle" for="ret-bond-tent-enabled">
+              <input type="checkbox" id="ret-bond-tent-enabled" onchange="updateBondTentInputs()">
+              <span>Use a bond tent around retirement</span>
+            </label>
+            <div class="ret-bond-tent-fields-dim" id="ret-bond-tent-fields-wrap">
+              <div class="form-row">
+                <div>
+                  <label for="ret-bond-tent-sleeve-type">Fixed-income sleeve</label>
+                  <select id="ret-bond-tent-sleeve-type" onchange="onBondTentSleeveTypeChange()">
+                    <option value="treasury_ladder" selected>Short-term Treasury ladder (state-tax exempt)</option>
+                    <option value="tips_ladder">TIPS ladder (inflation-linked, state-tax exempt)</option>
+                    <option value="intermediate_bond">Intermediate / total bond fund</option>
+                    <option value="cd_money_market">CD ladder / money market</option>
+                    <option value="custom">Custom fixed-income sleeve</option>
+                  </select>
+                </div>
+                <div id="ret-bond-tent-state-exempt-wrap" style="display:flex; align-items:flex-end;">
+                  <label class="ret-bond-tent-subtoggle" for="ret-bond-tent-state-exempt">
+                    <input type="checkbox" id="ret-bond-tent-state-exempt" checked disabled>
+                    <span>State/local tax-exempt interest (taxable brokerage)</span>
+                  </label>
+                </div>
+              </div>
+              <div class="form-row">
+                <div>
+                  <label for="ret-bond-tent-peak-shift">Peak shift toward bonds at retirement (%)</label>
+                  <input type="number" id="ret-bond-tent-peak-shift" min="0" max="100" step="1" value="40">
+                </div>
+                <div>
+                  <label for="ret-bond-tent-years-before">Ramp-in years before retirement</label>
+                  <input type="number" id="ret-bond-tent-years-before" min="0" max="20" step="1" value="5">
+                </div>
+                <div>
+                  <label for="ret-bond-tent-years-after">Glide-back years after retirement</label>
+                  <input type="number" id="ret-bond-tent-years-after" min="0" max="30" step="1" value="10">
+                </div>
+              </div>
+              <div class="form-row">
+                <div id="ret-bond-tent-bond-return-wrap">
+                  <label for="ret-bond-tent-bond-return">Bond sleeve expected return (%/yr)</label>
+                  <input type="number" id="ret-bond-tent-bond-return" min="-10" max="20" step="0.1" value="4">
+                </div>
+                <div id="ret-bond-tent-tips-real-yield-wrap" style="display:none;">
+                  <label for="ret-bond-tent-tips-real-yield">TIPS real yield above inflation (%/yr)</label>
+                  <input type="number" id="ret-bond-tent-tips-real-yield" min="-5" max="15" step="0.1" value="2" oninput="updateBondTentHint()">
+                </div>
+                <div>
+                  <label for="ret-bond-tent-bond-vol">Bond sleeve volatility (% std. dev.)</label>
+                  <input type="number" id="ret-bond-tent-bond-vol" min="0" max="30" step="0.1" value="2">
+                </div>
+              </div>
+            </div>
+            <p class="file-hint" id="ret-bond-tent-hint" style="margin-top:0.25rem;"></p>
+          </div>
           <div class="form-row">
             <div>
               <label for="ret-inflation">Inflation (%)</label>
-              <input type="number" id="ret-inflation" step="0.1" value="2.5" required>
+              <input type="number" id="ret-inflation" step="0.1" value="2.5" required oninput="updateBondTentHint()">
             </div>
             <div>
               <label for="ret-health-inflation">Healthcare inflation (%/yr)</label>
@@ -4099,6 +4165,19 @@
         <p class="file-hint">All amounts in today's dollars. After-tax wealth counts leftover pre-tax money at the heirs' rate and unrealized brokerage gains at the capital gains rate.</p>
       </div>
 
+      <div class="card" id="ret-bond-tent-card" style="display:none;">
+        <h2>🛡️ Bond tent: with vs. without</h2>
+        <p id="ret-bond-tent-verdict" style="margin-top:0;"></p>
+        <div style="overflow-x:auto;">
+          <table class="ret-compare-table ret-bond-tent-table">
+            <thead><tr><th></th><th>With bond tent</th><th>Without bond tent</th><th>Difference</th></tr></thead>
+            <tbody id="ret-bond-tent-tbody"></tbody>
+          </table>
+        </div>
+        <div class="chart-scroll-wrap" style="margin-top:1rem;"><div class="chart-scroll-inner chart-scroll-wide-sm"><canvas id="retirement-bond-tent-chart" height="150"></canvas></div></div>
+        <p class="file-hint">All amounts in today's dollars. Bond shift glides linearly up to peak in Year 1 of household retirement and back down afterward.</p>
+      </div>
+
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
           <h2 style="margin:0;">📈 Projection</h2>
@@ -4201,7 +4280,7 @@
         <div id="ret-scen-confirm-bar" class="ret-scen-confirm-bar" hidden>
           <span id="ret-scen-confirm-text"></span>
           <div class="ret-scen-confirm-actions">
-            <button type="button" class="btn btn-primary" id="ret-scen-confirm-btn" onclick="executeScenarioConfirm()">Confirm</button>
+            <button type="button" class="btn btn-primary" id="ret-scen-confirm-btn" onclick="confirmScenarioAction()">Confirm</button>
             <button type="button" class="btn btn-secondary" onclick="closeScenarioConfirm()">Cancel</button>
           </div>
         </div>
@@ -12203,6 +12282,7 @@
         document.getElementById('ret-ltc-duration-years').value = data.ltc_duration_years ?? 2;
         document.getElementById('ret-senior-bonus').checked = Boolean(data.senior_bonus_deduction_enabled);
         updateLtcInputs();
+        applyBondTentToForm(data);
         renderRetirementRentalPanel(retRentalSummary || data.rental_income_summary, data);
         renderRetirementProjection(data);
         loadRetirementSolver();
@@ -12215,6 +12295,8 @@
         document.getElementById('ret-ltc-annual-cost').value = 85000;
         document.getElementById('ret-ltc-duration-years').value = 2;
         updateLtcInputs();
+        applyBondTentToForm(null);
+        renderBondTentComparison(null);
         document.getElementById('ret-lifetime-healthcare').textContent = '—';
         document.getElementById('ret-lifetime-healthcare-sub').textContent = '';
         renderRetirementRentalPanel(retRentalSummary, null);
@@ -12260,6 +12342,140 @@
   function updateLtcInputs() {
     const enabled = Boolean(document.getElementById('ret-ltc-enabled').checked);
     document.getElementById('ret-ltc-fields-wrap').classList.toggle('ret-ltc-fields-dim', !enabled);
+  }
+
+  const BOND_TENT_SLEEVE_PRESETS = {
+    treasury_ladder: { label: 'Short-term Treasury ladder', bond_return: 4.0, vol: 2.0, state_exempt: true },
+    tips_ladder: { label: 'TIPS ladder', tips_real_yield: 2.0, vol: 4.0, state_exempt: true },
+    intermediate_bond: { label: 'Intermediate / total bond fund', bond_return: 4.5, vol: 5.5, state_exempt: false },
+    cd_money_market: { label: 'CD ladder / money market', bond_return: 3.8, vol: 1.0, state_exempt: false },
+    custom: { label: 'Custom fixed-income sleeve', state_exempt: false },
+  };
+
+  function updateBondTentInputs() {
+    const el = document.getElementById('ret-bond-tent-enabled');
+    const wrap = document.getElementById('ret-bond-tent-fields-wrap');
+    if (el && wrap) wrap.classList.toggle('ret-bond-tent-fields-dim', !el.checked);
+    updateBondTentHint();
+  }
+
+  function updateBondTentHint() {
+    const hintEl = document.getElementById('ret-bond-tent-hint');
+    const sleeveEl = document.getElementById('ret-bond-tent-sleeve-type');
+    if (!hintEl || !sleeveEl) return;
+    const sleeve = sleeveEl.value || 'treasury_ladder';
+    const infl = parseFloat(document.getElementById('ret-inflation')?.value);
+    const realYield = parseFloat(document.getElementById('ret-bond-tent-tips-real-yield')?.value);
+    const inflVal = Number.isFinite(infl) ? infl : 2.5;
+    const realVal = Number.isFinite(realYield) ? realYield : 2.0;
+    const effNominal = inflVal + realVal;
+    let sleeveNote = '';
+    if (sleeve === 'treasury_ladder') {
+      sleeveNote = 'U.S. Treasury interest in the taxable brokerage bucket is exempt from state/local income tax; federal ordinary tax and 3.8% NIIT still apply.';
+    } else if (sleeve === 'tips_ladder') {
+      sleeveNote = `TIPS track inflation: ${inflVal.toFixed(1)}% plan inflation + ${realVal.toFixed(1)}% real yield = ${effNominal.toFixed(1)}% effective nominal return. Interest is exempt from state/local income tax; federal ordinary tax and 3.8% NIIT still apply.`;
+    } else if (sleeve === 'intermediate_bond') {
+      sleeveNote = 'Intermediate/total bond fund interest in the taxable brokerage bucket is subject to federal ordinary tax, state income tax, and 3.8% NIIT.';
+    } else if (sleeve === 'cd_money_market') {
+      sleeveNote = 'CD and money market interest in the taxable brokerage bucket is subject to federal ordinary tax, state income tax, and 3.8% NIIT.';
+    } else {
+      const isExempt = Boolean(document.getElementById('ret-bond-tent-state-exempt')?.checked);
+      sleeveNote = isExempt
+        ? 'Custom sleeve marked state/local tax-exempt for taxable-brokerage interest; federal ordinary tax and 3.8% NIIT still apply.'
+        : 'Custom sleeve taxed at federal ordinary and state income tax rates on taxable-brokerage interest, plus 3.8% NIIT.';
+    }
+    hintEl.textContent = `Gradually shifts a share of the portfolio into the fixed-income sleeve before retirement, peaks in Year 1 when everyone is retired, and glides linearly back afterward. ${sleeveNote}`;
+  }
+
+  function syncBondTentSleeveControls(sleeve, applyPreset, customExempt) {
+    const isTips = sleeve === 'tips_ladder';
+    const retWrap = document.getElementById('ret-bond-tent-bond-return-wrap');
+    const tipsWrap = document.getElementById('ret-bond-tent-tips-real-yield-wrap');
+    if (retWrap) retWrap.style.display = isTips ? 'none' : '';
+    if (tipsWrap) tipsWrap.style.display = isTips ? '' : 'none';
+    const exemptEl = document.getElementById('ret-bond-tent-state-exempt');
+    const preset = BOND_TENT_SLEEVE_PRESETS[sleeve] || BOND_TENT_SLEEVE_PRESETS.treasury_ladder;
+    if (sleeve === 'custom') {
+      if (exemptEl) {
+        exemptEl.disabled = false;
+        if (customExempt !== undefined) exemptEl.checked = Boolean(customExempt);
+      }
+    } else {
+      if (exemptEl) {
+        exemptEl.checked = Boolean(preset.state_exempt);
+        exemptEl.disabled = true;
+      }
+      if (applyPreset) {
+        if (isTips && preset.tips_real_yield != null) {
+          document.getElementById('ret-bond-tent-tips-real-yield').value = preset.tips_real_yield;
+        } else if (!isTips && preset.bond_return != null) {
+          document.getElementById('ret-bond-tent-bond-return').value = preset.bond_return;
+        }
+        if (preset.vol != null) {
+          document.getElementById('ret-bond-tent-bond-vol').value = preset.vol;
+        }
+      }
+    }
+    updateBondTentHint();
+  }
+
+  function onBondTentSleeveTypeChange() {
+    const sleeveEl = document.getElementById('ret-bond-tent-sleeve-type');
+    const sleeve = sleeveEl ? sleeveEl.value : 'treasury_ladder';
+    const retWrap = document.getElementById('ret-bond-tent-bond-return-wrap');
+    const tipsWrap = document.getElementById('ret-bond-tent-tips-real-yield-wrap');
+    const exemptEl = document.getElementById('ret-bond-tent-state-exempt');
+    const isTips = sleeve === 'tips_ladder';
+    if (retWrap) retWrap.style.display = isTips ? 'none' : '';
+    if (tipsWrap) tipsWrap.style.display = isTips ? '' : 'none';
+    const preset = BOND_TENT_SLEEVE_PRESETS[sleeve] || BOND_TENT_SLEEVE_PRESETS.treasury_ladder;
+    if (sleeve === 'custom') {
+      if (exemptEl) exemptEl.disabled = false;
+    } else {
+      if (exemptEl) {
+        exemptEl.checked = Boolean(preset.state_exempt);
+        exemptEl.disabled = true;
+      }
+      if (isTips && preset.tips_real_yield != null) {
+        document.getElementById('ret-bond-tent-tips-real-yield').value = preset.tips_real_yield;
+      } else if (!isTips && preset.bond_return != null) {
+        document.getElementById('ret-bond-tent-bond-return').value = preset.bond_return;
+      }
+      if (preset.vol != null) {
+        document.getElementById('ret-bond-tent-bond-vol').value = preset.vol;
+      }
+    }
+    updateBondTentHint();
+  }
+
+  function applyBondTentToForm(data) {
+    const sleeve = (data && data.bond_tent_sleeve_type) || 'treasury_ladder';
+    document.getElementById('ret-bond-tent-enabled').checked = Boolean(data && data.bond_tent_enabled);
+    document.getElementById('ret-bond-tent-sleeve-type').value = sleeve;
+    document.getElementById('ret-bond-tent-years-before').value = data && data.bond_tent_years_before != null ? data.bond_tent_years_before : 5;
+    document.getElementById('ret-bond-tent-years-after').value = data && data.bond_tent_years_after != null ? data.bond_tent_years_after : 10;
+    document.getElementById('ret-bond-tent-peak-shift').value = data && data.bond_tent_peak_shift_pct != null ? data.bond_tent_peak_shift_pct : 40;
+    document.getElementById('ret-bond-tent-bond-return').value = data && data.bond_tent_bond_return_pct != null ? data.bond_tent_bond_return_pct : 4;
+    document.getElementById('ret-bond-tent-tips-real-yield').value = data && data.bond_tent_tips_real_yield_pct != null ? data.bond_tent_tips_real_yield_pct : 2;
+    document.getElementById('ret-bond-tent-bond-vol').value = data && data.bond_tent_bond_volatility_pct != null ? data.bond_tent_bond_volatility_pct : 2;
+    const exemptVal = data && data.bond_tent_state_tax_exempt != null ? Boolean(data.bond_tent_state_tax_exempt) : (sleeve === 'treasury_ladder' || sleeve === 'tips_ladder');
+    syncBondTentSleeveControls(sleeve, false, exemptVal);
+    updateBondTentInputs();
+  }
+
+  function readBondTentForm() {
+    const sleeve = document.getElementById('ret-bond-tent-sleeve-type').value || 'treasury_ladder';
+    return {
+      bond_tent_enabled: Boolean(document.getElementById('ret-bond-tent-enabled').checked),
+      bond_tent_sleeve_type: sleeve,
+      bond_tent_years_before: parseInt(document.getElementById('ret-bond-tent-years-before').value),
+      bond_tent_years_after: parseInt(document.getElementById('ret-bond-tent-years-after').value),
+      bond_tent_peak_shift_pct: parseFloat(document.getElementById('ret-bond-tent-peak-shift').value),
+      bond_tent_bond_return_pct: parseFloat(document.getElementById('ret-bond-tent-bond-return').value),
+      bond_tent_tips_real_yield_pct: parseFloat(document.getElementById('ret-bond-tent-tips-real-yield').value),
+      bond_tent_bond_volatility_pct: parseFloat(document.getElementById('ret-bond-tent-bond-vol').value),
+      bond_tent_state_tax_exempt: Boolean(document.getElementById('ret-bond-tent-state-exempt').checked),
+    };
   }
 
   const DEFAULT_MEDICARE_MONTHLY = 500;
@@ -12608,6 +12824,21 @@
       </div>${pool529Line}${rsuLine}`;
   }
 
+  // Chart.js plugin: translucent shaded band for the active bond tent window.
+  const retBondTentBandPlugin = {
+    id: 'retBondTentBand',
+    beforeDatasetsDraw(chart, _args, opts) {
+      if (!opts || opts.startIdx == null || opts.endIdx == null || opts.endIdx <= opts.startIdx) return;
+      const { ctx, chartArea, scales } = chart;
+      const xStart = scales.x.getPixelForValue(opts.startIdx);
+      const xEnd = scales.x.getPixelForValue(opts.endIdx);
+      ctx.save();
+      ctx.fillStyle = 'rgba(90, 200, 250, 0.10)';
+      ctx.fillRect(xStart, chartArea.top, Math.max(0, xEnd - xStart), chartArea.bottom - chartArea.top);
+      ctx.restore();
+    },
+  };
+
   // Chart.js plugin: labeled vertical lines at chosen x indices.
   const retMarkersPlugin = {
     id: 'retMarkers',
@@ -12659,6 +12890,20 @@
     });
     if (summary.depletion_year) {
       markers.push({ index: idxOfYear(summary.depletion_year), label: 'Money runs out', color: '#ff453a' });
+    }
+    let bondTentBand = null;
+    const btCmp = data.bond_tent_enabled ? data.bond_tent_comparison : null;
+    if (btCmp) {
+      const peakIdx = idxOfYear(btCmp.peak_year);
+      if (peakIdx > 0) {
+        markers.push({ index: peakIdx, label: `Bond tent peak (${data.bond_tent_peak_shift_pct}%)`, color: '#5ac8fa' });
+      }
+      const activeIndices = projection.map((p, i) => (i > 0 && p.bond_tent_shift_pct > 0 ? i : -1)).filter(i => i >= 0);
+      if (activeIndices.length) {
+        const startIdx = Math.max(0, activeIndices[0] - 1);
+        const endIdx = Math.min(projection.length - 1, activeIndices[activeIndices.length - 1] + 1);
+        bondTentBand = { startIdx, endIdx };
+      }
     }
     // RSU vests come from the projection rows, which already move stale or
     // undated vests to next year and drop vests after the plan ends.
@@ -12736,21 +12981,24 @@
         plugins: {
           legend: { display: true },
           tooltip: { callbacks: { label: c => `${c.dataset.label}: ${fmt0(c.raw)}` } },
+          retBondTentBand: bondTentBand,
           retMarkers: { markers },
         },
       },
-      plugins: [retMarkersPlugin],
+      plugins: [retBondTentBandPlugin, retMarkersPlugin],
     });
     const names = data.people.map(p => p.name).join('/');
     document.getElementById('ret-chart-note').textContent =
       `Ages shown as ${names}. ${nominal ? 'Nominal dollars.' : `Today's dollars (${data.inflation_pct}% inflation).`}` +
       (mc ? ` Dashed lines: median and 10th-percentile outcome of ${mc.runs.toLocaleString()} simulated markets.` : '') +
+      (btCmp ? ` Shaded band: bond tent (${btCmp.ramp_start_year}–${btCmp.ramp_end_year}, peaking at ${data.bond_tent_peak_shift_pct}% bonds in ${btCmp.peak_year}).` : '') +
       (rsuMarkers ? ' RSU markers show the amount added to the brokerage after tax at vest.' : '') +
       (lifeEventMarkers ? ' Life event markers show after-tax inflows (+) and outflows (-).' : '');
 
     renderRetirementYearTable(data);
     renderRetirementIncomeTaxChart(data);
     renderConversionComparison(data);
+    renderBondTentComparison(data);
     renderSpendingPatternComparison(data);
   }
 
@@ -13165,6 +13413,121 @@
     card.style.display = 'block';
   }
 
+  function renderBondTentComparison(data) {
+    const card = document.getElementById('ret-bond-tent-card');
+    const cmp = data && data.bond_tent_enabled ? data.bond_tent_comparison : null;
+    if (!cmp) {
+      if (card) card.style.display = 'none';
+      destroyChart('retirement-bond-tent-chart');
+      return;
+    }
+    const s = data.summary;
+    const w = cmp.without_bond_tent_summary;
+    const preset = BOND_TENT_SLEEVE_PRESETS[cmp.sleeve_type] || BOND_TENT_SLEEVE_PRESETS.treasury_ladder;
+    const sleeveLabel = preset.label;
+    const taxLabel = cmp.state_tax_exempt ? 'state-tax exempt' : 'state-taxable';
+    const attrLabel = cmp.inflation_linked
+      ? `inflation-linked: ${cmp.effective_bond_return_pct.toFixed(1)}% nominal at ${data.inflation_pct}% inflation, ${taxLabel}`
+      : taxLabel;
+    const peakShift = data.bond_tent_peak_shift_pct;
+
+    let verdict = `${sleeveLabel} (${attrLabel}) · Tent window ${cmp.ramp_start_year}–${cmp.ramp_end_year} (peak ${peakShift}% bonds in ${cmp.peak_year}: ${cmp.peak_expected_return_pct.toFixed(1)}% return, ${cmp.peak_volatility_pct.toFixed(1)}% vol vs. ${data.annual_return_pct}% / ${data.return_volatility_pct}% baseline).`;
+    if (cmp.mc_success_delta_pct != null) {
+      const d = cmp.mc_success_delta_pct;
+      const withStr = cmp.with_bond_tent_success_pct.toFixed(1);
+      const withoutStr = cmp.without_bond_tent_success_pct.toFixed(1);
+      if (d > 0) {
+        verdict += ` <strong style="color:var(--good);">Improves Monte Carlo odds by +${d.toFixed(1)} pp</strong> (${withoutStr}% → ${withStr}%).`;
+      } else if (d < 0) {
+        verdict += ` <strong style="color:var(--bad);">Reduces Monte Carlo odds by ${d.toFixed(1)} pp</strong> (${withoutStr}% → ${withStr}%).`;
+      } else {
+        verdict += ` Leaves Monte Carlo odds unchanged at ${withStr}%.`;
+      }
+    }
+    if (cmp.state_tax_exempt && cmp.lifetime_state_tax_saved_real > 0) {
+      verdict += ` Saves ${fmt0(cmp.lifetime_state_tax_saved_real)} in lifetime state income tax (today's $) on taxable-brokerage bond interest.`;
+    }
+    document.getElementById('ret-bond-tent-verdict').innerHTML = verdict;
+
+    const moneyDiff = (d, goodWhenHigher) => {
+      if (d == null || Math.abs(d) < 0.5) return '<span style="color:var(--muted);">—</span>';
+      const good = goodWhenHigher ? d > 0 : d < 0;
+      const sign = d > 0 ? '+' : '-';
+      return `<span style="color:${good ? 'var(--good)' : 'var(--bad)'};">${sign}${fmt0(Math.abs(d))}</span>`;
+    };
+    const ppDiff = d => {
+      if (d == null || Math.abs(d) < 0.05) return '<span style="color:var(--muted);">—</span>';
+      const sign = d > 0 ? '+' : '';
+      return `<span style="color:${d > 0 ? 'var(--good)' : 'var(--bad)'};">${sign}${d.toFixed(1)} pp</span>`;
+    };
+    const pctCell = v => v == null ? '—' : `${v.toFixed(1)}%`;
+    const moneyCell = v => v == null ? '—' : fmt0(v);
+    const lasts = x => x.depletion_year ? `until ${x.depletion_year}` : 'through the plan';
+
+    const rows = [
+      ['Chance of success (Monte Carlo)', pctCell(cmp.with_bond_tent_success_pct), pctCell(cmp.without_bond_tent_success_pct), ppDiff(cmp.mc_success_delta_pct)],
+      ['Bad markets ending wealth (10th pct)', moneyCell(cmp.with_bond_tent_p10_end_real), moneyCell(cmp.without_bond_tent_p10_end_real), moneyDiff(cmp.p10_end_delta_real, true)],
+      ['Typical markets ending wealth (median)', moneyCell(cmp.with_bond_tent_p50_end_real), moneyCell(cmp.without_bond_tent_p50_end_real), moneyDiff(cmp.p50_end_delta_real, true)],
+      ['Expected ending balance', fmt0(s.balance_at_plan_end_real), fmt0(w.balance_at_plan_end_real), moneyDiff(cmp.ending_balance_delta_real, true)],
+      ['After-tax wealth at the end', fmt0(s.after_tax_wealth_at_plan_end_real), fmt0(w.after_tax_wealth_at_plan_end_real), moneyDiff(cmp.after_tax_wealth_delta_real, true)],
+      ["Lifetime taxes (today's $)", fmt0(s.lifetime_taxes_real), fmt0(w.lifetime_taxes_real), moneyDiff(cmp.lifetime_taxes_delta_real, false)],
+    ];
+    if (cmp.state_tax_exempt) {
+      rows.push(['State tax saved (Treasuries/TIPS)', fmt0(cmp.lifetime_state_tax_saved_real), '$0', moneyDiff(cmp.lifetime_state_tax_saved_real, true)]);
+    }
+    rows.push(['Money lasts', lasts(s), lasts(w), '']);
+
+    document.getElementById('ret-bond-tent-tbody').innerHTML =
+      rows.map(r => `<tr>${r.map((c, i) => `<td${i ? '' : ' style="text-align:left;"'}>${c}</td>`).join('')}</tr>`).join('');
+
+    const projRows = (data.projection || []).slice(1);
+    renderChart('retirement-bond-tent-chart', {
+      type: 'line',
+      data: {
+        labels: projRows.map(p => `${p.year}`),
+        datasets: [{
+          label: 'Bond tent shift (%)',
+          data: projRows.map(p => p.bond_tent_shift_pct || 0),
+          borderColor: '#5ac8fa',
+          backgroundColor: 'rgba(90, 200, 250, 0.20)',
+          fill: true,
+          tension: 0.05,
+          pointRadius: 2,
+          pointHoverRadius: 4,
+        }],
+      },
+      options: {
+        responsive: true,
+        aspectRatio: 4.2,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          y: { min: 0, max: 100, ticks: { callback: v => `${v}%` } },
+          x: { ticks: { maxTicksLimit: 12 } },
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              title: items => {
+                const idx = items[0].dataIndex;
+                const p = projRows[idx];
+                return `${p.year} (ages ${rowAges(data, p).join('/')})`;
+              },
+              label: c => {
+                const p = projRows[c.dataIndex];
+                return [
+                  `Bond shift: ${p.bond_tent_shift_pct}%`,
+                  `Expected return: ${p.expected_return_pct}%`,
+                ];
+              },
+            },
+          },
+        },
+      },
+    });
+    card.style.display = 'block';
+  }
+
   function renderRetirementHeadline(data) {
     const s = data.summary;
     const set = (id, v) => { document.getElementById(id).textContent = v; };
@@ -13187,8 +13550,11 @@
       s.drawdown_configured ? (s.depletion_year ? 'var(--bad)' : 'var(--good)') : '';
     if (data.monte_carlo) {
       const pct = data.monte_carlo.success_pct;
+      const btDelta = data.bond_tent_enabled && data.bond_tent_comparison && data.bond_tent_comparison.mc_success_delta_pct != null
+        ? data.bond_tent_comparison.mc_success_delta_pct : null;
+      const btSuffix = btDelta != null ? ` · Bond tent ${btDelta >= 0 ? '+' : ''}${btDelta.toFixed(1)} pp` : '';
       set('ret-success', `${Math.round(pct)}%`);
-      set('ret-success-sub', `of ${data.monte_carlo.runs.toLocaleString()} simulated markets last through the plan`);
+      set('ret-success-sub', `of ${data.monte_carlo.runs.toLocaleString()} simulated markets last through the plan${btSuffix}`);
       document.getElementById('ret-success').style.color =
         pct >= 85 ? 'var(--good)' : pct >= 70 ? '#f39c12' : 'var(--bad)';
     } else {
@@ -13318,7 +13684,10 @@
         const color = ev.direction === 'inflow' ? '#ffd60a' : '#ff9f0a';
         return `<span style="color:${color};">${escapeHtml(ev.name)} ${escapeHtml(amt)}${escapeHtml(wdNote)}</span>`;
       });
-      const notes = flagNotes.concat(leNotes).join('; ');
+      const btNotes = p.bond_tent_shift_pct > 0
+        ? [`<span style="color:#5ac8fa;">Bond tent ${p.bond_tent_shift_pct}% (${p.expected_return_pct}% ret)</span>`]
+        : [];
+      const notes = flagNotes.concat(leNotes, btNotes).join('; ');
       return `<tr class="${classes.join(' ')}">
         <td>${p.year}</td><td>${rowAges(data, p).join('/')}</td>
         <td>${cell(p.living_spending)}</td><td>${healthCell(p)}</td><td>${cell(p.ss_income + p.other_income)}</td><td>${cell(p.rental_income)}</td><td>${cell(p.rmd)}</td>
@@ -13875,7 +14244,7 @@
     if (bar) bar.hidden = true;
   }
 
-  async function executeScenarioConfirm() {
+  async function confirmScenarioAction() {
     if (!scenarioConfirmAction) return;
     const { action, customId } = scenarioConfirmAction;
     closeScenarioConfirm();
@@ -13897,6 +14266,7 @@
         document.getElementById('ret-spending-pattern').value = data.spending_pattern;
         document.getElementById('ret-conv-bracket').value = String(data.roth_conversion_bracket_pct);
         document.getElementById('ret-conv-stop').value = data.roth_conversion_stop_age ?? '';
+        applyBondTentToForm(data);
         renderPeopleForm(data.people);
         updateConversionInputs();
         renderRetirementProjection(data);
@@ -14649,6 +15019,7 @@
       ltc_annual_cost: num('ret-ltc-annual-cost'),
       ltc_duration_years: parseInt(document.getElementById('ret-ltc-duration-years').value),
       senior_bonus_deduction_enabled: Boolean(document.getElementById('ret-senior-bonus').checked),
+      ...readBondTentForm(),
       people: readPeopleForm(),
     };
     if (!retirementHasLinkedAccounts) payload.current_balance = num('ret-balance');
@@ -14656,7 +15027,8 @@
     const optional = ['people', 'retirement_spending_monthly', 'roth_conversion_stop_age',
       'roth_conversion_strategy', 'withdrawal_order', 'spending_pattern',
       'include_rental_income', 'rental_income_source', 'rental_income_growth_pct',
-      'rental_income_end_age', 'ltc_enabled', 'senior_bonus_deduction_enabled'];
+      'rental_income_end_age', 'ltc_enabled', 'senior_bonus_deduction_enabled',
+      'bond_tent_enabled', 'bond_tent_sleeve_type', 'bond_tent_state_tax_exempt'];
     const scalars = Object.entries(payload).filter(([k]) => !optional.includes(k));
     const badPerson = payload.people.find(p => p.retirement_age == null);
     if (scalars.some(([, v]) => isNaN(v)) || !payload.people.length || badPerson) {
@@ -15409,6 +15781,11 @@
         ['RSU vest tax withholding rate', reportPct(a.rsu_vest_tax_rate_pct, 1)],
         ['Taxable dividend yield', reportPct(a.taxable_dividend_yield_pct, 1)],
         ['2025–2028 senior bonus deduction', a.senior_bonus_deduction_enabled ? 'Included ($6,000/person 65+)' : 'Off'],
+        ['Bond tent', !a.bond_tent_enabled
+          ? 'Off'
+          : a.bond_tent_sleeve_type === 'tips_ladder'
+            ? `On — TIPS ladder (peak ${reportPct(a.bond_tent_peak_shift_pct, 0)} bonds, ${a.bond_tent_years_before}y before / ${a.bond_tent_years_after}y after; +${reportPct(a.bond_tent_tips_real_yield_pct, 1)} real yield above inflation, ${reportPct(a.bond_tent_bond_volatility_pct, 1)} vol, state-tax exempt)`
+            : `On — ${(BOND_TENT_SLEEVE_PRESETS[a.bond_tent_sleeve_type] || BOND_TENT_SLEEVE_PRESETS.treasury_ladder).label} (peak ${reportPct(a.bond_tent_peak_shift_pct, 0)} bonds, ${a.bond_tent_years_before}y before / ${a.bond_tent_years_after}y after; ${reportPct(a.bond_tent_bond_return_pct, 1)} return, ${reportPct(a.bond_tent_bond_volatility_pct, 1)} vol, ${a.bond_tent_state_tax_exempt ? 'state-tax exempt' : 'state-taxable'})`],
         ['Roth conversion strategy', ROTH_CONV_LABELS[a.roth_conversion_strategy] || String(a.roth_conversion_strategy || '—')],
         ['Roth conversion target bracket', reportPct(a.roth_conversion_bracket_pct, 0)],
         ['Roth conversion annual amount (today\'s $)', reportMoneyWhole(a.roth_conversion_annual)],
