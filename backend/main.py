@@ -1807,18 +1807,27 @@ def _ordinary_segments(
     )
 
 
+def _federal_tax_from_segs(ordinary_income: float, segs: tuple[tuple[float, float], ...]) -> float:
+    if ordinary_income <= 0.0:
+        return 0.0
+    tax, floor = 0.0, 0.0
+    for top, rate in segs:
+        if ordinary_income <= floor:
+            break
+        capped = ordinary_income if ordinary_income < top else top
+        tax += (capped - floor) * rate
+        floor = top
+    return tax
+
+
 def federal_tax(
     ordinary_income: float, status: str, scale: float, extra_deduction: float = 0.0
 ) -> float:
     if ordinary_income <= 0.0:
         return 0.0
-    tax, floor = 0.0, 0.0
-    for top, rate in _ordinary_segments(status, scale, extra_deduction):
-        if ordinary_income <= floor:
-            break
-        tax += (min(ordinary_income, top) - floor) * rate
-        floor = top
-    return tax
+    return _federal_tax_from_segs(
+        ordinary_income, _ordinary_segments(status, scale, extra_deduction)
+    )
 
 
 def federal_marginal_rate(
@@ -1845,7 +1854,37 @@ def bracket_room(
         for t, rate in _ordinary_segments(status, scale, extra_deduction)
         if abs(rate - bracket_rate) < 1e-9
     )
-    return max(0.0, top - ordinary_income)
+    return top - ordinary_income if top > ordinary_income else 0.0
+
+
+def _gross_for_net_from_segs(
+    needed_net: float,
+    base_income: float,
+    segs: tuple[tuple[float, float], ...],
+    other_rate: float,
+    cap: float,
+) -> float:
+    """Same as _gross_for_net, reusing precomputed federal bracket segments."""
+    withdrawn, income, left = 0.0, base_income, needed_net
+    for top, rate in segs:
+        if left <= 1e-9 or withdrawn >= cap:
+            break
+        if income >= top:
+            continue
+        per_dollar = 1 - rate - other_rate
+        if per_dollar <= 0:
+            break
+        take = top - income
+        needed_take = left / per_dollar
+        if needed_take < take:
+            take = needed_take
+        rem_cap = cap - withdrawn
+        if rem_cap < take:
+            take = rem_cap
+        withdrawn += take
+        income += take
+        left -= take * per_dollar
+    return withdrawn
 
 
 def _gross_for_net(
@@ -1860,20 +1899,13 @@ def _gross_for_net(
     """Smallest pretax withdrawal W (≤ cap) whose after-tax amount
     W − (federal tax increase) − other_rate·W covers needed_net, walking the
     federal brackets up from base_income. other_rate = state tax + penalty."""
-    withdrawn, income, left = 0.0, base_income, needed_net
-    for top, rate in _ordinary_segments(status, scale, extra_deduction):
-        if left <= 1e-9 or withdrawn >= cap:
-            break
-        if income >= top:
-            continue
-        per_dollar = 1 - rate - other_rate
-        if per_dollar <= 0:
-            break
-        take = min(top - income, left / per_dollar, cap - withdrawn)
-        withdrawn += take
-        income += take
-        left -= take * per_dollar
-    return withdrawn
+    return _gross_for_net_from_segs(
+        needed_net,
+        base_income,
+        _ordinary_segments(status, scale, extra_deduction),
+        other_rate,
+        cap,
+    )
 
 
 def senior_bonus_deduction(
@@ -1886,25 +1918,31 @@ def senior_bonus_deduction(
         or not (SENIOR_BONUS_FIRST_YEAR <= year <= SENIOR_BONUS_LAST_YEAR)
     ):
         return 0.0
-    excess = max(0.0, magi - SENIOR_BONUS_PHASEOUT_START[status])
-    per_person = max(0.0, SENIOR_BONUS_DEDUCTION_PER_PERSON - SENIOR_BONUS_PHASEOUT_RATE * excess)
-    return per_person * seniors_65_plus
+    excess = magi - SENIOR_BONUS_PHASEOUT_START[status]
+    if excess <= 0.0:
+        return SENIOR_BONUS_DEDUCTION_PER_PERSON * seniors_65_plus
+    per_person = SENIOR_BONUS_DEDUCTION_PER_PERSON - SENIOR_BONUS_PHASEOUT_RATE * excess
+    return per_person * seniors_65_plus if per_person > 0.0 else 0.0
 
 
 def compute_niit(net_investment_income: float, magi: float, status: str) -> float:
     """3.8% Net Investment Income Tax above unindexed statutory thresholds."""
-    if net_investment_income <= 0:
+    if net_investment_income <= 0.0:
         return 0.0
-    return NIIT_RATE * min(net_investment_income, max(0.0, magi - NIIT_THRESHOLD[status]))
+    excess = magi - NIIT_THRESHOLD[status]
+    if excess <= 0.0:
+        return 0.0
+    return NIIT_RATE * (net_investment_income if net_investment_income < excess else excess)
 
 
 def irmaa_tier_and_surcharge(magi: float, status: str, scale: float) -> tuple[int, float]:
     """Return (tier_index, annual_surcharge_per_person) for 2026 CMS IRMAA tiers."""
-    for idx, (limit, strict_upper, base_annual) in enumerate(IRMAA_TIERS[status]):
+    tiers = IRMAA_TIERS[status]
+    for idx, (limit, strict_upper, base_annual) in enumerate(tiers):
         threshold = limit * scale
         if (magi < threshold) if strict_upper else (magi <= threshold):
             return idx, base_annual * scale
-    return len(IRMAA_TIERS[status]) - 1, IRMAA_TIERS[status][-1][2] * scale
+    return len(tiers) - 1, tiers[-1][2] * scale
 
 
 _FLOW_KEYS = (
@@ -2013,6 +2051,7 @@ def compute_projection(
     bond_tent_bond_return_pct: float = DEFAULT_BOND_TENT_BOND_RETURN_PCT,
     bond_tent_tips_real_yield_pct: float = DEFAULT_BOND_TENT_TIPS_REAL_YIELD_PCT,
     bond_tent_state_tax_exempt: bool = True,
+    mc_outcome_only: bool = False,
 ) -> list:
     """Deterministic year-by-year household projection from today until the
     last person reaches their life expectancy.
@@ -2169,8 +2208,13 @@ def compute_projection(
     c_pre_list = [p["contrib_pretax_monthly"] for p in people]
     c_roth_list = [p["contrib_roth_monthly"] for p in people]
     c_tax_list = [p["contrib_taxable_monthly"] for p in people]
-    if mc_only:
-        rows: list = [(this_year, round(sum(pretax) + sum(roth) + taxable, 2), False)]
+    div_yield = taxable_dividend_yield_pct / 100.0
+    if mc_only and mc_outcome_only:
+        rows: list = []
+    elif mc_only:
+        _pt_init = pretax[0] + pretax[1] if n == 2 else sum(pretax)
+        _rt_init = roth[0] + roth[1] if n == 2 else sum(roth)
+        rows = [(this_year, round(_pt_init + _rt_init + taxable, 2), False)]
     else:
         rows = [row(0, cur_age, "accumulation", {})]
     smile = 1.0  # real spending multiplier, starting at the first drawdown year
@@ -2186,14 +2230,15 @@ def compute_projection(
         for k in range(n):
             if alive[k]:
                 survivors.append(k)
-        if len(survivors) < n and survivors:
+        n_survivors = len(survivors)
+        if n_survivors < n and n_survivors:
             s = survivors[0]
             for k in range(n):
                 if not alive[k]:
                     pretax[s] += pretax[k]
                     roth[s] += roth[k]
                     pretax[k] = roth[k] = 0.0
-        status = "mfj" if len(survivors) >= 2 else "single"
+        status = "mfj" if n_survivors >= 2 else "single"
         if annual_inflations is None:
             scale = infl ** (yr - TAX_BASE_YEAR if yr > TAX_BASE_YEAR else 0)
         elif yr <= TAX_BASE_YEAR:
@@ -2204,7 +2249,7 @@ def compute_projection(
             scale = cum_infl[i] / cum_infl[TAX_BASE_YEAR - this_year]
         working = [alive[k] and ages[k] <= ret_ages[k] for k in range(n)]
         retired = [alive[k] and not working[k] for k in range(n)]
-        retired_year = bool(survivors)
+        retired_year = bool(n_survivors)
         if retired_year:
             for k in survivors:
                 if not retired[k]:
@@ -2238,7 +2283,9 @@ def compute_projection(
         healthcare = healthcare_pre_medicare + healthcare_medicare + healthcare_ltc
         guardrail = False
         if in_drawdown and guardrail_cut_pct > 0:
-            start_real = (sum(pretax) + sum(roth) + taxable) / t
+            _pt_sum = pretax[0] + pretax[1] if n == 2 else sum(pretax)
+            _rt_sum = roth[0] + roth[1] if n == 2 else sum(roth)
+            start_real = (_pt_sum + _rt_sum + taxable) / t
             if guardrail_start is None:
                 guardrail_start = start_real
             guardrail = start_real < guardrail_start * (1 - guardrail_trigger_pct / 100.0)
@@ -2251,7 +2298,7 @@ def compute_projection(
             age_sum = 0
             for k in survivors:
                 age_sum += ages[k]
-            household_age = age_sum / len(survivors)
+            household_age = age_sum / n_survivors
             smile *= 1 + spending_smile_change(household_age, retirement_spending_monthly * 12)
         other = other_income_monthly * 12 * t if in_drawdown else 0.0
         rental_active = in_drawdown and (
@@ -2299,12 +2346,18 @@ def compute_projection(
 
         # Yearly taxable bond interest & dividends computed on start-of-year balance BEFORE rsu_vest lands.
         # Interest and dividends are part of total return paid out as cash; cost basis is unchanged.
-        w_shift = shifts_pct[i - 1] / 100.0 if bond_tent_enabled else 0.0
-        bond_yield_rate = (
-            min(1.0, max(0.0, eff_bond_rets[i - 1] / 100.0)) if bond_tent_enabled else 0.0
-        )
-        bond_interest_income = taxable * w_shift * bond_yield_rate
-        dividend_income = taxable * (1.0 - w_shift) * (taxable_dividend_yield_pct / 100.0)
+        if bond_tent_enabled:
+            w_shift = shifts_pct[i - 1] / 100.0
+            bond_yield_rate = eff_bond_rets[i - 1] / 100.0
+            if bond_yield_rate < 0.0:
+                bond_yield_rate = 0.0
+            elif bond_yield_rate > 1.0:
+                bond_yield_rate = 1.0
+            bond_interest_income = taxable * w_shift * bond_yield_rate
+        else:
+            w_shift = 0.0
+            bond_interest_income = 0.0
+        dividend_income = taxable * (1.0 - w_shift) * div_yield
         taxable -= dividend_income + bond_interest_income
         dividend_tax = dividend_income * cg_tax_rate
         state_taxable_bond_interest = 0.0 if is_state_exempt else bond_interest_income
@@ -2312,8 +2365,15 @@ def compute_projection(
 
         # Start-of-year 2-year-lookback IRMAA (i in (1, 2) resolves from current-year MAGI).
         if i >= 3 and irmaa_eligible > 0:
-            _, per_person_irmaa = irmaa_tier_and_surcharge(magi_history[i - 2], status, scale)
-            irmaa_surcharge = irmaa_eligible * per_person_irmaa
+            _m_prev = magi_history[i - 2]
+            _lim0, _strict0, _amt0 = IRMAA_TIERS[status][0]
+            _thr0 = _lim0 * scale
+            if (_m_prev < _thr0) if _strict0 else (_m_prev <= _thr0):
+                irmaa_surcharge = irmaa_eligible * _amt0 * scale
+            else:
+                irmaa_surcharge = (
+                    irmaa_eligible * irmaa_tier_and_surcharge(_m_prev, status, scale)[1]
+                )
         else:
             irmaa_surcharge = 0.0
 
@@ -2378,7 +2438,8 @@ def compute_projection(
             else 0.0
         )
         extra_ded = perm_senior_ded + bonus_ded
-        fed_tax_charged = federal_tax(income, status, scale, extra_deduction=extra_ded)
+        segs = _ordinary_segments(status, scale, extra_ded)
+        fed_tax_charged = _federal_tax_from_segs(income, segs)
         taxes = (
             fed_tax_charged
             + state
@@ -2399,7 +2460,7 @@ def compute_projection(
         cg_tax = life_event_cg_tax
         niit_tax = 0.0
         wd_529 = (
-            min(education_529, life_event_529_eligible)
+            (education_529 if education_529 < life_event_529_eligible else life_event_529_eligible)
             if life_event_529_eligible > 0 and education_529 > 0
             else 0.0
         )
@@ -2410,14 +2471,20 @@ def compute_projection(
             nonlocal taxable, basis, taxes, cg_tax, wd_taxable, realized_gains
             if gap <= 0 or taxable <= 0:
                 return gap
-            gain_share = max(0.0, 1 - basis / taxable)
-            net_factor = 1 - gain_share * cg_tax_rate
-            w = min(taxable, gap / net_factor)
+            gain_share = 1.0 - basis / taxable
+            if gain_share < 0.0:
+                gain_share = 0.0
+            net_factor = 1.0 - gain_share * cg_tax_rate
+            w = gap / net_factor
+            if taxable < w:
+                w = taxable
             basis -= w * basis / taxable
             taxable -= w
-            realized_gains += w * gain_share
-            taxes += w * gain_share * cg_tax_rate
-            cg_tax += w * gain_share * cg_tax_rate
+            gain = w * gain_share
+            realized_gains += gain
+            gain_tax = gain * cg_tax_rate
+            taxes += gain_tax
+            cg_tax += gain_tax
             wd_taxable += w
             return gap - w * net_factor
 
@@ -2425,7 +2492,7 @@ def compute_projection(
             nonlocal income, taxes, penalties, wd_pretax, fed_tax_charged
             if gap <= 0:
                 return gap
-            total_pretax = sum(pretax)
+            total_pretax = pretax[0] + pretax[1] if n == 2 else sum(pretax)
             if total_pretax <= 0:
                 return gap
             shares = [pretax[k] / total_pretax for k in range(n)]
@@ -2433,16 +2500,14 @@ def compute_projection(
             for k in range(n):
                 if ages[k] < PENALTY_FREE_AGE:
                     pen_rate += shares[k] * EARLY_WITHDRAWAL_PENALTY
-            w = _gross_for_net(
+            w = _gross_for_net_from_segs(
                 gap,
                 income,
-                status,
-                scale,
+                segs,
                 state + pen_rate,
                 total_pretax,
-                extra_deduction=extra_ded,
             )
-            fed_new = federal_tax(income + w, status, scale, extra_deduction=extra_ded)
+            fed_new = _federal_tax_from_segs(income + w, segs)
             fed_extra = fed_new - fed_tax_charged
             extra = fed_extra + state * w
             for k in range(n):
@@ -2460,11 +2525,15 @@ def compute_projection(
             nonlocal wd_roth
             if gap <= 0:
                 return gap
-            gross, got = _draw(roth, [1.0] * n, gap)
+            total_roth = roth[0] + roth[1] if n == 2 else sum(roth)
+            if total_roth <= 0:
+                return gap
+            w = gap if gap < total_roth else total_roth
+            inv_total = w / total_roth
             for k in range(n):
-                roth[k] -= gross[k]
-            wd_roth += sum(gross)
-            return gap - got
+                roth[k] -= roth[k] * inv_total
+            wd_roth += w
+            return gap - w
 
         # RSUs vesting this year land in the brokerage after sell-to-cover tax.
         if has_rsus:
@@ -2521,24 +2590,21 @@ def compute_projection(
                     eligible_pretax += pretax[k]
         conversion = 0.0
         if eligible and roth_conversion_strategy == "fill_bracket":
-            conversion = bracket_room(
-                income,
-                roth_conversion_bracket_pct / 100.0,
-                status,
-                scale,
-                extra_deduction=extra_ded,
-            )
+            target_rate = roth_conversion_bracket_pct / 100.0
+            for seg_top, seg_rate in segs:
+                if -1e-9 < seg_rate - target_rate < 1e-9:
+                    conversion = seg_top - income if seg_top > income else 0.0
+                    break
         elif eligible and roth_conversion_strategy == "fixed":
             conversion = roth_conversion_annual * t
-        conversion = min(conversion, eligible_pretax)
+        if eligible_pretax < conversion:
+            conversion = eligible_pretax
         if conversion > 0:
             for k in eligible:
                 moved = conversion * pretax[k] / eligible_pretax
                 pretax[k] -= moved
                 roth[k] += moved
-            fed_new_conv = federal_tax(
-                income + conversion, status, scale, extra_deduction=extra_ded
-            )
+            fed_new_conv = _federal_tax_from_segs(income + conversion, segs)
             fed_conv = fed_new_conv - fed_tax_charged
             conversion_tax = fed_conv + state * conversion
             income += conversion
@@ -2546,15 +2612,25 @@ def compute_projection(
             taxes += conversion_tax
             # Pay from surplus cash first, then taxable, else withhold from the
             # converted Roth money; pretax last.
-            used_surplus = min(surplus, conversion_tax)
+            used_surplus = surplus if surplus < conversion_tax else conversion_tax
             surplus -= used_surplus
             rem_conv = conversion_tax - used_surplus
-            gap += draw_pretax(draw_roth(draw_taxable(rem_conv)))
+            if rem_conv > 0:
+                gap += draw_pretax(draw_roth(draw_taxable(rem_conv)))
 
         # 3. Post-conversion tax reconciliation for senior bonus phaseout, NIIT,
         #    and years 1–2 fallback IRMAA.
         final_bonus_ded = bonus_ded
         final_extra_ded = extra_ded
+        check_senior_bonus = (
+            senior_bonus_deduction_enabled
+            and seniors_65_plus > 0
+            and SENIOR_BONUS_FIRST_YEAR <= yr <= SENIOR_BONUS_LAST_YEAR
+        )
+        niit_thresh = NIIT_THRESHOLD[status]
+        check_irmaa_fallback = (i == 1 or i == 2) and irmaa_eligible > 0
+        irmaa_first_lim, irmaa_first_strict, irmaa_first_amt = IRMAA_TIERS[status][0]
+        irmaa_first_thresh = irmaa_first_lim * scale
         for _ in range(5):
             magi = (
                 income
@@ -2570,52 +2646,58 @@ def compute_projection(
                 + taxable_rental
                 + bond_interest_income
             )
-            final_bonus_ded = (
-                senior_bonus_deduction(
-                    yr, status, seniors_65_plus, magi, senior_bonus_deduction_enabled
-                )
-                if (
-                    senior_bonus_deduction_enabled
-                    and seniors_65_plus > 0
-                    and SENIOR_BONUS_FIRST_YEAR <= yr <= SENIOR_BONUS_LAST_YEAR
-                )
-                else 0.0
-            )
+            if check_senior_bonus:
+                final_bonus_ded = senior_bonus_deduction(yr, status, seniors_65_plus, magi, True)
+            else:
+                final_bonus_ded = 0.0
             final_extra_ded = perm_senior_ded + final_bonus_ded
-            target_fed_tax = (
-                fed_tax_charged
-                if final_extra_ded == extra_ded
-                else federal_tax(income, status, scale, extra_deduction=final_extra_ded)
-            )
-            target_niit = compute_niit(nii, magi, status) if nii > 0.0 else 0.0
-            target_irmaa = (
-                irmaa_eligible * irmaa_tier_and_surcharge(magi, status, scale)[1]
-                if (i in (1, 2) and irmaa_eligible > 0)
-                else irmaa_surcharge
-            )
+            if final_extra_ded == extra_ded:
+                target_fed_tax = fed_tax_charged
+                final_segs = segs
+            else:
+                final_segs = _ordinary_segments(status, scale, final_extra_ded)
+                target_fed_tax = _federal_tax_from_segs(income, final_segs)
+            if nii > 0.0 and magi > niit_thresh:
+                excess = magi - niit_thresh
+                target_niit = NIIT_RATE * (nii if nii < excess else excess)
+            else:
+                target_niit = 0.0
+            if check_irmaa_fallback:
+                if (
+                    (magi < irmaa_first_thresh)
+                    if irmaa_first_strict
+                    else (magi <= irmaa_first_thresh)
+                ):
+                    target_irmaa = irmaa_eligible * irmaa_first_amt * scale
+                else:
+                    target_irmaa = irmaa_eligible * irmaa_tier_and_surcharge(magi, status, scale)[1]
+            else:
+                target_irmaa = irmaa_surcharge
             delta_due = (
                 (target_fed_tax - fed_tax_charged)
                 + (target_niit - niit_tax)
                 + (target_irmaa - irmaa_surcharge)
             )
-            if abs(delta_due) < 0.005:
+            if -0.005 < delta_due < 0.005:
                 break
             fed_tax_charged = target_fed_tax
             niit_tax = target_niit
             irmaa_surcharge = target_irmaa
             taxes += delta_due
             extra_ded = final_extra_ded
+            segs = final_segs
             if delta_due > 0:
-                used = min(surplus, delta_due)
+                used = surplus if surplus < delta_due else delta_due
                 surplus -= used
                 rem = delta_due - used
                 if rem > 0:
                     rem = draw_taxable(rem)
-                    if withdrawal_order == "roth_first":
-                        rem = draw_pretax(draw_roth(rem))
-                    else:
-                        rem = draw_roth(draw_pretax(rem))
-                    gap += rem
+                    if rem > 0:
+                        if withdrawal_order == "roth_first":
+                            rem = draw_pretax(draw_roth(rem))
+                        else:
+                            rem = draw_roth(draw_pretax(rem))
+                        gap += rem
             else:
                 surplus += -delta_due
 
@@ -2699,10 +2781,18 @@ def compute_projection(
                 pending[1] *= growth
 
         if mc_only:
-            total = sum(pretax) + sum(roth) + taxable
-            rows.append(
-                (yr, round(total / cum_infl[i], 2), shortfall > 0.0 and round(shortfall, 2) > 0)
-            )
+            has_sf = shortfall > 0.0 and round(shortfall, 2) > 0
+            if mc_outcome_only:
+                if has_sf:
+                    return [(yr, 0.0, True)]
+                if i == years:
+                    _pt_end = pretax[0] + pretax[1] if n == 2 else sum(pretax)
+                    _rt_end = roth[0] + roth[1] if n == 2 else sum(roth)
+                    return [(yr, round((_pt_end + _rt_end + taxable) / cum_infl[i], 2), False)]
+                continue
+            _pt_end = pretax[0] + pretax[1] if n == 2 else sum(pretax)
+            _rt_end = roth[0] + roth[1] if n == 2 else sum(roth)
+            rows.append((yr, round((_pt_end + _rt_end + taxable) / cum_infl[i], 2), has_sf))
             continue
 
         prog_event_tax = (
@@ -10820,8 +10910,10 @@ def _eval_solver_success_pct(
     mc_runs = len(paths)
     successes = 0
     for returns in paths:
-        mc_rows = compute_projection(**candidate_kwargs, annual_returns=returns, mc_only=True)
-        if not any(sf for _, _, sf in mc_rows) and mc_rows[-1][1] >= min_legacy_real:
+        mc_rows = compute_projection(
+            **candidate_kwargs, annual_returns=returns, mc_only=True, mc_outcome_only=True
+        )
+        if not mc_rows[-1][2] and mc_rows[-1][1] >= min_legacy_real:
             successes += 1
     return round(100.0 * successes / mc_runs, 1)
 
@@ -10847,8 +10939,10 @@ def _eval_solver_meets_target(
     successes = 0
     failures = 0
     for returns in paths:
-        mc_rows = compute_projection(**candidate_kwargs, annual_returns=returns, mc_only=True)
-        if not any(sf for _, _, sf in mc_rows) and mc_rows[-1][1] >= min_legacy_real:
+        mc_rows = compute_projection(
+            **candidate_kwargs, annual_returns=returns, mc_only=True, mc_outcome_only=True
+        )
+        if not mc_rows[-1][2] and mc_rows[-1][1] >= min_legacy_real:
             successes += 1
             if successes >= needed:
                 return True
