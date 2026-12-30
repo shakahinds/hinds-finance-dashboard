@@ -1810,6 +1810,8 @@ def _ordinary_segments(
 def federal_tax(
     ordinary_income: float, status: str, scale: float, extra_deduction: float = 0.0
 ) -> float:
+    if ordinary_income <= 0.0:
+        return 0.0
     tax, floor = 0.0, 0.0
     for top, rate in _ordinary_segments(status, scale, extra_deduction):
         if ordinary_income <= floor:
@@ -2155,6 +2157,18 @@ def compute_projection(
         return out
 
     pending_rsus = [[max(year, this_year + 1), float(value)] for year, value in (rsu_vests or [])]
+    # Pre-extract per-person scalars to avoid repeated dict lookups in Monte Carlo loops.
+    life_exps = [p["life_expectancy"] for p in people]
+    ret_ages = [p["retirement_age"] for p in people]
+    pre_med_annual = [p.get("pre_medicare_health_monthly", 0.0) * 12 for p in people]
+    med_annual = [p.get("medicare_monthly", 0.0) * 12 for p in people]
+    ss_claim_ages = [p.get("ss_claim_age") for p in people]
+    ss_annual = [
+        float(p["ss_monthly_benefit"]) * 12 if p.get("ss_monthly_benefit") else 0.0 for p in people
+    ]
+    c_pre_list = [p["contrib_pretax_monthly"] for p in people]
+    c_roth_list = [p["contrib_roth_monthly"] for p in people]
+    c_tax_list = [p["contrib_taxable_monthly"] for p in people]
     if mc_only:
         rows: list = [(this_year, round(sum(pretax) + sum(roth) + taxable, 2), False)]
     else:
@@ -2162,53 +2176,63 @@ def compute_projection(
     smile = 1.0  # real spending multiplier, starting at the first drawdown year
     guardrail_start: Optional[float] = None  # real portfolio at household retirement
     magi_history: dict[int, float] = {}
+    has_events = bool(enabled_events)
+    has_rsus = bool(pending_rsus)
     for i in range(1, years + 1):
+        yr = this_year + i
         ages = [a + i for a in cur_age]
-        alive = [ages[k] <= people[k]["life_expectancy"] for k in range(n)]
-        survivors = [k for k in range(n) if alive[k]]
+        alive = [ages[k] <= life_exps[k] for k in range(n)]
+        survivors: list[int] = []
         for k in range(n):
-            if not alive[k] and survivors:
-                s = survivors[0]
-                pretax[s] += pretax[k]
-                roth[s] += roth[k]
-                pretax[k] = roth[k] = 0.0
+            if alive[k]:
+                survivors.append(k)
+        if len(survivors) < n and survivors:
+            s = survivors[0]
+            for k in range(n):
+                if not alive[k]:
+                    pretax[s] += pretax[k]
+                    roth[s] += roth[k]
+                    pretax[k] = roth[k] = 0.0
         status = "mfj" if len(survivors) >= 2 else "single"
         if annual_inflations is None:
-            scale = infl ** max(this_year + i - TAX_BASE_YEAR, 0)
-        elif this_year + i <= TAX_BASE_YEAR:
+            scale = infl ** (yr - TAX_BASE_YEAR if yr > TAX_BASE_YEAR else 0)
+        elif yr <= TAX_BASE_YEAR:
             scale = 1.0
         elif this_year >= TAX_BASE_YEAR:
             scale = base_tax_scale * cum_infl[i]
         else:
             scale = cum_infl[i] / cum_infl[TAX_BASE_YEAR - this_year]
-        working = [alive[k] and ages[k] <= people[k]["retirement_age"] for k in range(n)]
+        working = [alive[k] and ages[k] <= ret_ages[k] for k in range(n)]
         retired = [alive[k] and not working[k] for k in range(n)]
-        retired_year = all(retired[k] for k in survivors) if survivors else False
+        retired_year = bool(survivors)
+        if retired_year:
+            for k in survivors:
+                if not retired[k]:
+                    retired_year = False
+                    break
         in_drawdown = retired_year and retirement_spending_monthly is not None
         t = cum_infl[i - 1]  # flows happen at the start of the year
         flags: list[str] = []
 
         health_factor = health_infl ** (i - 1)
-        healthcare_pre_medicare = sum(
-            people[k].get("pre_medicare_health_monthly", 0.0) * 12 * health_factor
-            for k in range(n)
-            if in_drawdown and retired[k] and ages[k] < MEDICARE_AGE
-        )
-        healthcare_medicare = sum(
-            people[k].get("medicare_monthly", 0.0) * 12 * health_factor
-            for k in range(n)
-            if in_drawdown and retired[k] and ages[k] >= MEDICARE_AGE
-        )
-        ltc_people = [
-            names[k]
-            for k in range(n)
-            if in_drawdown
-            and ltc_enabled
-            and ltc_annual_cost > 0
-            and retired[k]
-            and ages[k] > people[k]["life_expectancy"] - ltc_duration_years
-        ]
-        healthcare_ltc = len(ltc_people) * ltc_annual_cost * health_factor
+        healthcare_pre_medicare = 0.0
+        healthcare_medicare = 0.0
+        ltc_count = 0
+        ltc_people: list[str] = []
+        if in_drawdown:
+            check_ltc = ltc_enabled and ltc_annual_cost > 0
+            for k in range(n):
+                if retired[k]:
+                    ak = ages[k]
+                    if ak < MEDICARE_AGE:
+                        healthcare_pre_medicare += pre_med_annual[k] * health_factor
+                    else:
+                        healthcare_medicare += med_annual[k] * health_factor
+                    if check_ltc and ak > life_exps[k] - ltc_duration_years:
+                        ltc_count += 1
+                        if not mc_only:
+                            ltc_people.append(names[k])
+        healthcare_ltc = ltc_count * ltc_annual_cost * health_factor
         if ltc_people:
             flags.append(f"LTC: {', '.join(ltc_people)}")
         healthcare = healthcare_pre_medicare + healthcare_medicare + healthcare_ltc
@@ -2218,51 +2242,60 @@ def compute_projection(
             if guardrail_start is None:
                 guardrail_start = start_real
             guardrail = start_real < guardrail_start * (1 - guardrail_trigger_pct / 100.0)
-            if guardrail:
+            if guardrail and not mc_only:
                 flags.append(f"Guardrail: spending cut {guardrail_cut_pct:g}%")
         cut = 1 - guardrail_cut_pct / 100.0 if guardrail else 1.0
         living_spending = retirement_spending_monthly * 12 * t * smile * cut if in_drawdown else 0.0
         need = living_spending + healthcare
         if in_drawdown and spending_pattern == "smile":
-            household_age = sum(ages[k] for k in survivors) / len(survivors)
+            age_sum = 0
+            for k in survivors:
+                age_sum += ages[k]
+            household_age = age_sum / len(survivors)
             smile *= 1 + spending_smile_change(household_age, retirement_spending_monthly * 12)
         other = other_income_monthly * 12 * t if in_drawdown else 0.0
         rental_active = in_drawdown and (
             rental_income_end_age is None or ages[0] < rental_income_end_age
         )
-        rental_scale = (
-            t
-            if rental_income_growth_pct is None
-            else (1 + rental_income_growth_pct / 100.0) ** (i - 1)
-        )
-        rental = max(0.0, rental_income_annual) * rental_scale if rental_active else 0.0
-        taxable_rental = rental * (rental_taxable_pct / 100.0)
-        ss = sum(
-            people[k]["ss_monthly_benefit"] * 12 * t
-            for k in range(n)
-            if alive[k]
-            and people[k].get("ss_claim_age") is not None
-            and people[k].get("ss_monthly_benefit")
-            and ages[k] >= people[k]["ss_claim_age"]
-        )
-        if ss_cut_pct > 0 and (ss_cut_start_year is None or this_year + i >= ss_cut_start_year):
+        if rental_active and rental_income_annual > 0.0:
+            rental_scale = (
+                t
+                if rental_income_growth_pct is None
+                else (1 + rental_income_growth_pct / 100.0) ** (i - 1)
+            )
+            rental = rental_income_annual * rental_scale
+            taxable_rental = rental * (rental_taxable_pct / 100.0)
+        else:
+            rental = 0.0
+            taxable_rental = 0.0
+        ss = 0.0
+        for k in range(n):
+            claim_age = ss_claim_ages[k]
+            if alive[k] and claim_age is not None and ss_annual[k] and ages[k] >= claim_age:
+                ss += ss_annual[k] * t
+        if ss_cut_pct > 0 and (ss_cut_start_year is None or yr >= ss_cut_start_year):
             ss *= 1.0 - ss_cut_pct / 100.0
 
         rmd_total = 0.0
         for k in range(n):
             if alive[k] and ages[k] >= rmd_ages[k] and pretax[k] > 0:
-                amount = pretax[k] / RMD_UNIFORM_LIFETIME[min(ages[k], 120)]
+                age_k = ages[k]
+                amount = pretax[k] / RMD_UNIFORM_LIFETIME[age_k if age_k < 120 else 120]
                 pretax[k] -= amount
                 rmd_total += amount
 
-        yr = this_year + i
-
         # Senior deduction & Medicare counts for this year.
-        seniors_65_plus = min(
-            sum(1 for k in survivors if ages[k] >= MEDICARE_AGE), 2 if status == "mfj" else 1
-        )
+        seniors_raw = 0
+        irmaa_eligible = 0
+        for k in range(n):
+            if ages[k] >= MEDICARE_AGE:
+                if alive[k]:
+                    seniors_raw += 1
+                if retired[k]:
+                    irmaa_eligible += 1
+        max_seniors = 2 if status == "mfj" else 1
+        seniors_65_plus = seniors_raw if seniors_raw < max_seniors else max_seniors
         perm_senior_ded = SENIOR_STD_DEDUCTION[status] * seniors_65_plus * scale
-        irmaa_eligible = sum(1 for k in range(n) if retired[k] and ages[k] >= MEDICARE_AGE)
 
         # Yearly taxable bond interest & dividends computed on start-of-year balance BEFORE rsu_vest lands.
         # Interest and dividends are part of total return paid out as cash; cost basis is unchanged.
@@ -2278,13 +2311,17 @@ def compute_projection(
         bond_interest_state_tax_saved = state * bond_interest_income if is_state_exempt else 0.0
 
         # Start-of-year 2-year-lookback IRMAA (i in (1, 2) resolves from current-year MAGI).
-        if i >= 3:
+        if i >= 3 and irmaa_eligible > 0:
             _, per_person_irmaa = irmaa_tier_and_surcharge(magi_history[i - 2], status, scale)
             irmaa_surcharge = irmaa_eligible * per_person_irmaa
         else:
             irmaa_surcharge = 0.0
 
-        active_events = [ev for ev in enabled_events if ev["start_year"] <= yr <= ev["end_year"]]
+        active_events = (
+            [ev for ev in enabled_events if ev["start_year"] <= yr <= ev["end_year"]]
+            if has_events
+            else []
+        )
         life_event_inflow = 0.0
         life_event_outflow = 0.0
         life_event_ordinary_income = 0.0
@@ -2329,8 +2366,16 @@ def compute_projection(
         base_magi = (
             income + life_event_flat_ordinary_income + life_event_cg_income + dividend_income
         )
-        bonus_ded = senior_bonus_deduction(
-            yr, status, seniors_65_plus, base_magi, senior_bonus_deduction_enabled
+        bonus_ded = (
+            senior_bonus_deduction(
+                yr, status, seniors_65_plus, base_magi, senior_bonus_deduction_enabled
+            )
+            if (
+                senior_bonus_deduction_enabled
+                and seniors_65_plus > 0
+                and SENIOR_BONUS_FIRST_YEAR <= yr <= SENIOR_BONUS_LAST_YEAR
+            )
+            else 0.0
         )
         extra_ded = perm_senior_ded + bonus_ded
         fed_tax_charged = federal_tax(income, status, scale, extra_deduction=extra_ded)
@@ -2378,14 +2423,16 @@ def compute_projection(
 
         def draw_pretax(gap: float) -> float:
             nonlocal income, taxes, penalties, wd_pretax, fed_tax_charged
+            if gap <= 0:
+                return gap
             total_pretax = sum(pretax)
-            if gap <= 0 or total_pretax <= 0:
+            if total_pretax <= 0:
                 return gap
             shares = [pretax[k] / total_pretax for k in range(n)]
-            pen = [
-                EARLY_WITHDRAWAL_PENALTY if ages[k] < PENALTY_FREE_AGE else 0.0 for k in range(n)
-            ]
-            pen_rate = sum(s * p for s, p in zip(shares, pen))
+            pen_rate = 0.0
+            for k in range(n):
+                if ages[k] < PENALTY_FREE_AGE:
+                    pen_rate += shares[k] * EARLY_WITHDRAWAL_PENALTY
             w = _gross_for_net(
                 gap,
                 income,
@@ -2395,16 +2442,15 @@ def compute_projection(
                 total_pretax,
                 extra_deduction=extra_ded,
             )
-            fed_extra = federal_tax(
-                income + w, status, scale, extra_deduction=extra_ded
-            ) - federal_tax(income, status, scale, extra_deduction=extra_ded)
+            fed_new = federal_tax(income + w, status, scale, extra_deduction=extra_ded)
+            fed_extra = fed_new - fed_tax_charged
             extra = fed_extra + state * w
             for k in range(n):
                 pretax[k] -= w * shares[k]
-                if w > 0 and pen[k] and shares[k] > 0:
+                if not mc_only and w > 0 and ages[k] < PENALTY_FREE_AGE and shares[k] > 0:
                     penalized.add(names[k])
             income += w
-            fed_tax_charged += fed_extra
+            fed_tax_charged = fed_new
             taxes += extra
             penalties += w * pen_rate
             wd_pretax += w
@@ -2421,13 +2467,19 @@ def compute_projection(
             return gap - got
 
         # RSUs vesting this year land in the brokerage after sell-to-cover tax.
-        rsu_vest = sum(v for year, v in pending_rsus if year == this_year + i)
-        pending_rsus = [[year, v] for year, v in pending_rsus if year != this_year + i]
+        if has_rsus:
+            rsu_vest = sum(v for year, v in pending_rsus if year == yr)
+            if rsu_vest:
+                pending_rsus = [[year, v] for year, v in pending_rsus if year != yr]
+                has_rsus = bool(pending_rsus)
+        else:
+            rsu_vest = 0.0
         rsu_tax = rsu_vest * rsu_vest_tax_rate_pct / 100.0  # withheld from the shares
         if rsu_vest:
             taxable += rsu_vest - rsu_tax
             basis += rsu_vest - rsu_tax
-            flags.append(f"RSUs vest: {round(rsu_vest):,} before tax")
+            if not mc_only:
+                flags.append(f"RSUs vest: {round(rsu_vest):,} before tax")
 
         # 1. Spending (plus tax on RMDs, dividends, and other income): taxable first,
         #    then pretax and Roth in withdrawal_order. Hold surplus cash until after
@@ -2450,20 +2502,23 @@ def compute_projection(
         if gap < 0:
             surplus = -gap
             gap = 0.0
-        gap = draw_taxable(gap)
-        if withdrawal_order == "roth_first":
-            gap = draw_pretax(draw_roth(gap))
-        else:
-            gap = draw_roth(draw_pretax(gap))
+        if gap > 0.0:
+            gap = draw_taxable(gap)
+            if gap > 0.0:
+                if withdrawal_order == "roth_first":
+                    gap = draw_pretax(draw_roth(gap))
+                else:
+                    gap = draw_roth(draw_pretax(gap))
 
         # 2. Roth conversion sized on top of the spending withdrawals, so
         #    "fill the bracket" means total ordinary income tops out there.
-        eligible = [
-            k
-            for k in range(n)
-            if retired_year and retired[k] and ages[k] < stop_ages[k] and pretax[k] > 0
-        ]
-        eligible_pretax = sum(pretax[k] for k in eligible)
+        eligible: list[int] = []
+        eligible_pretax = 0.0
+        if retired_year and roth_conversion_strategy != "none":
+            for k in range(n):
+                if retired[k] and ages[k] < stop_ages[k] and pretax[k] > 0:
+                    eligible.append(k)
+                    eligible_pretax += pretax[k]
         conversion = 0.0
         if eligible and roth_conversion_strategy == "fill_bracket":
             conversion = bracket_room(
@@ -2481,12 +2536,13 @@ def compute_projection(
                 moved = conversion * pretax[k] / eligible_pretax
                 pretax[k] -= moved
                 roth[k] += moved
-            fed_conv = federal_tax(
+            fed_new_conv = federal_tax(
                 income + conversion, status, scale, extra_deduction=extra_ded
-            ) - federal_tax(income, status, scale, extra_deduction=extra_ded)
+            )
+            fed_conv = fed_new_conv - fed_tax_charged
             conversion_tax = fed_conv + state * conversion
             income += conversion
-            fed_tax_charged += fed_conv
+            fed_tax_charged = fed_new_conv
             taxes += conversion_tax
             # Pay from surplus cash first, then taxable, else withhold from the
             # converted Roth money; pretax last.
@@ -2514,15 +2570,27 @@ def compute_projection(
                 + taxable_rental
                 + bond_interest_income
             )
-            final_bonus_ded = senior_bonus_deduction(
-                yr, status, seniors_65_plus, magi, senior_bonus_deduction_enabled
+            final_bonus_ded = (
+                senior_bonus_deduction(
+                    yr, status, seniors_65_plus, magi, senior_bonus_deduction_enabled
+                )
+                if (
+                    senior_bonus_deduction_enabled
+                    and seniors_65_plus > 0
+                    and SENIOR_BONUS_FIRST_YEAR <= yr <= SENIOR_BONUS_LAST_YEAR
+                )
+                else 0.0
             )
             final_extra_ded = perm_senior_ded + final_bonus_ded
-            target_fed_tax = federal_tax(income, status, scale, extra_deduction=final_extra_ded)
-            target_niit = compute_niit(nii, magi, status)
+            target_fed_tax = (
+                fed_tax_charged
+                if final_extra_ded == extra_ded
+                else federal_tax(income, status, scale, extra_deduction=final_extra_ded)
+            )
+            target_niit = compute_niit(nii, magi, status) if nii > 0.0 else 0.0
             target_irmaa = (
                 irmaa_eligible * irmaa_tier_and_surcharge(magi, status, scale)[1]
-                if i in (1, 2)
+                if (i in (1, 2) and irmaa_eligible > 0)
                 else irmaa_surcharge
             )
             delta_due = (
@@ -2567,65 +2635,74 @@ def compute_projection(
         senior_deduction = perm_senior_ded + final_bonus_ded
         ordinary_income = income
 
-        for name in names:
-            if name in penalized:
-                flags.append(f"{name}: 10% early-withdrawal penalty")
+        if not mc_only:
+            for name in names:
+                if name in penalized:
+                    flags.append(f"{name}: 10% early-withdrawal penalty")
 
-        # IRMAA cliff warning flag when any living person is age >= 63.
-        if (retired_year or rmd_total > 0) and any(
-            alive[k] and ages[k] >= MEDICARE_AGE - 2 for k in range(n)
-        ):
-            tier_full = irmaa_tier_and_surcharge(magi, status, scale)[0]
-            if tier_full > 0:
-                causes: list[str] = []
-                if (
-                    conversion > 0
-                    and tier_full > irmaa_tier_and_surcharge(magi - conversion, status, scale)[0]
-                ):
-                    causes.append("Roth conversion")
-                if (
-                    rmd_total > 0
-                    and tier_full > irmaa_tier_and_surcharge(magi - rmd_total, status, scale)[0]
-                ):
-                    causes.append("RMD")
-                if (
-                    not causes
-                    and conversion > 0
-                    and rmd_total > 0
-                    and tier_full
-                    > irmaa_tier_and_surcharge(magi - conversion - rmd_total, status, scale)[0]
-                ):
-                    causes = ["Roth conversion", "RMD"]
-                if causes:
-                    flags.append(f"IRMAA cliff (Tier {tier_full}): {' + '.join(causes)}")
+            # IRMAA cliff warning flag when any living person is age >= 63.
+            if (retired_year or rmd_total > 0) and any(
+                alive[k] and ages[k] >= MEDICARE_AGE - 2 for k in range(n)
+            ):
+                tier_full = irmaa_tier_and_surcharge(magi, status, scale)[0]
+                if tier_full > 0:
+                    causes: list[str] = []
+                    if (
+                        conversion > 0
+                        and tier_full
+                        > irmaa_tier_and_surcharge(magi - conversion, status, scale)[0]
+                    ):
+                        causes.append("Roth conversion")
+                    if (
+                        rmd_total > 0
+                        and tier_full > irmaa_tier_and_surcharge(magi - rmd_total, status, scale)[0]
+                    ):
+                        causes.append("RMD")
+                    if (
+                        not causes
+                        and conversion > 0
+                        and rmd_total > 0
+                        and tier_full
+                        > irmaa_tier_and_surcharge(magi - conversion - rmd_total, status, scale)[0]
+                    ):
+                        causes = ["Roth conversion", "RMD"]
+                    if causes:
+                        flags.append(f"IRMAA cliff (Tier {tier_full}): {' + '.join(causes)}")
 
         shortfall = gap if gap > 0.005 else 0.0
-        if shortfall:
+        if shortfall and not mc_only:
             flags.append("shortfall")
 
-        g = 1 + max(returns[i - 1], -99.0) / 100.0 / 12.0
+        ret_i = returns[i - 1]
+        g = 1 + (ret_i if ret_i > -99.0 else -99.0) / 100.0 / 12.0
         growth = g**12
         annuity = (growth - 1) / (g - 1) if g != 1 else 12.0
         contributions = 0.0
         taxable_contrib = 0.0
         for k in range(n):
-            p = people[k]
-            c_pre = p["contrib_pretax_monthly"] if working[k] else 0.0
-            c_roth = p["contrib_roth_monthly"] if working[k] else 0.0
-            c_tax = p["contrib_taxable_monthly"] if working[k] else 0.0
-            pretax[k] = pretax[k] * growth + c_pre * annuity
-            roth[k] = roth[k] * growth + c_roth * annuity
-            taxable_contrib += c_tax
-            contributions += 12 * (c_pre + c_roth + c_tax)
+            if working[k]:
+                c_pre = c_pre_list[k]
+                c_roth = c_roth_list[k]
+                c_tax = c_tax_list[k]
+                pretax[k] = pretax[k] * growth + c_pre * annuity
+                roth[k] = roth[k] * growth + c_roth * annuity
+                taxable_contrib += c_tax
+                contributions += 12 * (c_pre + c_roth + c_tax)
+            else:
+                pretax[k] *= growth
+                roth[k] *= growth
         taxable = taxable * growth + taxable_contrib * annuity
         basis += taxable_contrib * 12
         education_529 *= growth
-        for pending in pending_rsus:
-            pending[1] *= growth
+        if has_rsus:
+            for pending in pending_rsus:
+                pending[1] *= growth
 
         if mc_only:
             total = sum(pretax) + sum(roth) + taxable
-            rows.append((this_year + i, round(total / cum_infl[i], 2), round(shortfall, 2) > 0))
+            rows.append(
+                (yr, round(total / cum_infl[i], 2), shortfall > 0.0 and round(shortfall, 2) > 0)
+            )
             continue
 
         prog_event_tax = (
